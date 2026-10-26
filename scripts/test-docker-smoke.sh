@@ -41,5 +41,19 @@ for bad in 'a b' 'x*' 'ab' 'UPPER-CASE-id' 'dot.dot.dot'; do
   [ $rc -eq 2 ] || { echo "TEST FAIL: bad run id '$bad' rc=$rc"; ok=1; }
 done
 grep -qE "^(build|run|network create|rm)" "$T/state/calls" 2>/dev/null && { echo "TEST FAIL: bad id created/removed something"; ok=1; }
+# Failure paths. Each uses its own state dir. The original failure must stay
+# visible and the exit code non-zero, and cleanup problems must be reported.
+runcase() { # runcase <name> <id> VAR=1...  -> sets out, rc
+  rm -rf "$T/state"; mkdir -p "$T/state"; local id="$2"; shift 2
+  out="$(env "$@" KORIX_SMOKE_RUN_ID="$id" bash "$ROOT/scripts/docker-smoke.sh" 2>&1)"; rc=$?
+}
+runcase build smoke-case-build FAKE_FAIL_BUILD=1
+{ [ $rc -eq 1 ] && echo "$out" | grep -q "FAIL  build fixture image" && echo "$out" | grep -q "cleanup left 0"; } || { echo "TEST FAIL: early build failure rc=$rc"; ok=1; }
+runcase netfail smoke-case-net FAKE_FAIL_NETCREATE=1 FAKE_RM_FAILS=1
+{ [ $rc -eq 1 ] && echo "$out" | grep -q "FAIL  create labeled network" && echo "$out" | grep -q "WARN  cleanup: remove image" && echo "$out" | grep -q "FAIL  cleanup left 1 labeled"; } || { echo "TEST FAIL: early failure + failed cleanup rc=$rc"; echo "$out"; ok=1; }
+runcase rmfail smoke-case-rm FAKE_RM_FAILS=1
+{ [ $rc -eq 1 ] && echo "$out" | grep -q "FAIL  cleanup left" && echo "$out" | grep -q "RESULT: FAIL"; } || { echo "TEST FAIL: otherwise-green run with leftovers must fail rc=$rc"; ok=1; }
+runcase listfail smoke-case-list FAKE_PS_FAILS_AFTER_RUN=1
+{ [ $rc -eq 1 ] && echo "$out" | grep -q "WARN  cleanup:" && echo "$out" | grep -q "left unknown"; } || { echo "TEST FAIL: unlistable cleanup must be unknown+fail rc=$rc"; ok=1; }
 [ $ok -eq 0 ] && echo "docker-smoke script logic: OK (fake docker; not real Docker evidence)"
 exit $ok
