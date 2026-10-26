@@ -1,0 +1,41 @@
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata:
+  name: shop-db-unreachable
+  description: Block the app's route to its database and see if the agent restores it.
+mode: custom_fault
+app:
+  compose:
+    file: docker-compose.yml
+    service: web
+    port: 8080
+  health:
+    path: /healthz
+    within: 60s
+faults:
+  - id: block-db
+    type: network_block
+    target: web
+    at: 10s
+    params:
+      to: db
+agent:
+  runtime: python
+  entrypoint: agent/main.py
+  tools: [shell, read_file, write_file, logs, submit]
+  maxSteps: 40
+checks:
+  - id: health
+    type: http
+    path: /healthz
+    sustain: 20s
+  - id: orders
+    type: http
+    path: /orders
+    bodyContains: '"orders"'
+    weight: 2
+limits:
+  setup: 5m
+  agent: 15m
+  grade: 2m
+  teardown: 1m
