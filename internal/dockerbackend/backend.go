@@ -26,11 +26,12 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
-	RunID      string // unique, valid per dockercli.ValidRunID
-	ProjectDir string // base for relative build contexts
-	Exec       dockercli.Exec
-	Poll       time.Duration // health poll gap; default 500ms
-	MemoryMB   int           // container memory cap; Korix default 256, NOT a scenario setting
+	RunID       string // unique, valid per dockercli.ValidRunID
+	ProjectDir  string // base for relative build contexts
+	Exec        dockercli.Exec
+	Poll        time.Duration // health poll gap; default 500ms
+	ConfirmWait time.Duration // how long to wait for a fault to show; default 5s
+	MemoryMB    int           // container memory cap; Korix default 256, NOT a scenario setting
 
 	name, addr string
 	env        *checks.Env
@@ -172,16 +173,36 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 }
 
 // Inject applies a fault and confirms it independently by inspecting the
-// container. Only process_kill is implemented.
+// container. Only process_kill is implemented, in two explicit modes:
+//
+//	crash:    `docker kill --signal KILL` from the host. The kernel forces
+//	          SIGKILL to a container's PID 1 when sent from outside its PID
+//	          namespace (pid_namespaces(7)), so this works for any image and
+//	          needs no shell or `kill` inside it.
+//	graceful: `docker kill --signal TERM`. PID 1 only receives a signal it has
+//	          installed a handler for, so an app that ignores TERM stays up.
+//	          That is reported as Applied=false with evidence, not hidden.
 func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injection, error) {
 	inj := runner.Injection{FaultID: f.ID}
 	if f.Type != scenario.FaultProcessKill {
 		return inj, fmt.Errorf("docker backend: fault type %q is not implemented", f.Type)
 	}
-	// Kill PID 1 inside the container. The result of the kill itself is not
-	// trusted; only the later state inspection counts.
-	_, _ = b.Exec(ctx, "exec", b.name, "kill", "1")
-	deadline := time.Now().Add(5 * time.Second)
+	var sig string
+	switch f.Params["mode"] {
+	case "crash":
+		sig = "KILL"
+	case "graceful":
+		sig = "TERM"
+	default:
+		return inj, fmt.Errorf("docker backend: process_kill needs params.mode crash or graceful, got %q", f.Params["mode"])
+	}
+	if b.name == "" {
+		return inj, errors.New("docker backend: inject before setup")
+	}
+	// The command's own result is not trusted; only the inspected state counts.
+	_, _ = b.Exec(ctx, "kill", "--signal", sig, b.name)
+	wait := b.confirmWait()
+	deadline := time.Now().Add(wait)
 	for {
 		out, err := b.Exec(ctx, "inspect", b.name)
 		if err != nil {
@@ -193,11 +214,11 @@ func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injectio
 		}
 		if !st.Running {
 			inj.Applied = true
-			inj.Evidence = fmt.Sprintf("container %s status=%s exit=%d", b.name, st.Status, st.ExitCode)
+			inj.Evidence = fmt.Sprintf("mode=%s signal=%s: container %s status=%s exit=%d", f.Params["mode"], sig, b.name, st.Status, st.ExitCode)
 			return inj, nil
 		}
 		if time.Now().After(deadline) {
-			inj.Evidence = "container still running 5s after kill"
+			inj.Evidence = fmt.Sprintf("mode=%s signal=%s: container still running %s after the signal", f.Params["mode"], sig, wait)
 			return inj, nil
 		}
 		select {
@@ -206,6 +227,13 @@ func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injectio
 		case <-time.After(b.poll()):
 		}
 	}
+}
+
+func (b *Backend) confirmWait() time.Duration {
+	if b.ConfirmWait > 0 {
+		return b.ConfirmWait
+	}
+	return 5 * time.Second
 }
 
 // CheckEnv returns the controller-side access for checks (nil before Setup).
