@@ -74,3 +74,17 @@ func OSExec(ctx context.Context, args ...string) (string, error) {
 	}
 	return out.String(), fmt.Errorf("docker %s: %w", strings.Join(args[:min(len(args), 2)], " "), err)
 }
+
+// OSExecCombined is OSExec for commands whose useful output is on stderr too,
+// such as `docker logs` (a container's stderr is replayed on docker's stderr).
+// It returns stdout then stderr, whatever the exit status.
+func OSExecCombined(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	if err == nil {
+		return out.String(), nil
+	}
+	return out.String(), fmt.Errorf("docker %s: %w", strings.Join(args[:min(len(args), 2)], " "), err)
+}
