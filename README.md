@@ -27,7 +27,9 @@ the validator does not mean the engine can run it yet.
 | `korix plan` | Implemented |
 | Run lifecycle, failure classes, phase ledger | Implemented; tested only against a test double, not Docker |
 | HTTP and command checks, sustain, weighting | Implemented; command checks need a backend |
-| Docker/Compose backend | **Not built** |
+| `internal/dockercli` (docker argv builders, run-label scoping, output parsing) | Implemented and unit tested with a fake exec and synthetic output; **never run against a real Docker daemon** |
+| `make docker-smoke` (Docker capability smoke) | Written; script logic tested against a fake docker; **not yet run on real Docker**. It is not a Korix backend test |
+| Docker/Compose backend (runner `Backend`) | **Not built** |
 | Fault recipes (network block, config, source overlay...) | **Not built** (names are accepted by the validator only) |
 | Incident library | **Not built** (`incident_library` mode refuses to run) |
 | Python agent side | **Not built** |
