@@ -58,3 +58,21 @@ func TestFaultsOrderedByTime(t *testing.T) {
 		t.Fatalf("earliest fault should come first: %q", p.Steps[2].Action)
 	}
 }
+
+func TestPlanShowsEffectiveDefaultMode(t *testing.T) {
+	s := load(t, "resilience.yaml")
+	s.Faults[0].Params = nil
+	p, err := Build(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, st := range p.Steps {
+		if st.Phase == PhaseInject && strings.Contains(st.Action, "mode=crash (default)") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("plan must show the effective default: %+v", p.Steps)
+	}
+}
