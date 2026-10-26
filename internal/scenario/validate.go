@@ -70,10 +70,45 @@ func validateProcessKill(p string, f Fault, add func(string, string, ...any)) {
 	}
 }
 
+// ConfigSource says where a config_failure changes the setting: a container
+// environment variable ("env") or a key in a project file ("file"). It is
+// params.source when set, else "file" when params.file is given, else "env".
+func (f Fault) ConfigSource() string {
+	if v := f.Params["source"]; v != "" {
+		return v
+	}
+	if f.Params["file"] != "" {
+		return "file"
+	}
+	return "env"
+}
+
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func validateConfigFailure(p string, f Fault, add func(string, string, ...any)) {
+	if v := f.Params["source"]; v != "" && v != "env" && v != "file" {
+		add(p+".params.source", "must be env or file (got %q)", v)
+		return
+	}
+	switch f.ConfigSource() {
+	case "env":
+		if f.Params["file"] != "" {
+			add(p+".params.file", "not allowed with source: env")
+		}
+		if k := f.Params["key"]; k != "" && !envNameRe.MatchString(k) {
+			add(p+".params.key", "must be a valid environment variable name (got %q)", k)
+		}
+	case "file":
+		if f.Params["file"] == "" {
+			add(p+".params.file", "is required for config_failure with source: file")
+		}
+	}
+}
+
 // requiredParams lists the params each fault recipe needs.
 var requiredParams = map[FaultType][]string{
 	FaultNetworkBlock:   {"to"},
-	FaultConfigFailure:  {"file", "key", "value"},
+	FaultConfigFailure:  {"key", "value"},
 	FaultSourceOverlay:  {"file", "patch"},
 	FaultResourceLimit:  {"memory"},
 	FaultDependencyDown: {"dependency"},
@@ -271,6 +306,9 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 		}
 		if f.Type == FaultProcessKill {
 			validateProcessKill(p, f, add)
+		}
+		if f.Type == FaultConfigFailure {
+			validateConfigFailure(p, f, add)
 		}
 		if f.Type == FaultSourceOverlay || f.Type == FaultConfigFailure {
 			if f.Params["file"] != "" && !safeRelPath(f.Params["file"]) {
