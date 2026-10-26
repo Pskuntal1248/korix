@@ -64,6 +64,10 @@ type Result struct {
 	FaultManifested *bool `json:"fault_manifested,omitempty"`
 	// Baseline is the verdict before fault injection.
 	Baseline *checks.Verdict `json:"baseline,omitempty"`
+	// CleanupError is the teardown error, recorded next to (never in place
+	// of) the original Class and Reason. A cleanup failure makes the run
+	// unscored and not passed, but cannot erase an earlier failure.
+	CleanupError string `json:"cleanup_error,omitempty"`
 }
 
 // manifestPoll is the gap between checks while waiting for a fault to show.
@@ -105,7 +109,12 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			if err == nil {
 				err = failure.New(failure.Environment, "teardown_failed", terr)
 			}
+			res.CleanupError = terr.Error()
 			res.Scored = false
+			res.Passed = false
+			if res.Reason == "" {
+				res.Class, res.Reason = failure.Environment, "teardown_failed"
+			}
 			return
 		}
 		end("ok", "", "")
