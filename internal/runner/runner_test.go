@@ -95,7 +95,7 @@ app:
   build: {context: ., port: 80}
   health: {path: /}
 faults:
-  - {id: f1, type: process_kill, target: app}
+  - {id: f1, type: process_kill, target: app, params: {mode: crash}}
 agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
 checks:
   - {id: up, type: http, path: /}
@@ -278,7 +278,7 @@ app:
   build: {context: ., port: 80}
   health: {path: /}
 faults:
-  - {id: f1, type: process_kill, target: app}
+  - {id: f1, type: process_kill, target: app, params: {mode: crash}}
 checks:
   - {id: up, type: http, path: /}
 limits: {setup: 2s, grade: 100ms, manifest: 100ms}
@@ -322,7 +322,7 @@ app:
   build: {context: ., port: 80}
   health: {path: /}
 faults:
-  - {id: f1, type: process_kill, target: app}
+  - {id: f1, type: process_kill, target: app, params: {mode: crash}}
 checks:
   - {id: up, type: http, path: /}
 limits: {setup: 2s, grade: 100ms, manifest: 100ms}
@@ -350,7 +350,7 @@ func TestModeGuards(t *testing.T) {
 		t.Fatal("agent mode without agent must error")
 	}
 	inc := strings.Replace(y, "mode: custom_fault", "mode: incident_library", 1)
-	inc = strings.Replace(inc, "faults:\n  - {id: f1, type: process_kill, target: app}\n", "incident: {id: some-incident}\n", 1)
+	inc = strings.Replace(inc, "faults:\n  - {id: f1, type: process_kill, target: app, params: {mode: crash}}\n", "incident: {id: some-incident}\n", 1)
 	if _, err := Run(context.Background(), scen(t, inc), newFake(), fnAgent(func(context.Context) error { return nil }), l); err == nil || !strings.Contains(err.Error(), "not implemented") {
 		t.Fatalf("incident mode must refuse to run: %v", err)
 	}
@@ -369,7 +369,7 @@ app:
   build: {context: ., port: 80}
   health: {path: /}
 faults:
-  - {id: f1, type: process_kill, target: app, expect: [EXPECT]}
+  - {id: f1, type: process_kill, target: app, params: {mode: crash}, expect: [EXPECT]}
 agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
 checks:
   - {id: up, type: http, path: /}
@@ -433,7 +433,7 @@ app:
   build: {context: ., port: 80}
   health: {path: /}
 faults:
-  - {id: f1, type: process_kill, target: app}
+  - {id: f1, type: process_kill, target: app, params: {mode: crash}}
 agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
 checks:
   - {id: up, type: http, path: /}
