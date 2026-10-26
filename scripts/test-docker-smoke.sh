@@ -34,5 +34,12 @@ if grep -E -- "--privileged|--network host|-v " "$T/state/calls"; then echo "TES
 rm -rf "$T/state"; mkdir -p "$T/state"
 out="$(FAKE_NO_DAEMON=1 KORIX_SMOKE_RUN_ID=smoke-test-0002 bash "$ROOT/scripts/docker-smoke.sh" 2>&1)"; rc=$?
 [ $rc -eq 2 ] && ! grep -qE "^(build|run|network create)" "$T/state/calls" || { echo "TEST FAIL: no-daemon rc=$rc"; ok=1; }
+# invalid run id: refuse, create nothing
+rm -rf "$T/state"; mkdir -p "$T/state"
+for bad in 'a b' 'x*' 'ab' 'UPPER-CASE-id' 'dot.dot.dot'; do
+  KORIX_SMOKE_RUN_ID="$bad" bash "$ROOT/scripts/docker-smoke.sh" >/dev/null 2>&1; rc=$?
+  [ $rc -eq 2 ] || { echo "TEST FAIL: bad run id '$bad' rc=$rc"; ok=1; }
+done
+grep -qE "^(build|run|network create|rm)" "$T/state/calls" 2>/dev/null && { echo "TEST FAIL: bad id created/removed something"; ok=1; }
 [ $ok -eq 0 ] && echo "docker-smoke script logic: OK (fake docker; not real Docker evidence)"
 exit $ok
