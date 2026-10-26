@@ -192,9 +192,9 @@ func Cleanup(ctx context.Context, x Exec, runID string) (removed []string, err e
 			removed = append(removed, kind+" "+id)
 		}
 	}
-	step([]string{"ps", "-aq", "--filter", filter}, func(id string) []string { return []string{"rm", "-f", id} }, "container")
-	step([]string{"network", "ls", "-q", "--filter", filter}, func(id string) []string { return []string{"network", "rm", id} }, "network")
-	step([]string{"image", "ls", "-q", "--filter", filter}, func(id string) []string { return []string{"image", "rm", "-f", id} }, "image")
+	step([]string{"ps", "-aq", "--no-trunc", "--filter", filter}, func(id string) []string { return []string{"rm", "-f", id} }, "container")
+	step([]string{"network", "ls", "-q", "--no-trunc", "--filter", filter}, func(id string) []string { return []string{"network", "rm", id} }, "network")
+	step([]string{"image", "ls", "-q", "--no-trunc", "--filter", filter}, func(id string) []string { return []string{"image", "rm", "-f", id} }, "image")
 	return removed, errors.Join(errs...)
 }
 
@@ -210,9 +210,9 @@ func Leftovers(ctx context.Context, x Exec, runID string) ([]string, error) {
 		kind string
 		args []string
 	}{
-		{"container", []string{"ps", "-aq", "--filter", filter}},
-		{"network", []string{"network", "ls", "-q", "--filter", filter}},
-		{"image", []string{"image", "ls", "-q", "--filter", filter}},
+		{"container", []string{"ps", "-aq", "--no-trunc", "--filter", filter}},
+		{"network", []string{"network", "ls", "-q", "--no-trunc", "--filter", filter}},
+		{"image", []string{"image", "ls", "-q", "--no-trunc", "--filter", filter}},
 	} {
 		out, err := x(ctx, q.args...)
 		if err != nil {
