@@ -34,7 +34,7 @@ the validator does not mean the engine can run it yet.
 | `config_failure` with `source: env` (recreate from base spec), `Backend.Reset`, stopped-state checks (`app_not_running`) | Unit tested with a fake docker. Two live tests exist (`make docker-live`, config fixture) and have **not run on real Docker**. Reset restores configuration only, not fresh-state isolation. `source: file` is refused |
 | `korix run` (resilience mode only) | Wired and tested with a fake backend (exit codes, `result.json`, ledger). **Not run on real Docker.** Agent modes are refused. Expected for `examples/resilience.yaml` (prediction, unrun): exit 1, app/checks_failed, fault manifested, since nginx is not restarted |
 | `internal/gateway` (tool allowlist, path and size checks, env redaction, audit, per-run token) | Pure code with unit tests. **Not connected to anything**: no gateway server, no agent runtime. Design in `docs/agent-runtime.md` |
-| Other fault recipes (network block, source overlay, resource limit, dependency down) | **Not built** (names are accepted by the validator only). Compose is refused |
+| Other fault recipes (network block, source overlay, resource limit, dependency down) | **Not built** (names are accepted by the validator only). Compose is refused. App root fs is writable by default after the nginx failure (decisions.md) |
 | Incident library | **Not built** (`incident_library` mode refuses to run) |
 | Python agent side | **Not built** |
 | Benchmark runs and comparison reports | **Not built** (plan expands runs; nothing executes them) |
