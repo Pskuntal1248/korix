@@ -522,3 +522,41 @@ func TestTeardownFailureKeepsEarlierFailure(t *testing.T) {
 		t.Fatalf("original error masked: %v", err)
 	}
 }
+
+// urlSwapBackend moves the app to a new address on Inject, as a recreated
+// container with a new published port would.
+type urlSwapBackend struct {
+	*fakeBackend
+	second *httptest.Server
+	swap   atomic.Bool
+}
+
+func (u *urlSwapBackend) Inject(ctx context.Context, fl scenario.Fault) (Injection, error) {
+	u.swap.Store(true)
+	return Injection{FaultID: fl.ID, Applied: true, Evidence: "fake: recreated at new address"}, nil
+}
+func (u *urlSwapBackend) CheckEnv() *checks.Env {
+	e := u.fakeBackend.CheckEnv()
+	if u.swap.Load() {
+		e.BaseURL = u.second.URL
+	}
+	return e
+}
+
+func TestChecksFollowRefreshedBaseURL(t *testing.T) {
+	f := newFake()
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
+	defer broken.Close()
+	u := &urlSwapBackend{fakeBackend: f, second: broken}
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, y), u, fnAgent(func(context.Context) error { return nil }), l)
+	if err != nil && res == nil {
+		t.Fatal(err)
+	}
+	if res.FaultManifested == nil || !*res.FaultManifested {
+		t.Fatalf("checks must read the new address after inject: %+v err=%v", res, err)
+	}
+	if res.Baseline == nil || !res.Baseline.Passed {
+		t.Fatal("baseline ran against the original address and should pass")
+	}
+}
