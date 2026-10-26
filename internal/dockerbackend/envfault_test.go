@@ -2,6 +2,7 @@ package dockerbackend
 
 import (
 	"context"
+	"github.com/Pskuntal1248/korix/internal/checks"
 	"strings"
 	"testing"
 
@@ -51,8 +52,13 @@ func TestEnvFaultAppliedEvenWhenAppDoesNotStart(t *testing.T) {
 	if !strings.Contains(inj.Evidence, "not running") {
 		t.Fatal(inj.Evidence)
 	}
-	if got := b.CheckEnv().BaseURL; got != deadAddr {
-		t.Fatalf("a stopped app must not keep a stale address: %s", got)
+	e := b.CheckEnv()
+	if e.BaseURL != "" {
+		t.Fatalf("a stopped app must not keep a stale address: %q", e.BaseURL)
+	}
+	r := checks.Once(ctx, e, scenario.Check{ID: "h", Type: scenario.CheckHTTP, Path: "/"})
+	if r.Passed || r.Reason != checks.ReasonNotRunning || !strings.Contains(r.Detail, "exited") {
+		t.Fatalf("a stopped app fails as an app result with its state: %+v", r)
 	}
 }
 
@@ -108,5 +114,40 @@ func TestResetRestoresBaseConfigurationOnly(t *testing.T) {
 	}
 	if len(f.env) != 0 || !f.running {
 		t.Fatalf("reset must recreate from the base spec: env=%v running=%v", f.env, f.running)
+	}
+}
+
+func TestEnvFaultAppExitingBetweenInspectAndPortIsAppStateNotInfra(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	ctx := context.Background()
+	_ = b.Setup(ctx, scn("img"))
+	f.portDies = true // running at the first inspect, stopped when asked again
+	inj, err := b.Inject(ctx, envFault(map[string]string{"key": "MODE", "value": "bad"}))
+	if err != nil || !inj.Applied || !strings.Contains(inj.Evidence, "not running") {
+		t.Fatalf("an expected config fault must not be scored as infra: %+v err=%v", inj, err)
+	}
+}
+
+func TestEnvFaultPortFailureWhileRunningIsInfra(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	ctx := context.Background()
+	_ = b.Setup(ctx, scn("img"))
+	f.portFails = true
+	if _, err := b.Inject(ctx, envFault(map[string]string{"key": "MODE", "value": "bad"})); err == nil {
+		t.Fatal("a running container whose port cannot be read is an infrastructure error")
+	}
+}
+
+func TestStoppedHookErrorIsInfraNotAppResult(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	ctx := context.Background()
+	_ = b.Setup(ctx, scn("img"))
+	f.failOn = "inspect"
+	r := checks.Once(ctx, b.CheckEnv(), scenario.Check{ID: "h", Type: scenario.CheckHTTP, Path: "/"})
+	if r.Passed || r.Reason != checks.ReasonInfra {
+		t.Fatalf("unknown state must be infra: %+v", r)
 	}
 }
