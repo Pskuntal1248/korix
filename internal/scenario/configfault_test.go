@@ -46,8 +46,11 @@ func TestConfigFailureSource(t *testing.T) {
 
 func TestDescribeConfigFailure(t *testing.T) {
 	f := Fault{ID: "c", Type: FaultConfigFailure, Target: "app", Params: map[string]string{"key": "DB_HOST", "value": "nowhere"}}
-	if got := f.Describe(); !strings.Contains(got, "set DB_HOST=nowhere in env (default)") {
+	if got := f.Describe(); !strings.Contains(got, "set DB_HOST=<redacted> in env (default)") {
 		t.Fatal(got)
+	}
+	if strings.Contains(f.Describe(), "nowhere") {
+		t.Fatal("value must not appear in the plan line")
 	}
 	f.Params = map[string]string{"source": "file", "file": "a.yaml", "key": "k", "value": "v"}
 	if got := f.Describe(); !strings.Contains(got, "in file") || strings.Contains(got, "(default)") {
