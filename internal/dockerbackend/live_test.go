@@ -36,7 +36,7 @@ func TestLiveBackendProcessKill(t *testing.T) {
 	if err := b.WaitHealthy(ctx, s); err != nil {
 		t.Fatalf("healthy: %v", err)
 	}
-	inj, err := b.Inject(ctx, scenario.Fault{ID: "k", Type: scenario.FaultProcessKill})
+	inj, err := b.Inject(ctx, scenario.Fault{ID: "k", Type: scenario.FaultProcessKill, Params: map[string]string{"mode": "crash"}})
 	if err != nil || !inj.Applied {
 		t.Fatalf("inject: %+v %v", inj, err)
 	}
