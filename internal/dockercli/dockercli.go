@@ -245,3 +245,39 @@ func Leftovers(ctx context.Context, x Exec, runID string) ([]string, error) {
 	}
 	return left, nil
 }
+
+// ParseEnv reads Config.Env from `docker inspect` output into a map. Entries
+// without "=" are kept with an empty value.
+func ParseEnv(out string) (map[string]string, error) {
+	var arr []struct {
+		Config struct {
+			Env []string `json:"Env"`
+		} `json:"Config"`
+	}
+	if err := json.Unmarshal([]byte(out), &arr); err != nil {
+		return nil, fmt.Errorf("parse docker inspect: %w", err)
+	}
+	if len(arr) != 1 {
+		return nil, fmt.Errorf("expected 1 inspect result, got %d", len(arr))
+	}
+	m := map[string]string{}
+	for _, kv := range arr[0].Config.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m, nil
+}
+
+// WithEnv returns a copy of the spec with key set to value. The input spec
+// and its maps are not modified, so a base spec can be kept as the
+// configuration to restore. It restores configuration only: a recreated
+// container has fresh filesystem state and nothing here claims otherwise.
+func WithEnv(s RunSpec, key, value string) RunSpec {
+	out := s
+	out.Env = make(map[string]string, len(s.Env)+1)
+	for k, v := range s.Env {
+		out.Env[k] = v
+	}
+	out.Env[key] = value
+	return out
+}
