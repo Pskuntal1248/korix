@@ -1,0 +1,142 @@
+// Command korix validates and plans agent-testing scenarios.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/Pskuntal1248/korix/internal/plan"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+const version = "0.0.1-dev"
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `korix - test whether an AI agent can fix your broken app
+
+Usage:
+  korix validate [--project DIR] <scenario.yaml>
+                                        check a scenario file; with --project, also
+                                        check that referenced files exist inside DIR
+  korix plan [--json] <scenario.yaml>   show the steps a run would take
+  korix version
+
+Running scenarios (korix run) is not implemented yet: it needs a Docker backend.
+`)
+}
+
+func run(args []string, out, errw io.Writer) int {
+	if len(args) == 0 {
+		usage(errw)
+		return 2
+	}
+	switch args[0] {
+	case "version":
+		fmt.Fprintln(out, "korix", version)
+		return 0
+	case "help", "-h", "--help":
+		usage(out)
+		return 0
+	case "validate":
+		return validate(args[1:], out, errw)
+	case "plan":
+		return planCmd(args[1:], out, errw)
+	case "run":
+		fmt.Fprintln(errw, "korix run is not implemented yet: no Docker backend exists. Use `korix plan` to see what would run.")
+		return 3
+	}
+	fmt.Fprintf(errw, "unknown command %q\n\n", args[0])
+	usage(errw)
+	return 2
+}
+
+func load(path string, errw io.Writer) (*scenario.Scenario, bool) {
+	s, err := scenario.Load(path)
+	if err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return nil, false
+	}
+	if err := s.Validate(); err != nil {
+		fmt.Fprintf(errw, "%s: %v\n", path, err)
+		return nil, false
+	}
+	return s, true
+}
+
+func validate(args []string, out, errw io.Writer) int {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	project := fs.String("project", "", "project directory; check referenced files exist inside it")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(errw, "usage: korix validate [--project DIR] <scenario.yaml>")
+		return 2
+	}
+	s, ok := load(fs.Arg(0), errw)
+	if !ok {
+		return 1
+	}
+	if *project != "" {
+		if err := s.CheckPaths(*project); err != nil {
+			fmt.Fprintf(errw, "%s: %v\n", fs.Arg(0), err)
+			return 1
+		}
+	}
+	fmt.Fprintf(out, "ok: %s (%s mode, %d fault(s), %d check(s))\n", s.Metadata.Name, s.Mode, len(s.Faults), len(s.Checks))
+	if *project == "" {
+		fmt.Fprintln(out, "note: referenced files were not checked (use --project DIR)")
+	}
+	return 0
+}
+
+func planCmd(args []string, out, errw io.Writer) int {
+	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	asJSON := fs.Bool("json", false, "print the plan as JSON")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(errw, "usage: korix plan [--json] <scenario.yaml>")
+		return 2
+	}
+	s, ok := load(fs.Arg(0), errw)
+	if !ok {
+		return 1
+	}
+	p, err := plan.Build(s)
+	if err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(p)
+		return 0
+	}
+	fmt.Fprintf(out, "Scenario %s (%s mode)\n", p.Scenario, p.Mode)
+	for i, st := range p.Steps {
+		limit := ""
+		if st.Limit > 0 {
+			limit = fmt.Sprintf("  [limit %s]", st.Limit)
+		}
+		fmt.Fprintf(out, "%2d. %-9s %s%s\n", i+1, st.Phase, st.Action, limit)
+	}
+	fmt.Fprintf(out, "Agent runs: %d\n", p.Runs)
+	return 0
+}
