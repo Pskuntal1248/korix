@@ -37,3 +37,21 @@ Nothing in this decision has been exercised against a real Docker daemon.
 Neither has been executed yet. Ryuk-style crash reaping is not a guarantee
 against every crash (Ryuk can also be killed); the label scheme only makes
 leftovers findable and removable by run id.
+
+## Infrastructure errors are not app results
+
+A command check whose exec transport fails (docker unreachable, cancelled
+context, docker's own exit 125) yields reason `infra_error`. The verdict lists
+it under `infra_errors`, and the runner ends the run as an unscored
+environment failure (`check_infrastructure_error`) at baseline, manifest or
+grade. Only a command's own non-zero exit counts as a check failure.
+
+The Docker backend refuses scenario settings it does not implement
+(`app.data`, compose, fault types other than process_kill) instead of
+ignoring them. The 256m container memory cap is a Korix default
+(`Backend.MemoryMB`), not a scenario field.
+
+The smoke script prints cleanup errors, verifies leftovers on every exit path
+(an unlistable daemon counts as "unknown", which fails) and never lets cleanup
+change a non-zero exit code to zero. This is tested against a fake docker
+only; it is not a guarantee about real Docker.
