@@ -24,8 +24,9 @@ type fake struct {
 	calls   []string
 	running bool
 	addr    string
-	left    string // what `ps -aq` lists
-	failOn  string // substring of a call that errors
+	left    string          // what `ps -aq` lists
+	failOn  string          // substring of a call that errors
+	honors  map[string]bool // signals the fake app dies on, e.g. KILL
 }
 
 func (f *fake) exec(_ context.Context, args ...string) (string, error) {
@@ -42,7 +43,7 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 			return `[{"State":{"Running":true,"Status":"running"}}]`, nil
 		}
 		return `[{"State":{"Running":false,"Status":"exited","ExitCode":137}}]`, nil
-	case args[0] == "exec" && len(args) > 3 && args[3] == "1":
+	case args[0] == "kill" && len(args) >= 4 && f.honors[args[2]]:
 		f.running = false
 	case args[0] == "ps":
 		return f.left, nil
@@ -93,28 +94,69 @@ func TestSetupIsLabeledLoopbackAndHealthy(t *testing.T) {
 	}
 }
 
-func TestProcessKillConfirmedByInspect(t *testing.T) {
-	f := &fake{}
+func killFault(mode string) scenario.Fault {
+	p := map[string]string{}
+	if mode != "" {
+		p["mode"] = mode
+	}
+	return scenario.Fault{ID: "k", Type: scenario.FaultProcessKill, Params: p}
+}
+
+func started(t *testing.T, f *fake) *Backend {
+	t.Helper()
 	b, _ := setup(t, f)
+	b.ConfirmWait = 150 * time.Millisecond
 	if err := b.Setup(context.Background(), scn("img")); err != nil {
 		t.Fatal(err)
 	}
-	inj, err := b.Inject(context.Background(), scenario.Fault{ID: "k", Type: scenario.FaultProcessKill})
-	if err != nil || !inj.Applied || !strings.Contains(inj.Evidence, "exited") {
+	f.calls = nil
+	return b
+}
+
+func TestCrashModeUsesHostSideKillAndIsConfirmedByInspect(t *testing.T) {
+	f := &fake{honors: map[string]bool{"KILL": true}}
+	b := started(t, f)
+	inj, err := b.Inject(context.Background(), killFault("crash"))
+	if err != nil || !inj.Applied || !strings.Contains(inj.Evidence, "signal=KILL") || !strings.Contains(inj.Evidence, "exited") {
+		t.Fatalf("inj=%+v err=%v", inj, err)
+	}
+	if f.calls[0] != "kill --signal KILL korix-app-"+rid {
+		t.Fatalf("must signal from the host, not exec into the container: %v", f.calls)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "exec ") {
+			t.Fatalf("injection must not depend on tools inside the image: %v", f.calls)
+		}
+	}
+}
+
+func TestGracefulModeThatTheAppIgnoresIsNotReportedApplied(t *testing.T) {
+	f := &fake{honors: map[string]bool{"KILL": true}} // app has no TERM handler as PID 1
+	b := started(t, f)
+	inj, err := b.Inject(context.Background(), killFault("graceful"))
+	if err != nil || inj.Applied || !strings.Contains(inj.Evidence, "signal=TERM") || !strings.Contains(inj.Evidence, "still running") {
 		t.Fatalf("inj=%+v err=%v", inj, err)
 	}
 }
 
-func TestKillNotConfirmedWhenStillRunning(t *testing.T) {
-	f := &fake{}
-	b, _ := setup(t, f)
-	_ = b.Setup(context.Background(), scn("img"))
-	f.failOn = "exec korix-app" // the kill command "fails" and the container stays up
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	inj, err := b.Inject(ctx, scenario.Fault{ID: "k", Type: scenario.FaultProcessKill})
-	if inj.Applied {
-		t.Fatalf("must not claim applied: %+v err=%v", inj, err)
+func TestGracefulModeWhenAppHandlesTerm(t *testing.T) {
+	f := &fake{honors: map[string]bool{"TERM": true}}
+	b := started(t, f)
+	if inj, err := b.Inject(context.Background(), killFault("graceful")); err != nil || !inj.Applied {
+		t.Fatalf("inj=%+v err=%v", inj, err)
+	}
+}
+
+func TestKillModeIsRequiredAndNotDefaulted(t *testing.T) {
+	f := &fake{honors: map[string]bool{"KILL": true}}
+	b := started(t, f)
+	for _, m := range []string{"", "term", "kill9"} {
+		if _, err := b.Inject(context.Background(), killFault(m)); err == nil {
+			t.Errorf("mode %q must be refused", m)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("no docker call may happen for an invalid mode: %v", f.calls)
 	}
 }
 
