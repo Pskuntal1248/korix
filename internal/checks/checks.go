@@ -25,8 +25,15 @@ type Result struct {
 	Elapsed string  `json:"elapsed"`
 }
 
+// ReasonInfra marks a check that could not run because the environment failed.
+const ReasonInfra = "infra_error"
+
 // Verdict is the combined outcome.
 type Verdict struct {
+	// Infra lists checks that could not be evaluated because the environment
+	// failed (for example docker itself was unreachable). A verdict with Infra
+	// set says nothing about the app and must not be graded.
+	Infra   []string `json:"infra_errors,omitempty"`
 	Passed  bool     `json:"passed"`
 	Score   float64  `json:"score"` // 0..100, weighted
 	Results []Result `json:"results"`
@@ -107,7 +114,9 @@ func attempt(ctx context.Context, env *Env, c scenario.Check) (reason, detail st
 		}
 		code, out, err := env.Exec(ctx, c.Run)
 		if err != nil {
-			return "exec_error", err.Error()
+			// An error here means the exec transport failed, not that the
+			// command returned non-zero (that is code != 0 below).
+			return ReasonInfra, err.Error()
 		}
 		if code != 0 {
 			return "nonzero_exit", fmt.Sprintf("exit %d: %s", code, truncate(out, 200))
@@ -166,6 +175,9 @@ func Evaluate(ctx context.Context, env *Env, cs []scenario.Check) Verdict {
 			got += r.Weight
 		} else {
 			v.Passed = false
+		}
+		if r.Reason == ReasonInfra {
+			v.Infra = append(v.Infra, r.ID+": "+r.Detail)
 		}
 		v.Results = append(v.Results, r)
 	}
