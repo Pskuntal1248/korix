@@ -13,6 +13,7 @@ faults:
     type: process_kill
     target: app
     at: 5s
+    params: {mode: crash}
 checks:
   - id: up
     type: http
