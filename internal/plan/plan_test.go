@@ -76,3 +76,15 @@ func TestPlanShowsEffectiveDefaultMode(t *testing.T) {
 		t.Fatalf("plan must show the effective default: %+v", p.Steps)
 	}
 }
+
+func TestPlanShowsEffectiveFilesystemPolicy(t *testing.T) {
+	s := &scenario.Scenario{}
+	s.App.Image, s.App.Port = "nginx:1.27", 80
+	if got := fsNote(s); !strings.Contains(got, "read-only, no writable paths") {
+		t.Errorf("got %q", got)
+	}
+	s.App.WritablePaths = []string{"/var/cache/nginx", "/var/run"}
+	if got := fsNote(s); !strings.Contains(got, "empty tmpfs: /var/cache/nginx, /var/run") {
+		t.Errorf("got %q", got)
+	}
+}
