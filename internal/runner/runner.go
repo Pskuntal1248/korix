@@ -23,11 +23,23 @@ import (
 type Backend interface {
 	Setup(ctx context.Context, s *scenario.Scenario) error
 	WaitHealthy(ctx context.Context, s *scenario.Scenario) error
-	Inject(ctx context.Context, f scenario.Fault) error
+	// Inject applies a fault and must confirm, by a mechanism independent of
+	// the scenario checks (for example the firewall rule exists, the process
+	// is gone), whether it actually took hold. A backend that cannot confirm
+	// must return Applied=false. A no-op injector is therefore never mistaken
+	// for a fault the app happened to survive.
+	Inject(ctx context.Context, f scenario.Fault) (Injection, error)
 	// CheckEnv gives checks controller-side access to the app.
 	CheckEnv() *checks.Env
 	// Teardown must be safe to call after a partial Setup.
 	Teardown(ctx context.Context) error
+}
+
+// Injection is the backend's confirmation of one injected fault.
+type Injection struct {
+	FaultID  string `json:"fault_id"`
+	Applied  bool   `json:"applied"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // Agent is the agent under test. It is given only what it is allowed to see.
@@ -37,13 +49,18 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
-	Scenario string          `json:"scenario"`
-	Mode     string          `json:"mode"`
-	Passed   bool            `json:"passed"`
-	Scored   bool            `json:"scored"` // false when excluded (environment failure)
-	Class    failure.Class   `json:"class,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	Verdict  *checks.Verdict `json:"verdict,omitempty"`
+	Scenario   string          `json:"scenario"`
+	Mode       string          `json:"mode"`
+	Passed     bool            `json:"passed"`
+	Scored     bool            `json:"scored"` // false when excluded (environment failure)
+	Class      failure.Class   `json:"class,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Verdict    *checks.Verdict `json:"verdict,omitempty"`
+	Injections []Injection     `json:"injections,omitempty"`
+	// FaultManifested says whether any check failed after injection. In
+	// resilience mode false is a valid finding (the app absorbed the fault)
+	// only because every injection was confirmed Applied.
+	FaultManifested *bool `json:"fault_manifested,omitempty"`
 	// Baseline is the verdict before fault injection.
 	Baseline *checks.Verdict `json:"baseline,omitempty"`
 }
@@ -126,7 +143,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 
 	// inject
 	if e := phase(ctx, l, plan.PhaseInject, 0, func(c context.Context) error {
-		for _, f := range orderedFaults(s) {
+		for _, f := range s.FaultsInOrder() {
 			if f.At.Duration > 0 {
 				select {
 				case <-time.After(f.At.Duration):
@@ -134,36 +151,59 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 					return c.Err()
 				}
 			}
-			if err := b.Inject(c, f); err != nil {
+			inj, err := b.Inject(c, f)
+			if err != nil {
 				return fmt.Errorf("fault %s: %w", f.ID, err)
+			}
+			inj.FaultID = f.ID
+			res.Injections = append(res.Injections, inj)
+			if !inj.Applied {
+				return failure.New(failure.Environment, "injection_not_applied", fmt.Errorf("fault %s: backend could not confirm the fault took effect (%s)", f.ID, inj.Evidence))
 			}
 		}
 		return nil
 	}); e != nil {
-		return fail(failure.Environment, "inject_failed", e)
+		var fe *failure.Error
+		if !errors.As(e, &fe) {
+			return fail(failure.Environment, "inject_failed", e)
+		}
+		return fail(fe.Class, fe.Reason, e)
 	}
 
-	// manifest: an agent mode is only meaningful if the fault changed the
-	// app. If no check ever fails, the run says nothing about the agent, so
-	// it is an unscored environment/scenario problem, not an agent pass.
-	// Resilience mode skips this: a fault with no effect is a valid result.
-	if s.Mode != scenario.ModeResilience {
-		if e := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
-			for {
-				v := checks.Evaluate(c, b.CheckEnv(), s.Checks)
-				if !v.Passed {
+	// manifest: wait for at least one check to fail after injection. This is
+	// a weak signal: it shows the app changed, not that the intended symptom
+	// appeared (an unrelated failure also passes the gate). A per-fault
+	// expected symptom would be stronger and is not implemented yet.
+	//
+	// Agent modes: no failing check means the run says nothing about the
+	// agent, so it ends as an unscored environment problem.
+	// Resilience mode: every injection was already confirmed Applied, so "no
+	// check failed" is a real finding (the app absorbed the fault), recorded
+	// in Result.FaultManifested rather than treated as an error.
+	manifested := false
+	mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
+		for {
+			v := checks.Evaluate(c, b.CheckEnv(), s.Checks)
+			// A check that failed only because our own deadline expired is
+			// not evidence that the fault had an effect.
+			if !v.Passed && c.Err() == nil {
+				manifested = true
+				return nil
+			}
+			select {
+			case <-c.Done():
+				if s.Mode == scenario.ModeResilience && errors.Is(c.Err(), context.DeadlineExceeded) {
 					return nil
 				}
-				select {
-				case <-c.Done():
-					return failure.New(failure.Environment, "fault_not_manifested", errors.New("all checks still pass after fault injection"))
-				case <-time.After(manifestPoll):
-				}
+				return failure.New(failure.Environment, "fault_not_manifested", errors.New("all checks still pass after fault injection"))
+			case <-time.After(manifestPoll):
 			}
-		}); e != nil {
-			return fail(failure.Environment, "fault_not_manifested", e)
 		}
+	})
+	if mErr != nil {
+		return fail(failure.Environment, "fault_not_manifested", mErr)
 	}
+	res.FaultManifested = &manifested
 
 	// agent (or observe)
 	if s.Mode == scenario.ModeResilience {
@@ -228,16 +268,6 @@ func baselineLimit(s *scenario.Scenario) time.Duration {
 		return s.App.Health.Within.Duration
 	}
 	return 60 * time.Second
-}
-
-func orderedFaults(s *scenario.Scenario) []scenario.Fault {
-	out := append([]scenario.Fault(nil), s.Faults...)
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].At.Duration < out[j-1].At.Duration; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
-	return out
 }
 
 func firstFailure(v checks.Verdict) string {
