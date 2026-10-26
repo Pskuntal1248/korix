@@ -65,22 +65,53 @@ over HTTP on the run network. The agent gets no Docker access. The gateway:
   by the checks. A diagnosis stage needs a judge, which needs a model, and is
   not designed here.
 
-## Open tensions (decide before building)
+## Proposed control plane for changing the app (not built)
 
-- The backend runs the app container read-only, so `write_file` could not
-  change anything. Fixing a config or code fault needs a writable app
-  filesystem, or a declared writable path. That is a backend and schema
-  decision, and it affects how faults are recreated.
-- No restart policy exists, so an agent cannot bring a stopped app back with
-  exec alone. A gateway `restart` tool or an explicit `app.restart` setting is
-  needed. It also decides whether resilience mode can ever observe recovery.
-- `shell` as exec in the app container gives the agent whatever tools the app
-  image has. Distroless images have none. This is a limit, not a bug.
-- Agent images: who builds them, and how the Python runtime and its
-  dependencies get in without network egress. SREGym pre-installs tools through
-  a volume before applying network limits (`prepare_agent_tools`).
+The agent never gets Docker. Every change to the app goes through a fixed set
+of gateway tools that the controller implements and logs. Each tool acts only
+on the run's labeled app container.
+
+- Stable address: a recreate keeps the container name and network, so the
+  in-network name (for example `korix-app-<run id>`) does not change even when
+  the host-published port does. The agent uses the in-network name, which makes
+  the refreshed-URL problem disappear for the agent. Controller-side checks
+  keep using the backend's current address.
+- Files: `write_file` needs a writable app filesystem. Proposal: an explicit
+  scenario setting `app.writable` (default false, shown in the plan). Without
+  it the app stays `--read-only` and `write_file` is refused with a clear
+  error, not silently ignored. Writes land in the container's writable layer,
+  so a recreate or `Reset` discards them.
+- Restart: gateway tool `restart_app` runs `docker restart` on the app
+  container. It keeps the env and the writable layer. It is not a recreate.
+- Config: gateway tools `get_env` and `set_env` (key, value). `set_env`
+  recreates the container with that one change from the base spec plus any
+  earlier agent changes, using the same code path as the env fault. This is the
+  Docker-native counterpart of SREGym's `kubectl set env`. The agent can read
+  the current env (as it could in SREGym) but never sees the scenario's fault
+  params, so a fix still requires diagnosing the cause.
+- Restart policy: an explicit `app.restart` (`no` default, `on-failure`),
+  shown in the plan. It decides whether resilience mode can observe
+  self-recovery. It is not implied by the agent tools.
+- Audit: every gateway call goes to the ledger with the tool, arguments
+  (redacted for env values, as the plan does) and result status.
+
+Grading is unchanged and independent: the controller runs the checks against
+the app, and a tool call that claims success proves nothing.
+
+## Still open
+
+- Whether `set_env` should be limited to keys already present or declared by
+  the scenario, so an agent cannot add arbitrary variables to pass a check.
+- `shell` as exec in the app container gives the agent only what the app image
+  has. Distroless images have no shell. That is a limit, not a bug.
+- Agent images: who builds them, and how the Python runtime and dependencies
+  get in without network egress. SREGym pre-installs tools through a volume
+  before applying network limits (`prepare_agent_tools`).
 - Isolation between benchmark trials needs fresh app state, which `Reset` does
-  not provide (configuration only).
+  not provide (configuration only). A writable layer helps here, but data
+  volumes (`app.data`, still refused) do not.
+- A diagnosis stage needs a judge, which needs a model call and explicit
+  authority. Not designed here.
 
 ## Not claimed
 
