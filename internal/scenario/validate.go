@@ -209,6 +209,10 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			add("faults", "at least one fault is required in %s mode", s.Mode)
 		}
 	}
+	checkIDs := map[string]bool{}
+	for _, c := range s.Checks {
+		checkIDs[c.ID] = true
+	}
 	seen := map[string]bool{}
 	for i, f := range s.Faults {
 		p := fmt.Sprintf("faults[%d]", i)
@@ -224,6 +228,11 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 		}
 		if len(services) > 0 && !services[f.Target] {
 			add(p+".target", "service %q does not exist (known: %s)", f.Target, keys(services))
+		}
+		for j, id := range f.Expect {
+			if !checkIDs[id] {
+				add(fmt.Sprintf("%s.expect[%d]", p, j), "no check with id %q (known: %s)", id, keys(checkIDs))
+			}
 		}
 		for _, k := range requiredParams[f.Type] {
 			if f.Params[k] == "" {
