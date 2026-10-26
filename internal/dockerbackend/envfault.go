@@ -11,10 +11,6 @@ import (
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
 
-// deadAddr is the BaseURL used when the recreated container is not running,
-// so checks fail as an app result instead of reaching a stale address.
-const deadAddr = "http://127.0.0.1:0"
-
 // injectEnv implements config_failure with source env. A container's
 // environment is fixed at creation, so the app container is removed and
 // recreated from the base spec with one variable overridden.
@@ -86,20 +82,49 @@ func (b *Backend) recreate(ctx context.Context, spec dockercli.RunSpec) (bool, e
 	if serr != nil {
 		return false, fmt.Errorf("inspect after recreate: %w", serr)
 	}
-	addr := deadAddr
+	addr := ""
 	if st.Running {
-		out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(b.port)+"/tcp")
-		if err != nil {
-			return false, fmt.Errorf("port after recreate: %w", err)
+		hostAddr, perr := b.publishedAddr(ctx)
+		switch {
+		case perr == nil:
+			b.addr, addr = hostAddr, "http://"+hostAddr
+		default:
+			// The app may have exited between the inspect and the port
+			// lookup, which an expected config fault can cause. Ask again:
+			// stopped is an app state; still running, or unknown, is infra.
+			st2, serr2 := b.state(ctx)
+			if serr2 != nil || st2.Running {
+				return false, fmt.Errorf("port after recreate: %w", perr)
+			}
+			st = st2
 		}
-		hostAddr, err := dockercli.ParsePort(out)
-		if err != nil {
-			return false, err
-		}
-		b.addr, addr = hostAddr, "http://"+hostAddr
 	}
 	next := *old
-	next.BaseURL = addr
+	next.BaseURL = addr // empty when stopped; Stopped answers before any request
+	next.Stopped = b.stoppedHook
 	b.setEnv(&next)
-	return st.Running, nil
+	return addr != "", nil
+}
+
+func (b *Backend) publishedAddr(ctx context.Context) (string, error) {
+	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(b.port)+"/tcp")
+	if err != nil {
+		return "", err
+	}
+	return dockercli.ParsePort(out)
+}
+
+// stoppedHook is the checks.Env.Stopped for this backend: it asks docker
+// whether the app container is running. Residual race: the state can change
+// right after the answer, so a check may see "running" and then find the app
+// gone, which then fails as unreachable (still an app result).
+func (b *Backend) stoppedHook(ctx context.Context) (string, bool, error) {
+	st, err := b.state(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if st.Running {
+		return "", false, nil
+	}
+	return fmt.Sprintf("app container not running (status %s, exit code %d)", st.Status, st.ExitCode), true, nil
 }
