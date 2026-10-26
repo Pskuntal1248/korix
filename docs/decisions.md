@@ -73,3 +73,20 @@ reported as not applied rather than as a surviving app. The scenario author
 chooses the mode; Korix does not.
 
 Confirmed only against a fake docker. `make docker-live` exercises `crash`.
+
+## Classifying `docker exec` failures (correction)
+
+An earlier note here treated docker's exit 125 as the "docker itself failed"
+signal for `docker exec`. Docker's documented 125/126/127 belong to
+`docker run` (https://docs.docker.com/engine/containers/run/, "Exit status");
+the exec reference (https://docs.docker.com/reference/cli/docker/container/exec/)
+only says exec works while PID 1 runs and documents no exit code for its own
+errors. So the backend now decides like this:
+
+1. docker did not run to completion (binary missing, context cancelled), or exit 125: infrastructure error.
+2. stderr shows the daemon refused ("Error response from daemon", "Cannot connect to the Docker daemon"): inspect the container. Stopped means the app is dead, so the check fails as an app result. Running, or inspect itself fails, means infrastructure error.
+3. Anything else: the command's own exit code.
+
+Rule 2 depends on docker's error text, which is a heuristic. The dockerlive
+test logs what a real daemon returns for exec into a stopped container and
+asserts the classification; until someone runs it, this is unverified.
