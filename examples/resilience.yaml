@@ -1,3 +1,10 @@
+# Expected outcome on real Docker (unrun so far; this is the prediction):
+# nginx has no restart policy, so after the kill it stays down. The check
+# fails, so `korix run` prints "FAILED: app/checks_failed", fault manifested:
+# true, injection applied, and exits 1. That is a correct resilience finding
+# (this app did not recover on its own), not a harness failure. Exit 0 would
+# mean the app survived the fault; exit 3 would mean the run was not scored.
+# Artifacts: korix-results/<run id>/result.json and ledger.jsonl.
 apiVersion: korix/v1alpha1
 kind: Scenario
 metadata:
