@@ -41,7 +41,7 @@ app:
   build: {context: ., port: 80}
   health: {path: /h}
 faults:
-  - {id: f1, type: process_kill, target: app}
+  - {id: f1, type: process_kill, target: app, params: {mode: crash}}
 agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
 checks:
   - {id: c1, type: http, path: /h}
@@ -268,7 +268,7 @@ func TestFaultsInOrderIsStableAndDoesNotMutate(t *testing.T) {
 }
 
 func TestExpectValidation(t *testing.T) {
-	y := strings.Replace(base, "type: process_kill, target: app}", "type: process_kill, target: app, expect: [c1]}", 1)
+	y := strings.Replace(base, "type: process_kill, target: app, params: {mode: crash}}", "type: process_kill, target: app, params: {mode: crash}, expect: [c1]}", 1)
 	s := parse(t, y)
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
