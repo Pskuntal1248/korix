@@ -1,0 +1,179 @@
+// Package scenario defines the Korix Scenario file: the contract between a
+// user's app, the fault to inject, the agent under test and the hidden checks
+// that decide whether the app recovered.
+//
+// Field choices are provisional. Accepting a value here (for example a mode or
+// fault type) does not mean the engine can run it yet.
+//
+// The shape follows the structure used by SREGym (app + fault + reset +
+// separate evaluator) but is Docker/Compose based and adds Korix's own modes.
+package scenario
+
+import "time"
+
+const (
+	APIVersion = "korix/v1alpha1"
+	Kind       = "Scenario"
+)
+
+// Mode selects how a run is graded. All modes share one engine.
+type Mode string
+
+const (
+	// ModeIncidentLibrary injects a fault from the postmortem-based library.
+	ModeIncidentLibrary Mode = "incident_library"
+	// ModeCustomFault injects a fault the user defined in the file.
+	ModeCustomFault Mode = "custom_fault"
+	// ModeBenchmark runs several agent variants under identical conditions.
+	ModeBenchmark Mode = "benchmark"
+	// ModeResilience injects faults with no agent, to measure the app itself.
+	ModeResilience Mode = "resilience"
+)
+
+// Scenario is the root document.
+type Scenario struct {
+	APIVersion string   `yaml:"apiVersion"`
+	Kind       string   `yaml:"kind"`
+	Metadata   Metadata `yaml:"metadata"`
+	Mode       Mode     `yaml:"mode"`
+
+	App       App        `yaml:"app"`
+	Incident  *Incident  `yaml:"incident,omitempty"`
+	Faults    []Fault    `yaml:"faults,omitempty"`
+	Agent     *Agent     `yaml:"agent,omitempty"`
+	Benchmark *Benchmark `yaml:"benchmark,omitempty"`
+	Checks    []Check    `yaml:"checks"`
+	Limits    Limits     `yaml:"limits"`
+}
+
+type Metadata struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description,omitempty"`
+}
+
+// App says how to build and start the user's application. Exactly one of
+// Build, Compose or Image must be set.
+type App struct {
+	Build   *Build   `yaml:"build,omitempty"`
+	Compose *Compose `yaml:"compose,omitempty"`
+	Image   string   `yaml:"image,omitempty"`
+	// Port is the app port; required with image, ignored otherwise.
+	Port int `yaml:"port,omitempty"`
+
+	// Health is how Korix knows the app is up before and after the fault.
+	Health Health `yaml:"health"`
+	// Data is optional. Provide it only when the app needs schema or fixtures.
+	Data *Data `yaml:"data,omitempty"`
+}
+
+type Build struct {
+	Context    string `yaml:"context"`
+	Dockerfile string `yaml:"dockerfile,omitempty"`
+	Port       int    `yaml:"port"`
+}
+
+type Compose struct {
+	File    string `yaml:"file"`
+	Service string `yaml:"service"` // the service that is probed and faulted
+	Port    int    `yaml:"port"`
+}
+
+type Health struct {
+	Path   string   `yaml:"path"`
+	Status int      `yaml:"status,omitempty"` // default 200
+	Within Duration `yaml:"within,omitempty"` // time allowed to become healthy
+}
+
+type Data struct {
+	Schema   string `yaml:"schema,omitempty"`   // schema or migrations path
+	Fixtures string `yaml:"fixtures,omitempty"` // fixture path
+}
+
+// Incident references an entry in the postmortem-derived library.
+type Incident struct {
+	ID string `yaml:"id"`
+}
+
+// FaultType is the closed set of fault recipes the engine understands.
+type FaultType string
+
+const (
+	FaultNetworkBlock   FaultType = "network_block"
+	FaultConfigFailure  FaultType = "config_failure"
+	FaultSourceOverlay  FaultType = "source_overlay"
+	FaultProcessKill    FaultType = "process_kill"
+	FaultResourceLimit  FaultType = "resource_limit"
+	FaultDependencyDown FaultType = "dependency_down"
+)
+
+// Fault is one injection step.
+type Fault struct {
+	ID     string            `yaml:"id"`
+	Type   FaultType         `yaml:"type"`
+	Target string            `yaml:"target"` // a service name
+	At     Duration          `yaml:"at,omitempty"`
+	Params map[string]string `yaml:"params,omitempty"`
+}
+
+// Agent describes the agent under test. Python is the default runtime.
+type Agent struct {
+	Runtime    string   `yaml:"runtime"` // "python" or "command"
+	Entrypoint string   `yaml:"entrypoint"`
+	Model      string   `yaml:"model,omitempty"`
+	Tools      []string `yaml:"tools"` // allowlist of tool names
+	MaxSteps   int      `yaml:"maxSteps,omitempty"`
+}
+
+// Benchmark compares agent variants under one scenario.
+type Benchmark struct {
+	Variants []Variant `yaml:"variants"`
+	Repeats  int       `yaml:"repeats,omitempty"`
+	// Control, when true, also runs the fault with no agent so autonomous
+	// recovery can be separated from the agent's contribution.
+	Control bool `yaml:"control,omitempty"`
+}
+
+type Variant struct {
+	Name  string `yaml:"name"`
+	Model string `yaml:"model,omitempty"`
+	// Env holds non-secret settings. Secrets are never stored in the file.
+	Env map[string]string `yaml:"env,omitempty"`
+}
+
+// CheckType is the closed set of check kinds.
+type CheckType string
+
+const (
+	CheckHTTP    CheckType = "http"
+	CheckCommand CheckType = "command"
+)
+
+// Check is a hidden verification. The agent never sees checks.
+type Check struct {
+	ID     string    `yaml:"id"`
+	Type   CheckType `yaml:"type"`
+	Weight float64   `yaml:"weight,omitempty"` // default 1
+	// http
+	Path   string `yaml:"path,omitempty"`
+	Status int    `yaml:"status,omitempty"`
+	Body   string `yaml:"bodyContains,omitempty"`
+	// command: must be executed inside the target service's sandbox by the
+	// backend, never on the host and never with agent-controlled input.
+	Run string `yaml:"run,omitempty"`
+	// Sustain is how long the check must keep passing.
+	Sustain Duration `yaml:"sustain,omitempty"`
+}
+
+// Limits bound each phase so a stuck phase cannot hang a run.
+type Limits struct {
+	Setup Duration `yaml:"setup"`
+	Agent Duration `yaml:"agent,omitempty"`
+	// Manifest is how long to wait after injection for at least one check to
+	// fail, proving the fault had an effect. Defaults to 30s. Agent modes only.
+	Manifest Duration `yaml:"manifest,omitempty"`
+	Grade    Duration `yaml:"grade"`
+	Teardown Duration `yaml:"teardown,omitempty"`
+}
+
+// Duration is a time.Duration that unmarshals from strings like "90s".
+type Duration struct{ time.Duration }
