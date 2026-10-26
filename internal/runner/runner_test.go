@@ -29,6 +29,8 @@ type fakeBackend struct {
 	torndown    atomic.Int32
 	injected    []string
 	breakOnInj  bool
+	otherBroken atomic.Bool // fault that breaks only /other
+	breakOther  bool
 	noop        bool // injector reports it could not apply the fault
 	setupBlocks bool
 }
@@ -37,6 +39,10 @@ func newFake() *fakeBackend {
 	f := &fakeBackend{breakOnInj: true}
 	f.healthy.Store(true)
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" && f.otherBroken.Load() {
+			w.WriteHeader(500)
+			return
+		}
 		if !f.healthy.Load() {
 			w.WriteHeader(500)
 			return
@@ -62,6 +68,9 @@ func (f *fakeBackend) Inject(_ context.Context, fl scenario.Fault) (Injection, e
 		return Injection{Applied: false, Evidence: "rule not found after apply"}, nil
 	}
 	f.injected = append(f.injected, fl.ID)
+	if f.breakOther {
+		f.otherBroken.Store(true)
+	}
 	if f.breakOnInj {
 		f.healthy.Store(false)
 	}
@@ -347,5 +356,67 @@ func TestModeGuards(t *testing.T) {
 	bad := strings.Replace(y, "mode: custom_fault", "mode: nope", 1)
 	if _, err := Run(context.Background(), scen(t, bad), newFake(), nil, l); err == nil {
 		t.Fatal("invalid scenario must not run")
+	}
+}
+
+const yExpect = `
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: t}
+mode: custom_fault
+app:
+  build: {context: ., port: 80}
+  health: {path: /}
+faults:
+  - {id: f1, type: process_kill, target: app, expect: [EXPECT]}
+agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
+checks:
+  - {id: up, type: http, path: /}
+  - {id: other, type: http, path: /other}
+limits: {setup: 2s, agent: 2s, grade: 2s, manifest: 150ms}
+`
+
+func TestExpectedSymptomMustMatch(t *testing.T) {
+	old := manifestPoll
+	manifestPoll = 5 * time.Millisecond
+	defer func() { manifestPoll = old }()
+
+	// The fault breaks only /other. Expecting "up" to fail must NOT be
+	// satisfied by this unrelated failure.
+	f := newFake()
+	f.breakOnInj, f.breakOther = false, true
+	l, _ := led(t)
+	ran := false
+	res, err := Run(context.Background(), scen(t, strings.Replace(yExpect, "EXPECT", "up", 1)), f, fnAgent(func(context.Context) error { ran = true; return nil }), l)
+	if err == nil || res.Reason != "fault_not_manifested" || ran {
+		t.Fatalf("wrong symptom must not satisfy the gate: res=%+v err=%v ran=%v", res, err, ran)
+	}
+	if !strings.Contains(err.Error(), "up") || !strings.Contains(err.Error(), "still passing") {
+		t.Fatalf("error should name the expected check: %v", err)
+	}
+
+	// Expecting "other" is satisfied.
+	f = newFake()
+	f.breakOnInj, f.breakOther = false, true
+	l, _ = led(t)
+	res, err = Run(context.Background(), scen(t, strings.Replace(yExpect, "EXPECT", "other", 1)), f, fnAgent(func(context.Context) error {
+		f.otherBroken.Store(false)
+		return nil
+	}), l)
+	if err != nil || !res.Passed || res.FaultManifested == nil || !*res.FaultManifested {
+		t.Fatalf("expected symptom should pass the gate: res=%+v err=%v", res, err)
+	}
+}
+
+func TestSymptomShown(t *testing.T) {
+	v := checks.Verdict{Results: []checks.Result{{ID: "a", Passed: true}, {ID: "b", Passed: false}}}
+	if !symptomShown(v, nil) {
+		t.Fatal("any failure counts when nothing is expected")
+	}
+	if symptomShown(v, []string{"a"}) || !symptomShown(v, []string{"b"}) || symptomShown(v, []string{"a", "b"}) {
+		t.Fatal("every expected check must be failing")
+	}
+	if symptomShown(checks.Verdict{Passed: true, Results: []checks.Result{{ID: "a", Passed: true}}}, nil) {
+		t.Fatal("no failure, no symptom")
 	}
 }
