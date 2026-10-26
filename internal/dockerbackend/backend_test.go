@@ -21,12 +21,14 @@ import (
 const rid = "unit-test-run-0001"
 
 type fake struct {
-	calls   []string
-	running bool
-	addr    string
-	left    string          // what `ps -aq` lists
-	failOn  string          // substring of a call that errors
-	honors  map[string]bool // signals the fake app dies on, e.g. KILL
+	calls     []string
+	running   bool
+	addr      string
+	left      string          // what `ps -aq` lists
+	failOn    string          // substring of a call that errors
+	honors    map[string]bool // signals the fake app dies on, e.g. KILL
+	stopSig   string          // Config.StopSignal the fake image reports ("" = none)
+	stopFails bool            // docker stop leaves the container running
 }
 
 func (f *fake) exec(_ context.Context, args ...string) (string, error) {
@@ -39,10 +41,15 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 	case args[0] == "port":
 		return f.addr + "\n", nil
 	case args[0] == "inspect":
+		cfg := `"Config":{"StopSignal":"` + f.stopSig + `"}`
 		if f.running {
-			return `[{"State":{"Running":true,"Status":"running"}}]`, nil
+			return `[{` + cfg + `,"State":{"Running":true,"Status":"running"}}]`, nil
 		}
-		return `[{"State":{"Running":false,"Status":"exited","ExitCode":137}}]`, nil
+		return `[{` + cfg + `,"State":{"Running":false,"Status":"exited","ExitCode":143}}]`, nil
+	case args[0] == "stop":
+		if !f.stopFails {
+			f.running = false
+		}
 	case args[0] == "kill" && len(args) >= 4 && f.honors[args[2]]:
 		f.running = false
 	case args[0] == "ps":
@@ -117,7 +124,7 @@ func TestCrashModeUsesHostSideKillAndIsConfirmedByInspect(t *testing.T) {
 	f := &fake{honors: map[string]bool{"KILL": true}}
 	b := started(t, f)
 	inj, err := b.Inject(context.Background(), killFault("crash"))
-	if err != nil || !inj.Applied || !strings.Contains(inj.Evidence, "signal=KILL") || !strings.Contains(inj.Evidence, "exited") {
+	if err != nil || !inj.Applied || !strings.Contains(inj.Evidence, "signal=SIGKILL") || !strings.Contains(inj.Evidence, "exited") {
 		t.Fatalf("inj=%+v err=%v", inj, err)
 	}
 	if f.calls[0] != "kill --signal KILL korix-app-"+rid {
@@ -130,27 +137,69 @@ func TestCrashModeUsesHostSideKillAndIsConfirmedByInspect(t *testing.T) {
 	}
 }
 
-func TestGracefulModeThatTheAppIgnoresIsNotReportedApplied(t *testing.T) {
-	f := &fake{honors: map[string]bool{"KILL": true}} // app has no TERM handler as PID 1
+func TestGracefulUsesDockerStopWithTimeoutAndRecordsEffectiveSignal(t *testing.T) {
+	cases := []struct {
+		name, stopSig, wantSig, wantSrc string
+	}{
+		{"image sets none", "", "SIGTERM", "docker default"},
+		{"image sets SIGQUIT", "SIGQUIT", "SIGQUIT", "configured by the image"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fake{stopSig: c.stopSig}
+			b := started(t, f)
+			fault := killFault("graceful")
+			fault.Params["grace"] = "7s"
+			inj, err := b.Inject(context.Background(), fault)
+			if err != nil || !inj.Applied {
+				t.Fatalf("inj=%+v err=%v", inj, err)
+			}
+			for _, w := range []string{"stop_signal=" + c.wantSig, c.wantSrc, "grace=7s", "elapsed=", "exit=143", "not determined"} {
+				if !strings.Contains(inj.Evidence, w) {
+					t.Errorf("evidence missing %q: %s", w, inj.Evidence)
+				}
+			}
+			if strings.Contains(strings.ToLower(inj.Evidence), "escalat") && !strings.Contains(inj.Evidence, "not determined") {
+				t.Errorf("must not claim escalation: %s", inj.Evidence)
+			}
+			stop := ""
+			for _, call := range f.calls {
+				if strings.HasPrefix(call, "stop") {
+					stop = call
+				}
+			}
+			if stop != "stop --time 7 korix-app-"+rid {
+				t.Fatalf("stop call = %q (must not override the image's stop signal)", stop)
+			}
+		})
+	}
+}
+
+func TestGracefulStopThatLeavesContainerRunningIsNotApplied(t *testing.T) {
+	f := &fake{stopFails: true}
 	b := started(t, f)
 	inj, err := b.Inject(context.Background(), killFault("graceful"))
-	if err != nil || inj.Applied || !strings.Contains(inj.Evidence, "signal=TERM") || !strings.Contains(inj.Evidence, "still running") {
+	if err != nil || inj.Applied || !strings.Contains(inj.Evidence, "still running") {
 		t.Fatalf("inj=%+v err=%v", inj, err)
 	}
 }
 
-func TestGracefulModeWhenAppHandlesTerm(t *testing.T) {
-	f := &fake{honors: map[string]bool{"TERM": true}}
-	b := started(t, f)
-	if inj, err := b.Inject(context.Background(), killFault("graceful")); err != nil || !inj.Applied {
-		t.Fatalf("inj=%+v err=%v", inj, err)
-	}
-}
-
-func TestKillModeIsRequiredAndNotDefaulted(t *testing.T) {
+func TestModeDefaultsToCrashAndIsRecordedAsDefault(t *testing.T) {
 	f := &fake{honors: map[string]bool{"KILL": true}}
 	b := started(t, f)
-	for _, m := range []string{"", "term", "kill9"} {
+	inj, err := b.Inject(context.Background(), killFault(""))
+	if err != nil || !inj.Applied || !strings.Contains(inj.Evidence, "mode=crash (default)") {
+		t.Fatalf("inj=%+v err=%v", inj, err)
+	}
+	if f.calls[0] != "kill --signal KILL korix-app-"+rid {
+		t.Fatalf("calls=%v", f.calls)
+	}
+}
+
+func TestUnknownModeIsRefusedWithNoDockerCall(t *testing.T) {
+	f := &fake{honors: map[string]bool{"KILL": true}}
+	b := started(t, f)
+	for _, m := range []string{"term", "kill9"} {
 		if _, err := b.Inject(context.Background(), killFault(m)); err == nil {
 			t.Errorf("mode %q must be refused", m)
 		}
