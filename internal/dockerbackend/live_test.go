@@ -204,3 +204,29 @@ func TestLiveConfigFaultThatStopsTheApp(t *testing.T) {
 		t.Fatalf("after reset: %+v", v)
 	}
 }
+
+// The image the shipped resilience example uses. Regression for a real
+// failure: with a read-only root filesystem the official nginx image exits at
+// start (it writes /var/cache/nginx and /var/run), so the app never ran. Needs
+// to pull nginx:1.27 on first use.
+func TestLiveBackendStartsOfficialNginx(t *testing.T) {
+	rid := fmt.Sprintf("live-%d", time.Now().UnixNano())
+	b := &Backend{RunID: rid, ProjectDir: "../..", Exec: dockercli.OSExec, LogsExec: dockercli.OSExecCombined}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := b.Teardown(ctx); err != nil {
+			t.Errorf("teardown: %v", err)
+		}
+	})
+	s := &scenario.Scenario{App: scenario.App{
+		Image:  "nginx:1.27",
+		Port:   80,
+		Health: scenario.Health{Path: "/", Within: scenario.Duration{Duration: 30 * time.Second}},
+	}}
+	if err := b.Setup(ctx, s); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("healthy: %v", err)
+	}
+}
