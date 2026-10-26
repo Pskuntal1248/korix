@@ -119,7 +119,7 @@ func TestSetupIsLabeledLoopbackAndHealthy(t *testing.T) {
 			t.Errorf("missing %q in calls:\n%s", want, all)
 		}
 	}
-	for _, bad := range []string{"--read-only", "--privileged", "--network host", " -v ", "prune"} {
+	for _, bad := range []string{"--privileged", "--network host", " -v ", "prune"} {
 		if strings.Contains(all, bad) {
 			t.Errorf("unsafe %q in calls", bad)
 		}
@@ -368,15 +368,59 @@ func TestIsDaemonError(t *testing.T) {
 	}
 }
 
-func TestReadOnlyIsOptInNotDefault(t *testing.T) {
+func TestRootIsReadOnlyWithOnlyDeclaredTmpfs(t *testing.T) {
 	f := &fake{}
 	b, _ := setup(t, f)
-	b.ReadOnly = true
+	sc := scn("img")
+	sc.App.WritablePaths = []string{"/var/cache/nginx", "/var/run"}
+	if err := b.Setup(context.Background(), sc); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(f.calls, "\n")
+	for _, want := range []string{"--read-only", "--tmpfs /var/cache/nginx:rw,nosuid,nodev,noexec,size=64m", "--tmpfs /var/run:rw,nosuid,nodev,noexec,size=64m"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+	if strings.Count(all, "--tmpfs") != 2 {
+		t.Errorf("only declared paths may be mounted, got:\n%s", all)
+	}
+}
+
+func TestNoDeclaredPathsMeansNoTmpfs(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
 	if err := b.Setup(context.Background(), scn("img")); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(f.calls, "\n"), "--read-only") {
-		t.Fatal("ReadOnly=true must pass --read-only")
+	all := strings.Join(f.calls, "\n")
+	if !strings.Contains(all, "--read-only") || strings.Contains(all, "--tmpfs") {
+		t.Fatalf("want read-only and no default tmpfs:\n%s", all)
+	}
+}
+
+func TestWritableRootIsExplicitOptIn(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	b.WritableRoot = true
+	if err := b.Setup(context.Background(), scn("img")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(f.calls, "\n"), "--read-only") {
+		t.Fatal("WritableRoot must not pass --read-only")
+	}
+}
+
+func TestRedactLogMasksCommonShapesBestEffort(t *testing.T) {
+	in := "DB_PASSWORD=hunter2 api_key: abc123 Authorization: Bearer abcdefgh12345 url postgres://u:pw@h/db plain line"
+	out := redactLog(in)
+	for _, leak := range []string{"hunter2", "abc123", "abcdefgh12345", ":pw@"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("leaked %q: %s", leak, out)
+		}
+	}
+	if !strings.Contains(out, "plain line") {
+		t.Errorf("over-redacted: %s", out)
 	}
 }
 
