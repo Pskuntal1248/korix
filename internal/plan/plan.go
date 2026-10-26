@@ -60,7 +60,7 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		add(PhaseInject, fmt.Sprintf("inject incident %q from the library", s.Incident.ID), 0)
 	} else {
 		for _, f := range s.FaultsInOrder() {
-			add(PhaseInject, fmt.Sprintf("inject %s on %s (id %s) at +%s", f.Type, f.Target, f.ID, f.At.Duration), 0)
+			add(PhaseInject, fmt.Sprintf("inject %s at +%s", f.Describe(), f.At.Duration), 0)
 		}
 	}
 
