@@ -17,6 +17,7 @@ faults:
     type: network_block
     target: web
     at: 10s
+    expect: [health]
     params:
       to: db
 agent:
