@@ -158,6 +158,27 @@ func ParseInspectState(out string) (State, error) {
 	return State{Running: s.Running, ExitCode: s.ExitCode, Status: s.Status}, nil
 }
 
+// ParseStopSignal reads Config.StopSignal from `docker inspect` output. The
+// second result is false when the container sets none, in which case docker
+// uses SIGTERM (docker stop reference).
+func ParseStopSignal(out string) (string, bool, error) {
+	var arr []struct {
+		Config struct {
+			StopSignal string `json:"StopSignal"`
+		} `json:"Config"`
+	}
+	if err := json.Unmarshal([]byte(out), &arr); err != nil {
+		return "", false, fmt.Errorf("parse docker inspect: %w", err)
+	}
+	if len(arr) != 1 {
+		return "", false, fmt.Errorf("expected 1 inspect result, got %d", len(arr))
+	}
+	if sig := arr[0].Config.StopSignal; sig != "" {
+		return sig, true, nil
+	}
+	return "SIGTERM", false, nil
+}
+
 // ParsePort reads `docker port <container> <port>/tcp` output such as
 // "127.0.0.1:49153" and returns the host address.
 func ParsePort(out string) (string, error) {
