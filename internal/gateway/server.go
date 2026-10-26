@@ -1,0 +1,240 @@
+package gateway
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// Executor is what the gateway needs from the app side. The gateway never
+// sees Docker; the backend implements this. Env returns the app's CURRENT
+// environment (what the running app has now, including any injected fault);
+// the gateway decides what the agent may see of it.
+type Executor interface {
+	Env(ctx context.Context) (map[string]string, error)
+	// SetEnv changes one variable on the CURRENT configuration and returns a
+	// short factual note about side effects (for example that the app was
+	// recreated). It must not return the value.
+	SetEnv(ctx context.Context, key, value string) (note string, err error)
+}
+
+// Response is the only shape an agent ever receives.
+type Response struct {
+	OK     bool   `json:"ok"`
+	Output string `json:"output,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// Server serves tool calls for ONE run. It is an http.Handler and does not
+// listen: how an agent container reaches it is a separate, unverified
+// decision (see docs/agent-runtime.md). Whatever the transport, every call
+// needs the per-run bearer token.
+type Server struct {
+	Policy *Policy
+	Token  string
+	Exec   Executor
+	// VisibleEnv: names whose values get_env may show. All others are hidden.
+	VisibleEnv map[string]bool
+	// Audit receives one ledger-safe line per call. Never a token or a value.
+	Audit func(line string)
+
+	mu        sync.Mutex // one call at a time: a set_env recreate must not interleave
+	submitted bool
+	closed    bool
+	once      sync.Once
+	done      chan struct{}
+}
+
+// SubmitCh is closed when the agent calls submit.
+func (s *Server) SubmitCh() <-chan struct{} {
+	s.once.Do(func() { s.done = make(chan struct{}) })
+	return s.done
+}
+
+// Close ends the run's access: later calls get 410. Call it at the end of the
+// agent phase, before grading.
+func (s *Server) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+}
+
+// Submitted reports whether the agent ended the run with submit.
+func (s *Server) Submitted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.submitted
+}
+
+func (s *Server) audit(format string, a ...any) {
+	if s.Audit != nil {
+		s.Audit(fmt.Sprintf(format, a...))
+	}
+}
+
+func reply(w http.ResponseWriter, code int, r Response) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(r)
+}
+
+// Handler returns the single endpoint: POST /v1/call.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/call", s.call)
+	return mux
+}
+
+func (s *Server) call(w http.ResponseWriter, req *http.Request) {
+	// Authenticate before reading the body or saying anything useful.
+	got := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	if !TokenMatches(s.Token, got) {
+		s.audit("auth failed")
+		reply(w, http.StatusUnauthorized, Response{Error: "unauthorized"})
+		return
+	}
+	if req.Method != http.MethodPost {
+		reply(w, http.StatusMethodNotAllowed, Response{Error: "POST only"})
+		return
+	}
+	l := s.Policy.Limits
+	req.Body = http.MaxBytesReader(w, req.Body, int64(l.MaxCommand+l.MaxWrite+4096))
+	var r Request
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		reply(w, http.StatusBadRequest, Response{Error: "bad request body"})
+		return
+	}
+	code, resp := s.Do(req.Context(), r)
+	reply(w, code, resp)
+}
+
+// Do runs one already-authenticated call and returns an HTTP-style status
+// with the response. The HTTP handler and the stream transport both use it, so
+// policy, serialisation, deadlines and audit are the same on either path.
+func (s *Server) Do(ctx context.Context, r Request) (int, Response) {
+	if err := s.Policy.Check(r); err != nil {
+		s.audit("refused: %s", Audit(r))
+		return http.StatusForbidden, Response{Error: err.Error()}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.submitted {
+		return http.StatusGone, Response{Error: "this run no longer accepts calls"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.Policy.Limits.CallTimeout)
+	defer cancel()
+	s.audit("call: %s", Audit(r))
+
+	out, err := s.dispatch(ctx, r)
+	switch {
+	case errors.Is(err, errNotBuilt):
+		return http.StatusNotImplemented, Response{Error: err.Error()}
+	case err != nil:
+		s.audit("failed: %s: %v", r.Tool, err)
+		return http.StatusBadGateway, Response{Error: "the tool failed: " + s.Policy.Truncate(err.Error())}
+	}
+	return http.StatusOK, Response{OK: true, Output: s.Policy.Truncate(out)}
+}
+
+// ServeStream serves calls over a private pipe: one JSON Request per line in,
+// one JSON Response per line out. There is no token because the pipe belongs
+// to this run's agent process alone; nothing else can write to it. It returns
+// when the input ends, the context ends, access is closed, or after the
+// response to submit. A line longer than the policy's size bounds ends the
+// stream with an error line.
+func (s *Server) ServeStream(ctx context.Context, in io.Reader, out io.Writer) error {
+	l := s.Policy.Limits
+	maxLine := l.MaxCommand + l.MaxWrite + 4096
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
+	enc := json.NewEncoder(out)
+	for sc.Scan() {
+		var r Request
+		dec := json.NewDecoder(strings.NewReader(sc.Text()))
+		dec.DisallowUnknownFields()
+		var resp Response
+		if err := dec.Decode(&r); err != nil {
+			resp = Response{Error: "bad request line"}
+		} else {
+			_, resp = s.Do(ctx, r)
+		}
+		if err := enc.Encode(resp); err != nil {
+			return err
+		}
+		if r.Tool == ToolSubmit && resp.OK {
+			return nil
+		}
+		s.mu.Lock()
+		stop := s.closed
+		s.mu.Unlock()
+		if stop || ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	if err := sc.Err(); err != nil {
+		_ = enc.Encode(Response{Error: "request line too long or unreadable; closing"})
+		return err
+	}
+	return nil
+}
+
+var errNotBuilt = errors.New("this tool is allowed by the scenario but not implemented in this build")
+
+func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
+	switch r.Tool {
+	case ToolGetEnv:
+		env, err := s.Exec.Env(ctx)
+		if err != nil {
+			return "", err
+		}
+		return s.renderEnv(env), nil
+	case ToolSetEnv:
+		note, err := s.Exec.SetEnv(ctx, r.Args["key"], r.Args["value"])
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("set %s (value not echoed). %s", r.Args["key"], note), nil
+	case ToolSubmit:
+		s.submitted = true
+		s.SubmitCh() // ensure created
+		close(s.done)
+		return "submitted; no further calls are accepted", nil
+	}
+	return "", errNotBuilt
+}
+
+// renderEnv lists every variable name, with the value only for names the
+// scenario opted in. Korix's own variables are never listed. A value is also
+// masked when it carries URL credentials, even for an opted-in name.
+func (s *Server) renderEnv(env map[string]string) string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		if !strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		v := "<hidden>"
+		if s.VisibleEnv[k] && !strings.Contains(env[k], "@") {
+			v = env[k]
+		} else if s.VisibleEnv[k] {
+			v = "<hidden: looks like it contains credentials>"
+		}
+		fmt.Fprintf(&b, "%s=%s\n", k, v)
+	}
+	if b.Len() == 0 {
+		return "(no environment variables)"
+	}
+	return b.String()
+}
