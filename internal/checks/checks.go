@@ -1,0 +1,186 @@
+// Package checks runs the hidden verifications that decide whether an app
+// recovered. Checks look at real app behavior (an HTTP response, a command
+// result), never at what the agent says. The weighted compound result is
+// adapted from SREGym's compound oracle; the sustain window is Korix's own.
+package checks
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// Result is the outcome of one check.
+type Result struct {
+	ID      string  `json:"id"`
+	Passed  bool    `json:"passed"`
+	Reason  string  `json:"reason,omitempty"` // stable code when failed
+	Detail  string  `json:"detail,omitempty"`
+	Weight  float64 `json:"weight"`
+	Elapsed string  `json:"elapsed"`
+}
+
+// Verdict is the combined outcome.
+type Verdict struct {
+	Passed  bool     `json:"passed"`
+	Score   float64  `json:"score"` // 0..100, weighted
+	Results []Result `json:"results"`
+}
+
+// Env is what a check needs from the running app.
+type Env struct {
+	// BaseURL is the app's address as seen by the controller, not the agent.
+	BaseURL string
+	// Exec runs a command inside the target service. May be nil when no
+	// command check is used.
+	Exec func(ctx context.Context, cmd string) (exitCode int, out string, err error)
+	// Client is the HTTP client; defaults to one with a short timeout.
+	Client *http.Client
+	// Poll is the interval between attempts while sustaining. Defaults 500ms.
+	Poll time.Duration
+}
+
+func (e *Env) client() *http.Client {
+	if e.Client != nil {
+		return e.Client
+	}
+	return &http.Client{Timeout: 5 * time.Second}
+}
+
+func (e *Env) poll() time.Duration {
+	if e.Poll > 0 {
+		return e.Poll
+	}
+	return 500 * time.Millisecond
+}
+
+// Once runs a single attempt of one check, with no sustain window.
+func Once(ctx context.Context, env *Env, c scenario.Check) Result {
+	start := time.Now()
+	r := Result{ID: c.ID, Weight: weight(c)}
+	reason, detail := attempt(ctx, env, c)
+	r.Passed = reason == ""
+	r.Reason, r.Detail = reason, detail
+	r.Elapsed = time.Since(start).Round(time.Millisecond).String()
+	return r
+}
+
+func weight(c scenario.Check) float64 {
+	if c.Weight == 0 {
+		return 1
+	}
+	return c.Weight
+}
+
+func attempt(ctx context.Context, env *Env, c scenario.Check) (reason, detail string) {
+	switch c.Type {
+	case scenario.CheckHTTP:
+		want := c.Status
+		if want == 0 {
+			want = 200
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(env.BaseURL, "/")+c.Path, nil)
+		if err != nil {
+			return "bad_request", err.Error()
+		}
+		resp, err := env.client().Do(req)
+		if err != nil {
+			return "unreachable", err.Error()
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != want {
+			return "wrong_status", fmt.Sprintf("got %d, want %d", resp.StatusCode, want)
+		}
+		if c.Body != "" && !strings.Contains(string(body), c.Body) {
+			return "body_mismatch", fmt.Sprintf("response does not contain %q", c.Body)
+		}
+		return "", ""
+	case scenario.CheckCommand:
+		if env.Exec == nil {
+			return "no_exec", "this environment cannot run command checks"
+		}
+		code, out, err := env.Exec(ctx, c.Run)
+		if err != nil {
+			return "exec_error", err.Error()
+		}
+		if code != 0 {
+			return "nonzero_exit", fmt.Sprintf("exit %d: %s", code, truncate(out, 200))
+		}
+		return "", ""
+	}
+	return "unknown_check", string(c.Type)
+}
+
+// Run evaluates one check. When the check has a sustain window it must keep
+// passing for that long; the first failure after it first passes restarts the
+// window. It stops when ctx ends.
+func Run(ctx context.Context, env *Env, c scenario.Check) Result {
+	if c.Sustain.Duration <= 0 {
+		return Once(ctx, env, c)
+	}
+	start := time.Now()
+	var passingSince time.Time
+	var last Result
+	for {
+		last = Once(ctx, env, c)
+		now := time.Now()
+		if last.Passed {
+			if passingSince.IsZero() {
+				passingSince = now
+			}
+			if now.Sub(passingSince) >= c.Sustain.Duration {
+				last.Elapsed = now.Sub(start).Round(time.Millisecond).String()
+				return last
+			}
+		} else {
+			passingSince = time.Time{}
+		}
+		select {
+		case <-ctx.Done():
+			if last.Passed {
+				last.Passed, last.Reason = false, "sustain_not_reached"
+				last.Detail = fmt.Sprintf("passed but not for the full %s", c.Sustain.Duration)
+			}
+			last.Elapsed = time.Since(start).Round(time.Millisecond).String()
+			return last
+		case <-time.After(env.poll()):
+		}
+	}
+}
+
+// Evaluate runs every check and combines them. The verdict passes only if
+// every check passes; Score is the weighted share that passed.
+func Evaluate(ctx context.Context, env *Env, cs []scenario.Check) Verdict {
+	v := Verdict{Passed: true}
+	var total, got float64
+	for _, c := range cs {
+		r := Run(ctx, env, c)
+		total += r.Weight
+		if r.Passed {
+			got += r.Weight
+		} else {
+			v.Passed = false
+		}
+		v.Results = append(v.Results, r)
+	}
+	if total > 0 {
+		v.Score = got / total * 100
+	}
+	if len(cs) == 0 {
+		v.Passed = false
+	}
+	return v
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
