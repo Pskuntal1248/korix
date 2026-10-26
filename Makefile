@@ -1,7 +1,7 @@
 # One command for everything CI would check: `make check`.
 GO ?= go
 
-.PHONY: check fmt vet test build docker-smoke smoke-script-test
+.PHONY: check fmt vet test build docker-smoke smoke-script-test docker-live
 check: fmt vet test build smoke-script-test
 
 fmt:
@@ -25,3 +25,8 @@ smoke-script-test:
 # resources labeled with its own unique run id.
 docker-smoke:
 	bash scripts/docker-smoke.sh
+
+# Backend vs real Docker (build tag dockerlive). Not part of `make check`.
+# Needs a running Docker daemon; uses the same labeled, loopback-only fixture.
+docker-live:
+	go test -tags dockerlive -count=1 -v -run Live ./internal/dockerbackend
