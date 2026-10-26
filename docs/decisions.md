@@ -110,3 +110,24 @@ does not copy kubectl, configmaps or probes.
   the address is re-read and a stopped app gets an unreachable address so
   checks fail as an app result. Revision coverage: the user's live run covered b1a9484 (process_kill
   and exec classification); later commits are unit tested only.
+
+## App root filesystem is writable by default (correction after a real failure)
+
+The user's first real `korix run examples/resilience.yaml` ended `NOT SCORED:
+environment/setup_failed` with `docker port ...: No public port '80/tcp'
+published`. Cause, from the official nginx image docs
+(https://hub.docker.com/_/nginx, "Running nginx in read-only mode"): nginx needs
+write access to `/var/cache/nginx` and `/var/run`. Korix started every app with
+`--read-only` and no writable paths, so nginx exited at start, and an exited
+container has no published port. The earlier fixtures (busybox httpd) did not
+need writes, which is why nothing caught it. The docs are the evidence; the
+container's own logs from that run were not captured, so this cause is
+grounded but not observed.
+
+Changes: `--read-only` is now opt-in (`Backend.ReadOnly`, off by default); the
+app keeps a writable layer, with the memory cap, loopback-only publish, no host
+mounts and no extra capabilities unchanged. A failed port lookup on a stopped
+container now reports the exit code and the last log lines instead of the bare
+docker error. Still an environment failure at setup (the app never ran), not an
+app finding. New live test `TestLiveBackendStartsOfficialNginx` covers the
+shipped example's image; it has not run yet.
