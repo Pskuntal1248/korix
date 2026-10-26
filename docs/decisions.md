@@ -23,3 +23,17 @@ SREGym's container runner also shells out to `docker`. That is a design
 reference only. It is not evidence the approach is reliable or secure.
 
 Nothing in this decision has been exercised against a real Docker daemon.
+
+## Two real-Docker checks, deliberately separate
+
+- `make docker-smoke`: shell script, no Korix code. Only says whether the
+  host's Docker can build, run, kill and clean up labeled resources. It records
+  the busybox:1.36 digest it actually used (the tag is mutable).
+- `make docker-live`: Go test (build tag `dockerlive`) that drives
+  `internal/dockerbackend` against real Docker with the same fixture. It checks
+  the backend, not a full run: there is no agent or scenario file in the loop,
+  and `korix run` is not implemented.
+
+Neither has been executed yet. Ryuk-style crash reaping is not a guarantee
+against every crash (Ryuk can also be killed); the label scheme only makes
+leftovers findable and removable by run id.
