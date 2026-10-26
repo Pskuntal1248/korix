@@ -14,6 +14,9 @@ mode: resilience
 app:
   image: nginx:1.27
   port: 80
+  # Root fs is read-only; nginx needs these two places (docs.nginx / Docker Hub
+  # "read-only mode"). Each is an empty 64 MB tmpfs.
+  writable_paths: [/var/cache/nginx, /var/run]
   health:
     path: /
 faults:
