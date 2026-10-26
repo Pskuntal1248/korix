@@ -181,12 +181,13 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// check failed" is a real finding (the app absorbed the fault), recorded
 	// in Result.FaultManifested rather than treated as an error.
 	manifested := false
+	expected := s.ExpectedFailures()
 	mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
 		for {
 			v := checks.Evaluate(c, b.CheckEnv(), s.Checks)
 			// A check that failed only because our own deadline expired is
 			// not evidence that the fault had an effect.
-			if !v.Passed && c.Err() == nil {
+			if c.Err() == nil && symptomShown(v, expected) {
 				manifested = true
 				return nil
 			}
@@ -195,7 +196,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 				if s.Mode == scenario.ModeResilience && errors.Is(c.Err(), context.DeadlineExceeded) {
 					return nil
 				}
-				return failure.New(failure.Environment, "fault_not_manifested", errors.New("all checks still pass after fault injection"))
+				return failure.New(failure.Environment, "fault_not_manifested", errors.New(missingSymptom(v, expected)))
 			case <-time.After(manifestPoll):
 			}
 		}
@@ -292,4 +293,40 @@ func reasonFor(err error, def, timeout string) string {
 		return timeout
 	}
 	return reasonOf(err, def)
+}
+
+// symptomShown reports whether the fault's effect is visible. With expected
+// check IDs, every one of them must be failing; otherwise any failing check
+// counts.
+func symptomShown(v checks.Verdict, expected []string) bool {
+	if len(expected) == 0 {
+		return !v.Passed
+	}
+	failed := map[string]bool{}
+	for _, r := range v.Results {
+		if !r.Passed {
+			failed[r.ID] = true
+		}
+	}
+	for _, id := range expected {
+		if !failed[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func missingSymptom(v checks.Verdict, expected []string) string {
+	if len(expected) == 0 {
+		return "all checks still pass after fault injection"
+	}
+	var still []string
+	for _, id := range expected {
+		for _, r := range v.Results {
+			if r.ID == id && r.Passed {
+				still = append(still, id)
+			}
+		}
+	}
+	return fmt.Sprintf("expected check(s) %v did not fail after fault injection (still passing: %v)", expected, still)
 }
