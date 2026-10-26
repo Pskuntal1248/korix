@@ -91,3 +91,21 @@ errors. So the backend now decides like this:
 Rule 2 depends on docker's error text, which is a heuristic. The dockerlive
 test logs what a real daemon returns for exec into a stopped container and
 asserts the classification; until someone runs it, this is unverified.
+
+## config_failure and reset (design, not yet implemented in Docker)
+
+SREGym's config faults (inject_virtual.py, e.g. env variable shadowing) edit a
+Kubernetes Deployment, save the original, and re-apply it in `recover_fault`;
+the conductor records cleanup errors as a result instead of crashing. Korix
+keeps the snapshot, mutate, restore shape and the recorded cleanup failure, and
+does not copy kubectl, configmaps or probes.
+
+- Applied is proof of the requested change, not "running". Manifestation and
+  infrastructure errors are separate outcomes.
+- A base-spec restore resets configuration only. No isolation claim.
+- `source` defaults to `file` when `file` is given, so the existing benchmark
+  example keeps its meaning. `required` params changed: `file` is now required
+  only for source `file`.
+- Container recreation, URL refresh and a Reset interface wait for real-Docker
+  evidence. Revision coverage: the user's live run covered b1a9484 (process_kill
+  and exec classification); later commits are unit tested only.
