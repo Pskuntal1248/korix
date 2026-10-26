@@ -49,7 +49,7 @@ func TestInvalidScenarioNeverPlans(t *testing.T) {
 
 func TestFaultsOrderedByTime(t *testing.T) {
 	s := load(t, "custom-fault.yaml")
-	s.Faults = append(s.Faults, scenario.Fault{ID: "early", Type: scenario.FaultProcessKill, Target: "web"})
+	s.Faults = append(s.Faults, scenario.Fault{ID: "early", Type: scenario.FaultProcessKill, Target: "web", Params: map[string]string{"mode": "crash"}})
 	p, err := Build(s)
 	if err != nil {
 		t.Fatal(err)
