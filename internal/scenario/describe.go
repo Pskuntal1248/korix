@@ -6,6 +6,13 @@ import "fmt"
 // visible so a plan never hides what will actually run.
 func (f Fault) Describe() string {
 	base := fmt.Sprintf("%s on %s (id %s)", f.Type, f.Target, f.ID)
+	if f.Type == FaultConfigFailure {
+		out := fmt.Sprintf("%s, set %s=%s in %s", base, f.Params["key"], f.Params["value"], f.ConfigSource())
+		if f.Params["source"] == "" {
+			out += " (default)"
+		}
+		return out
+	}
 	if f.Type != FaultProcessKill {
 		return base
 	}
