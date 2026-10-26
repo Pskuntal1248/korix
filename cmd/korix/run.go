@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
-	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -22,7 +21,7 @@ import (
 // newBackend builds the backend for a run. Tests replace it with a fake;
 // production uses the Docker backend, which needs a Docker daemon.
 var newBackend = func(runID, projectDir string) runner.Backend {
-	return &dockerbackend.Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec, LogsExec: dockercli.OSExecCombined}
+	return dockerbackend.NewOS(runID, projectDir)
 }
 
 func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
