@@ -11,6 +11,11 @@
 set -u
 
 RUN_ID="${KORIX_SMOKE_RUN_ID:-smoke-$(date +%s)-$$}"
+# Same shape the Go side enforces (a-z0-9 and -, 8-63 chars); an odd id must never widen the label filter.
+case "${RUN_ID}" in
+  *[!a-z0-9-]*|""|-*) echo "invalid KORIX_SMOKE_RUN_ID; nothing was created."; exit 2;;
+esac
+[ "${#RUN_ID}" -ge 8 ] && [ "${#RUN_ID}" -le 63 ] || { echo "invalid KORIX_SMOKE_RUN_ID length; nothing was created."; exit 2; }
 DIR="$(cd "$(dirname "$0")/.." && pwd)/test/docker-smoke/fixture"
 IMAGE="korix-smoke:${RUN_ID}"
 NAME="korix-smoke-${RUN_ID}"
@@ -42,6 +47,8 @@ step "run labeled container (loopback port, 64m, read-only)" \
   docker run -d --name "${NAME}" --label "${LABEL}" --label korix.managed=true --label korix.role=app \
     --network "${NET}" -p 127.0.0.1::8080 --memory 64m --read-only "${IMAGE}" || exit 1
 
+# busybox:1.36 is a mutable tag: record the digest actually used.
+echo "INFO  base image digest: $(docker image inspect --format '{{index .RepoDigests 0}}' busybox:1.36 2>/dev/null || echo 'unknown (not recorded by docker)')"
 ADDR="$(docker port "${NAME}" 8080/tcp 2>/dev/null | grep '^127\.0\.0\.1:' | head -1)"
 [ -n "${ADDR}" ] && echo "PASS  loopback port mapped (${ADDR})" || { echo "FAIL  loopback port mapped"; fail=1; }
 
