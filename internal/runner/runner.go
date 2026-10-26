@@ -200,7 +200,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	expected := s.ExpectedFailures()
 	mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
 		for {
-			v := checks.Evaluate(c, b.CheckEnv(), s.Checks)
+			// One attempt per check: a sustain window on a broken app would
+			// retry until this phase's own deadline and look like a timeout.
+			v := checks.EvaluateOnce(c, b.CheckEnv(), s.Checks)
 			if ie := infraErr(v); ie != nil {
 				return ie
 			}
