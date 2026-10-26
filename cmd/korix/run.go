@@ -22,7 +22,7 @@ import (
 // newBackend builds the backend for a run. Tests replace it with a fake;
 // production uses the Docker backend, which needs a Docker daemon.
 var newBackend = func(runID, projectDir string) runner.Backend {
-	return &dockerbackend.Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec}
+	return &dockerbackend.Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec, LogsExec: dockercli.OSExecCombined}
 }
 
 func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
