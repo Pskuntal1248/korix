@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/Pskuntal1248/korix/internal/agenthost"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// agentBackend is what an agent run needs from the app side: the runner's
+// Backend, the tool gateway's Executor, and the agent image Setup built.
+type agentBackend interface {
+	runner.Backend
+	gateway.Executor
+	AgentImage() string
+}
+
+// Replaced by tests; production uses real Docker.
+var (
+	newAgentBackend = func(runID, projectDir string) agentBackend { return dockerbackend.NewOS(runID, projectDir) }
+	agentStart      = dockercli.OSStart
+	agentExec       = dockercli.OSExec
+)
+
+// implementedTools are the gateway tools this build serves. A scenario that
+// lists any other tool is refused up front rather than run with a tool that
+// answers "not implemented" mid-run.
+var implementedTools = map[string]bool{"get_env": true, "set_env": true, "submit": true}
+
+// agentSupport explains why a scenario cannot run with an agent in this build.
+func agentSupport(s *scenario.Scenario) error {
+	a := s.Agent
+	switch {
+	case a == nil:
+		return fmt.Errorf("%s mode needs an agent block", s.Mode)
+	case a.Runtime != "command" || a.Build == nil:
+		return fmt.Errorf("agents run only in a container here: use agent.runtime: command with agent.build (the agent never runs on the host)")
+	}
+	for _, t := range a.Tools {
+		if !implementedTools[t] {
+			return fmt.Errorf("agent tool %q is not implemented in this build (implemented: get_env, set_env, submit)", t)
+		}
+	}
+	return nil
+}
+
+// newAgent builds the runner.Agent for a run: the tool gateway plus the
+// locked-down agent container on a private stdin/stdout channel. The returned
+// closer releases the audit file.
+func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runner.Agent, io.Closer, error) {
+	pol, err := gateway.NewPolicy(s.Agent.Tools, nil, gateway.Limits{})
+	if err != nil {
+		return nil, nil, err
+	}
+	audit, err := os.OpenFile(filepath.Join(outDir, "gateway-audit.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, nil, err
+	}
+	var mu sync.Mutex
+	visible := map[string]bool{}
+	for _, k := range s.Agent.VisibleEnv {
+		visible[k] = true
+	}
+	srv := &gateway.Server{Policy: pol, Exec: be, VisibleEnv: visible, Audit: func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintln(audit, line) // lines never carry values or a token
+	}}
+	host := &agenthost.StreamHost{
+		Server: srv, Start: agentStart, Exec: agentExec,
+		Spec: dockercli.AgentSpec{
+			Name: "korix-agent-" + runID, RunID: runID,
+			Env:     map[string]string{"KORIX_TASK": s.Agent.AgentTask()},
+			Command: strings.Fields(s.Agent.Entrypoint),
+		},
+	}
+	return agentFunc(func(ctx context.Context) error {
+		host.Spec.Image = be.AgentImage() // built during setup
+		err := host.Run(ctx)
+		// The agent's own stderr, for local diagnostics only: untrusted, never
+		// fed back to an agent, kept out of result.json.
+		if tail := host.LastStderr(); tail != "" {
+			_ = os.WriteFile(filepath.Join(outDir, "agent-stderr.log"), []byte(tail), 0o644)
+		}
+		return err
+	}), audit, nil
+}
+
+type agentFunc func(context.Context) error
+
+func (f agentFunc) Run(ctx context.Context) error { return f(ctx) }
