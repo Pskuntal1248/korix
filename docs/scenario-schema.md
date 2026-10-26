@@ -35,15 +35,23 @@ in the README.
 
 ## process_kill
 
-`params.mode` is required, with no default, because the two modes test different things:
+`params.mode` is optional and defaults to `crash`. The effective mode is always
+recorded in the injection evidence, marked "(default)" when omitted.
 
-| mode | signal | meaning |
-| --- | --- | --- |
-| `crash` | SIGKILL | A hard crash. The Docker backend sends it from the host with `docker kill`, so it works for any image and needs no shell inside it. |
-| `graceful` | SIGTERM | A shutdown request. A container's PID 1 only receives signals it has a handler for (`pid_namespaces(7)`), so an app that ignores SIGTERM stays up. The backend then reports the fault as NOT applied, with evidence, and the run ends as an unscored `injection_not_applied` environment failure. |
+| mode | what the Docker backend does |
+| --- | --- |
+| `crash` (default) | `docker kill --signal KILL` from the host: an immediate hard crash. SIGKILL is forced by the kernel when sent from outside the container, so it works for any image and needs no shell inside it. |
+| `graceful` | `docker stop --time <grace>`: Docker sends the container's configured stop signal (the image's `STOPSIGNAL`, else SIGTERM), waits `params.grace` (default 10s, 1s to 120s), then SIGKILLs. Korix does not override the image's signal; the evidence records the effective one. |
 
-(This changed after a real-Docker run showed that `docker exec <c> kill 1`, the
-first recipe, is silently ignored by a PID 1 without a TERM handler.)
+Graceful evidence lists measured facts only (signal, grace, elapsed, final
+status and exit code). Whether the app exited by itself or was force-killed is
+not determined: exit 137 can come from other kills, and timing only suggests.
+A fault is `Applied` only if the container is confirmed stopped by inspection.
+
+Why crash is the default: Docker's `kill`, Pumba and Chaos Mesh's `pod-kill`
+(grace period 0) are immediate kills by default, and SREGym's own pod deletions
+use `grace_period_seconds=0`. Crash cannot be defeated by an app that ignores
+SIGTERM as PID 1 (`pid_namespaces(7)`), which a real-Docker run exposed.
 
 ## Run phases
 
