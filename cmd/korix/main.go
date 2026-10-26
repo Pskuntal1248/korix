@@ -27,7 +27,10 @@ Usage:
   korix plan [--json] <scenario.yaml>   show the steps a run would take
   korix version
 
-Running scenarios (korix run) is not implemented yet: it needs a Docker backend.
+  korix run [--project DIR] [--out DIR] <scenario.yaml>
+                                        run a scenario against Docker. Only resilience
+                                        mode works (no agent); other modes need an agent
+                                        runtime that does not exist yet
 `)
 }
 
@@ -48,8 +51,7 @@ func run(args []string, out, errw io.Writer) int {
 	case "plan":
 		return planCmd(args[1:], out, errw)
 	case "run":
-		fmt.Fprintln(errw, "korix run is not implemented yet: no Docker backend exists. Use `korix plan` to see what would run.")
-		return 3
+		return runCmd(args[1:], out, errw)
 	}
 	fmt.Fprintf(errw, "unknown command %q\n\n", args[0])
 	usage(errw)
