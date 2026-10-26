@@ -67,7 +67,11 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	if s.Mode == scenario.ModeResilience {
 		add(PhaseManifest, "record whether any check fails after the confirmed injection (no effect is a valid finding)", ManifestLimit(s))
 	} else {
-		add(PhaseManifest, "confirm the fault had an effect: at least one check must fail before the agent starts", ManifestLimit(s))
+		action := "confirm the fault had an effect: at least one check must fail before the agent starts"
+		if exp := s.ExpectedFailures(); len(exp) > 0 {
+			action = fmt.Sprintf("confirm the expected symptom: check(s) [%s] must fail before the agent starts", strings.Join(exp, ", "))
+		}
+		add(PhaseManifest, action, ManifestLimit(s))
 	}
 
 	switch s.Mode {
