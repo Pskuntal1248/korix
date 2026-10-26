@@ -28,6 +28,10 @@ type Result struct {
 // ReasonInfra marks a check that could not run because the environment failed.
 const ReasonInfra = "infra_error"
 
+// ReasonNotRunning marks a check that failed because the app is known to be
+// stopped. It is an app result, not an environment failure.
+const ReasonNotRunning = "app_not_running"
+
 // Verdict is the combined outcome.
 type Verdict struct {
 	// Infra lists checks that could not be evaluated because the environment
@@ -48,6 +52,12 @@ type Env struct {
 	Exec func(ctx context.Context, cmd string) (exitCode int, out string, err error)
 	// Client is the HTTP client; defaults to one with a short timeout.
 	Client *http.Client
+	// Stopped, when set, is asked before every check attempt. It reports
+	// whether the app is known to be stopped (msg says its state). A stopped
+	// app fails its checks as an app result (reason app_not_running) without
+	// any HTTP attempt; an error means the state could not be determined and
+	// is an infrastructure error, never an app result.
+	Stopped func(ctx context.Context) (msg string, stopped bool, err error)
 	// Poll is the interval between attempts while sustaining. Defaults 500ms.
 	Poll time.Duration
 }
@@ -85,6 +95,15 @@ func weight(c scenario.Check) float64 {
 }
 
 func attempt(ctx context.Context, env *Env, c scenario.Check) (reason, detail string) {
+	if env.Stopped != nil {
+		msg, stopped, err := env.Stopped(ctx)
+		if err != nil {
+			return ReasonInfra, "could not determine app state: " + err.Error()
+		}
+		if stopped {
+			return ReasonNotRunning, msg
+		}
+	}
 	switch c.Type {
 	case scenario.CheckHTTP:
 		want := c.Status
