@@ -155,3 +155,23 @@ func TestInfraErrorIsReportedOnVerdict(t *testing.T) {
 		t.Fatalf("a non-zero exit is not infra: %+v", v)
 	}
 }
+
+func TestStoppedHookSkipsRequestAndSeparatesInfra(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hit = true }))
+	defer srv.Close()
+	c := scenario.Check{ID: "h", Type: scenario.CheckHTTP, Path: "/"}
+	env := &Env{BaseURL: srv.URL, Stopped: func(context.Context) (string, bool, error) { return "app container not running", true, nil }}
+	r := Once(context.Background(), env, c)
+	if r.Passed || r.Reason != ReasonNotRunning || hit {
+		t.Fatalf("stopped: %+v hit=%v", r, hit)
+	}
+	env.Stopped = func(context.Context) (string, bool, error) { return "", false, errors.New("docker gone") }
+	if r := Once(context.Background(), env, c); r.Reason != ReasonInfra {
+		t.Fatalf("unknown state is infra: %+v", r)
+	}
+	env.Stopped = func(context.Context) (string, bool, error) { return "", false, nil }
+	if r := Once(context.Background(), env, c); !r.Passed || !hit {
+		t.Fatalf("running app is checked normally: %+v", r)
+	}
+}
