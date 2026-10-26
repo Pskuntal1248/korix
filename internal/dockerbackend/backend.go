@@ -132,6 +132,16 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			if !ok || code == 125 {
 				return 0, o, fmt.Errorf("docker infrastructure error: %w", err)
 			}
+			if dockercli.IsDaemonError(err) {
+				// Docker itself refused the exec. If the container is stopped
+				// that is the app's state (a dead app fails its checks); if
+				// it is running, or docker cannot be asked, it is infra.
+				st, serr := b.state(ctx)
+				if serr != nil || st.Running {
+					return 0, o, fmt.Errorf("docker infrastructure error: %w", err)
+				}
+				return 1, fmt.Sprintf("container not running (status %s): %v", st.Status, err), nil
+			}
 			return code, o + err.Error(), nil
 		},
 	}
@@ -234,6 +244,14 @@ func (b *Backend) confirmWait() time.Duration {
 		return b.ConfirmWait
 	}
 	return 5 * time.Second
+}
+
+func (b *Backend) state(ctx context.Context) (dockercli.State, error) {
+	out, err := b.Exec(ctx, "inspect", b.name)
+	if err != nil {
+		return dockercli.State{}, err
+	}
+	return dockercli.ParseInspectState(out)
 }
 
 // CheckEnv returns the controller-side access for checks (nil before Setup).
