@@ -1,0 +1,213 @@
+// Package dockerbackend is the first runner.Backend: one container from an
+// image or a build context, process_kill as the only fault recipe. Compose,
+// network and resource faults are refused with an error, not approximated.
+//
+// STATUS: unit tested against a fake dockercli.Exec only. It has not been run
+// against a real Docker daemon, so it is "ready for a live check", not
+// verified. Run `make docker-smoke` first to learn whether the host's Docker
+// works at all.
+package dockerbackend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// Backend implements runner.Backend over the docker CLI.
+type Backend struct {
+	RunID      string // unique, valid per dockercli.ValidRunID
+	ProjectDir string // base for relative build contexts
+	Exec       dockercli.Exec
+	Poll       time.Duration // health poll gap; default 500ms
+
+	name, addr string
+	env        *checks.Env
+}
+
+var _ runner.Backend = (*Backend)(nil)
+
+func (b *Backend) poll() time.Duration {
+	if b.Poll > 0 {
+		return b.Poll
+	}
+	return 500 * time.Millisecond
+}
+
+// Setup builds (if needed), creates the labeled network and starts the
+// container on a loopback-only random port.
+func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
+	if !dockercli.ValidRunID(b.RunID) {
+		return errors.New("invalid run id")
+	}
+	a := s.App
+	if a.Compose != nil {
+		return errors.New("docker backend: compose apps are not supported yet")
+	}
+	image, port := a.Image, a.Port
+	if a.Build != nil {
+		port = a.Build.Port
+		image = "korix-app:" + b.RunID
+		ctxDir := a.Build.Context
+		if !filepath.IsAbs(ctxDir) {
+			ctxDir = filepath.Join(b.ProjectDir, ctxDir)
+		}
+		args, err := dockercli.BuildArgs(b.RunID, image, ctxDir)
+		if err != nil {
+			return err
+		}
+		if a.Build.Dockerfile != "" {
+			args = append(args[:len(args)-1], "-f", filepath.Join(ctxDir, a.Build.Dockerfile), ctxDir)
+		}
+		if _, err := b.Exec(ctx, args...); err != nil {
+			return fmt.Errorf("build: %w", err)
+		}
+	}
+	if image == "" || port <= 0 {
+		return errors.New("docker backend: need an image and a port")
+	}
+	net := "korix-net-" + b.RunID
+	b.name = "korix-app-" + b.RunID
+	nargs, err := dockercli.NetworkCreateArgs(b.RunID, net)
+	if err != nil {
+		return err
+	}
+	if _, err := b.Exec(ctx, nargs...); err != nil {
+		return fmt.Errorf("network: %w", err)
+	}
+	rargs, err := dockercli.RunArgs(dockercli.RunSpec{
+		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
+		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: 256, ReadOnly: true,
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := b.Exec(ctx, rargs...); err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
+	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(port)+"/tcp")
+	if err != nil {
+		return fmt.Errorf("port: %w", err)
+	}
+	if b.addr, err = dockercli.ParsePort(out); err != nil {
+		return err
+	}
+	name := b.name
+	b.env = &checks.Env{
+		BaseURL: "http://" + b.addr,
+		Exec: func(ctx context.Context, cmd string) (int, string, error) {
+			// `sh -c` runs inside the container, not on the host.
+			o, err := b.Exec(ctx, "exec", name, "sh", "-c", cmd)
+			if err != nil {
+				return 1, o, nil // non-zero exit is a result, not a backend error
+			}
+			return 0, o, nil
+		},
+	}
+	return nil
+}
+
+// WaitHealthy polls the health path until it returns the expected status.
+func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
+	want := s.App.Health.Status
+	if want == 0 {
+		want = http.StatusOK
+	}
+	within := s.App.Health.Within.Duration
+	if within <= 0 {
+		within = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	url := b.env.BaseURL + s.App.Health.Path
+	var last string
+	for {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == want {
+				return nil
+			}
+			last = "status " + strconv.Itoa(resp.StatusCode)
+		} else {
+			last = err.Error()
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("not healthy within %s (last: %s)", within, last)
+		case <-time.After(b.poll()):
+		}
+	}
+}
+
+// Inject applies a fault and confirms it independently by inspecting the
+// container. Only process_kill is implemented.
+func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injection, error) {
+	inj := runner.Injection{FaultID: f.ID}
+	if f.Type != scenario.FaultProcessKill {
+		return inj, fmt.Errorf("docker backend: fault type %q is not implemented", f.Type)
+	}
+	// Kill PID 1 inside the container. The result of the kill itself is not
+	// trusted; only the later state inspection counts.
+	_, _ = b.Exec(ctx, "exec", b.name, "kill", "1")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, err := b.Exec(ctx, "inspect", b.name)
+		if err != nil {
+			return inj, fmt.Errorf("inspect after kill: %w", err)
+		}
+		st, err := dockercli.ParseInspectState(out)
+		if err != nil {
+			return inj, err
+		}
+		if !st.Running {
+			inj.Applied = true
+			inj.Evidence = fmt.Sprintf("container %s status=%s exit=%d", b.name, st.Status, st.ExitCode)
+			return inj, nil
+		}
+		if time.Now().After(deadline) {
+			inj.Evidence = "container still running 5s after kill"
+			return inj, nil
+		}
+		select {
+		case <-ctx.Done():
+			return inj, ctx.Err()
+		case <-time.After(b.poll()):
+		}
+	}
+}
+
+// CheckEnv returns the controller-side access for checks (nil before Setup).
+func (b *Backend) CheckEnv() *checks.Env { return b.env }
+
+// Teardown removes everything carrying this run's label. Safe after a partial
+// Setup. It reports leftovers rather than assuming success.
+func (b *Backend) Teardown(ctx context.Context) error {
+	if !dockercli.ValidRunID(b.RunID) {
+		return errors.New("invalid run id; refusing to clean up")
+	}
+	_, cerr := dockercli.Cleanup(ctx, b.Exec, b.RunID)
+	left, lerr := dockercli.Leftovers(ctx, b.Exec, b.RunID)
+	var errs []error
+	if cerr != nil {
+		errs = append(errs, cerr)
+	}
+	if lerr != nil {
+		errs = append(errs, lerr)
+	}
+	if len(left) > 0 {
+		errs = append(errs, fmt.Errorf("teardown left %s", strings.Join(left, ", ")))
+	}
+	return errors.Join(errs...)
+}
