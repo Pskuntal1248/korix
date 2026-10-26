@@ -33,6 +33,7 @@ type fakeBackend struct {
 	breakOther  bool
 	noop        bool // injector reports it could not apply the fault
 	setupBlocks bool
+	execFn      func(context.Context, string) (int, string, error)
 }
 
 func newFake() *fakeBackend {
@@ -77,7 +78,7 @@ func (f *fakeBackend) Inject(_ context.Context, fl scenario.Fault) (Injection, e
 	return Injection{Applied: true, Evidence: "fake: marked applied"}, nil
 }
 func (f *fakeBackend) CheckEnv() *checks.Env {
-	return &checks.Env{BaseURL: f.srv.URL, Poll: 5 * time.Millisecond}
+	return &checks.Env{BaseURL: f.srv.URL, Poll: 5 * time.Millisecond, Exec: f.execFn}
 }
 func (f *fakeBackend) Teardown(context.Context) error { f.torndown.Add(1); f.srv.Close(); return nil }
 
@@ -418,5 +419,74 @@ func TestSymptomShown(t *testing.T) {
 	}
 	if symptomShown(checks.Verdict{Passed: true, Results: []checks.Result{{ID: "a", Passed: true}}}, nil) {
 		t.Fatal("no failure, no symptom")
+	}
+}
+
+// A command check whose exec transport fails (docker down) is an environment
+// failure, never an app or agent result. A command exiting non-zero still is.
+const yCmd = `
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: t}
+mode: custom_fault
+app:
+  build: {context: ., port: 80}
+  health: {path: /}
+faults:
+  - {id: f1, type: process_kill, target: app}
+agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
+checks:
+  - {id: up, type: http, path: /}
+  - {id: cmd, type: command, run: "true"}
+limits: {setup: 2s, agent: 2s, grade: 2s, teardown: 2s}
+`
+
+func TestInfraErrorAtBaselineIsEnvironment(t *testing.T) {
+	f := newFake()
+	f.execFn = func(context.Context, string) (int, string, error) {
+		return 0, "", errors.New("docker infrastructure error")
+	}
+	l, _ := led(t)
+	ran := false
+	res, err := Run(context.Background(), scen(t, yCmd), f, fnAgent(func(context.Context) error { ran = true; return nil }), l)
+	if err == nil || res.Class != failure.Environment || res.Reason != "check_infrastructure_error" || res.Scored || ran {
+		t.Fatalf("res=%+v err=%v ran=%v", res, err, ran)
+	}
+}
+
+func TestInfraErrorAtGradeIsNotScoredAsAppFailure(t *testing.T) {
+	f := newFake()
+	agentDone := false
+	f.execFn = func(context.Context, string) (int, string, error) {
+		if agentDone {
+			return 0, "", errors.New("docker infrastructure error")
+		}
+		return 0, "", nil
+	}
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, yCmd), f, fnAgent(func(context.Context) error {
+		f.healthy.Store(true)
+		agentDone = true
+		return nil
+	}), l)
+	if err == nil || res.Scored || res.Passed || res.Class != failure.Environment || res.Reason != "check_infrastructure_error" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+func TestCommandNonZeroExitIsStillAnAppResult(t *testing.T) {
+	f := newFake()
+	calls := 0
+	f.execFn = func(context.Context, string) (int, string, error) {
+		calls++
+		if calls == 1 {
+			return 0, "", nil // baseline passes
+		}
+		return 3, "still broken", nil
+	}
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, yCmd), f, fnAgent(func(context.Context) error { f.healthy.Store(true); return nil }), l)
+	if err != nil || !res.Scored || res.Passed || res.Reason != "checks_failed" {
+		t.Fatalf("res=%+v err=%v", res, err)
 	}
 }
