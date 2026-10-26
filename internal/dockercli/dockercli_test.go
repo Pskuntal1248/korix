@@ -186,3 +186,21 @@ func TestParseStopSignal(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestParseEnvAndWithEnv(t *testing.T) {
+	m, err := ParseEnv(`[{"Config":{"Env":["PATH=/bin","A=b=c","EMPTY"]}}]`)
+	if err != nil || m["PATH"] != "/bin" || m["A"] != "b=c" || m["EMPTY"] != "" || len(m) != 3 {
+		t.Fatalf("m=%v err=%v", m, err)
+	}
+	if _, err := ParseEnv(`[]`); err == nil {
+		t.Fatal("want error for no result")
+	}
+	base := RunSpec{Env: map[string]string{"A": "1"}}
+	got := WithEnv(base, "A", "2")
+	if got.Env["A"] != "2" || base.Env["A"] != "1" {
+		t.Fatalf("base must not change: base=%v got=%v", base.Env, got.Env)
+	}
+	if WithEnv(RunSpec{}, "K", "v").Env["K"] != "v" {
+		t.Fatal("nil base env")
+	}
+}
