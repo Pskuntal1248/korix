@@ -55,3 +55,21 @@ The smoke script prints cleanup errors, verifies leftovers on every exit path
 (an unlistable daemon counts as "unknown", which fails) and never lets cleanup
 change a non-zero exit code to zero. This is tested against a fake docker
 only; it is not a guarantee about real Docker.
+
+## process_kill: explicit mode, host-side signal
+
+Found by a real-Docker run, not by tests: the first recipe ran
+`docker exec <c> kill 1`. A signal sent from inside a PID namespace only
+reaches PID 1 if PID 1 installed a handler (pid_namespaces(7)); BusyBox httpd
+had none, so the "fault" did nothing. The fixture was patched with a trap
+entrypoint (commit 76d651e, kept). That patch made the fixture work, but the
+recipe was still wrong for real apps, and it needed `kill` inside the image.
+
+Now `params.mode` is required (`crash` = SIGKILL, `graceful` = SIGTERM), and
+both are sent from the host with `docker kill --signal`, which needs nothing
+inside the image. SIGKILL is forced by the kernel when sent from an ancestor
+namespace; SIGTERM still needs a handler, so an app that ignores it is
+reported as not applied rather than as a surviving app. The scenario author
+chooses the mode; Korix does not.
+
+Confirmed only against a fake docker. `make docker-live` exercises `crash`.
