@@ -1,0 +1,155 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeExec struct {
+	env      map[string]string
+	setKey   string
+	setValue string
+	err      error
+}
+
+func (f *fakeExec) Env(context.Context) (map[string]string, error) { return f.env, f.err }
+func (f *fakeExec) SetEnv(_ context.Context, k, v string) (string, error) {
+	f.setKey, f.setValue = k, v
+	return "app recreated.", f.err
+}
+
+const tok = "tok-abcdef"
+
+func newSrv(t *testing.T, tools ...string) (*Server, *fakeExec, *[]string) {
+	t.Helper()
+	p, err := NewPolicy(tools, nil, Limits{CallTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := &fakeExec{env: map[string]string{"APP_MODE": "broken", "DB_URL": "postgres://u:pw@h/db", "API_KEY": "sk-secret", "KORIX_X": "1", "PLAIN": "x"}}
+	var lines []string
+	return &Server{Policy: p, Token: tok, Exec: fe, VisibleEnv: map[string]bool{"APP_MODE": true, "DB_URL": true}, Audit: func(l string) { lines = append(lines, l) }}, fe, &lines
+}
+
+func post(h http.Handler, token, body string) (*httptest.ResponseRecorder, Response) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/call", bytes.NewBufferString(body))
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var resp Response
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	return w, resp
+}
+
+func TestServerNeedsTheRunToken(t *testing.T) {
+	s, _, lines := newSrv(t, "get_env", "submit")
+	for _, tk := range []string{"", "wrong", tok + "x"} {
+		w, _ := post(s.Handler(), tk, `{"tool":"get_env"}`)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("token %q: got %d", tk, w.Code)
+		}
+	}
+	if strings.Contains(strings.Join(*lines, "\n"), "wrong") || strings.Contains(strings.Join(*lines, "\n"), tok) {
+		t.Error("a token leaked into the audit")
+	}
+}
+
+func TestGetEnvIsDefaultDenyAndHidesCredentials(t *testing.T) {
+	s, _, _ := newSrv(t, "get_env", "submit")
+	w, resp := post(s.Handler(), tok, `{"tool":"get_env"}`)
+	if w.Code != 200 || !resp.OK {
+		t.Fatalf("%d %+v", w.Code, resp)
+	}
+	for _, want := range []string{"APP_MODE=broken", "API_KEY=<hidden>", "PLAIN=<hidden>", "DB_URL=<hidden: looks like it contains credentials>"} {
+		if !strings.Contains(resp.Output, want) {
+			t.Errorf("missing %q in:\n%s", want, resp.Output)
+		}
+	}
+	for _, leak := range []string{"sk-secret", "pw@", "KORIX_X", "=x\n"} {
+		if strings.Contains(resp.Output, leak) {
+			t.Errorf("leaked %q:\n%s", leak, resp.Output)
+		}
+	}
+}
+
+func TestSetEnvDoesNotEchoValueOrAuditIt(t *testing.T) {
+	s, fe, lines := newSrv(t, "set_env", "submit")
+	_, resp := post(s.Handler(), tok, `{"tool":"set_env","args":{"key":"APP_MODE","value":"hunter2-value"}}`)
+	if !resp.OK || fe.setKey != "APP_MODE" || fe.setValue != "hunter2-value" {
+		t.Fatalf("%+v %+v", resp, fe)
+	}
+	if strings.Contains(resp.Output, "hunter2-value") || strings.Contains(strings.Join(*lines, "\n"), "hunter2-value") {
+		t.Error("value echoed or audited")
+	}
+	w, _ := post(s.Handler(), tok, `{"tool":"set_env","args":{"key":"KORIX_TOKEN","value":"x"}}`)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("reserved name got %d", w.Code)
+	}
+}
+
+func TestToolsOutsideTheAllowlistAreRefused(t *testing.T) {
+	s, _, _ := newSrv(t, "get_env", "submit")
+	for _, tool := range []string{"shell", "set_env", "nope"} {
+		w, _ := post(s.Handler(), tok, `{"tool":"`+tool+`","args":{"command":"id"}}`)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s got %d", tool, w.Code)
+		}
+	}
+}
+
+func TestAllowedButUnbuiltToolSaysSo(t *testing.T) {
+	s, _, _ := newSrv(t, "shell", "submit")
+	w, resp := post(s.Handler(), tok, `{"tool":"shell","args":{"command":"id"}}`)
+	if w.Code != http.StatusNotImplemented || !strings.Contains(resp.Error, "not implemented") {
+		t.Fatalf("%d %+v", w.Code, resp)
+	}
+}
+
+func TestSubmitAndCloseEndAccess(t *testing.T) {
+	s, _, _ := newSrv(t, "get_env", "submit")
+	if _, r := post(s.Handler(), tok, `{"tool":"submit"}`); !r.OK || !s.Submitted() {
+		t.Fatal("submit failed")
+	}
+	if w, _ := post(s.Handler(), tok, `{"tool":"get_env"}`); w.Code != http.StatusGone {
+		t.Errorf("after submit got %d", w.Code)
+	}
+	s2, _, _ := newSrv(t, "get_env", "submit")
+	s2.Close()
+	if w, _ := post(s2.Handler(), tok, `{"tool":"get_env"}`); w.Code != http.StatusGone {
+		t.Errorf("after close got %d", w.Code)
+	}
+}
+
+func TestMalformedAndOversizedBodiesAreRejected(t *testing.T) {
+	s, _, _ := newSrv(t, "get_env", "submit")
+	for _, b := range []string{`not json`, `{"tool":"get_env","extra":1}`, `{"tool":"get_env","args":{"x":"` + strings.Repeat("a", 1<<20) + `"}}`} {
+		if w, _ := post(s.Handler(), tok, b); w.Code != http.StatusBadRequest {
+			t.Errorf("got %d for %.30q", w.Code, b)
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "/v1/call", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET got %d", w.Code)
+	}
+}
+
+func TestExecutorFailureIsReportedWithoutSuccess(t *testing.T) {
+	s, fe, _ := newSrv(t, "get_env", "submit")
+	fe.err = errors.New("docker exploded")
+	w, resp := post(s.Handler(), tok, `{"tool":"get_env"}`)
+	if w.Code != http.StatusBadGateway || resp.OK {
+		t.Fatalf("%d %+v", w.Code, resp)
+	}
+}
