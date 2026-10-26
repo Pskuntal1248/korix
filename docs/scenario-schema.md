@@ -53,6 +53,33 @@ Why crash is the default: Docker's `kill`, Pumba and Chaos Mesh's `pod-kill`
 use `grace_period_seconds=0`. Crash cannot be defeated by an app that ignores
 SIGTERM as PID 1 (`pid_namespaces(7)`), which a real-Docker run exposed.
 
+## config_failure
+
+Changes one setting so the app misbehaves. Params: `key`, `value` (required),
+`source` (`env` or `file`), `file` (required for `file`, not allowed for `env`).
+When `source` is omitted it is `file` if `file` is set, else `env`; the plan
+shows the effective source with "(default)".
+
+Contract (design; the Docker backend does not implement it yet and still
+refuses this fault):
+
+- Applied means the requested change is proven, for env by `docker inspect`
+  showing exactly `key=value` in the app container's `Config.Env`. It does not
+  mean the app is running: a bad config can legitimately stop the app from
+  starting. Whether checks then fail is the manifestation finding, and Docker
+  or inspect errors are infrastructure errors. The three stay separate.
+- Env is fixed at container creation, so the Docker recipe recreates the app
+  container from the base spec with one override. Restoring the base spec
+  restores configuration only. It does not give fresh data or app state, and
+  it is not benchmark isolation or a comparable fresh trial.
+- A recreated container can get a new published port. The refreshed base URL
+  must reach the checks and the agent context.
+- A teardown failure is recorded as `cleanup_error` next to the original
+  failure and makes the run unscored.
+
+Pure-Go pieces that exist now: `dockercli.ParseEnv`, `dockercli.WithEnv`,
+`Fault.ConfigSource`. All unit tested only.
+
 ## Run phases
 
 `setup` -> `baseline` -> `inject` -> `manifest` -> `agent` (or observe) ->
