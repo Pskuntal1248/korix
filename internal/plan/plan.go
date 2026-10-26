@@ -5,7 +5,7 @@ package plan
 
 import (
 	"fmt"
-	"sort"
+	"strings"
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -59,14 +59,14 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	if s.Mode == scenario.ModeIncidentLibrary {
 		add(PhaseInject, fmt.Sprintf("inject incident %q from the library", s.Incident.ID), 0)
 	} else {
-		faults := append([]scenario.Fault(nil), s.Faults...)
-		sort.SliceStable(faults, func(i, j int) bool { return faults[i].At.Duration < faults[j].At.Duration })
-		for _, f := range faults {
+		for _, f := range s.FaultsInOrder() {
 			add(PhaseInject, fmt.Sprintf("inject %s on %s (id %s) at +%s", f.Type, f.Target, f.ID, f.At.Duration), 0)
 		}
 	}
 
-	if s.Mode != scenario.ModeResilience {
+	if s.Mode == scenario.ModeResilience {
+		add(PhaseManifest, "record whether any check fails after the confirmed injection (no effect is a valid finding)", ManifestLimit(s))
+	} else {
 		add(PhaseManifest, "confirm the fault had an effect: at least one check must fail before the agent starts", ManifestLimit(s))
 	}
 
@@ -86,7 +86,7 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 			add(PhaseObserve, "control run: same fault, no agent, to measure autonomous recovery", s.Limits.Grade.Duration)
 		}
 	default:
-		add(PhaseAgent, fmt.Sprintf("run agent (%s) with tools [%s]", s.Agent.Runtime, join(s.Agent.Tools)), s.Limits.Agent.Duration)
+		add(PhaseAgent, fmt.Sprintf("run agent (%s) with tools [%s]", s.Agent.Runtime, strings.Join(s.Agent.Tools, ", ")), s.Limits.Agent.Duration)
 	}
 
 	add(PhaseGrade, fmt.Sprintf("evaluate %d hidden check(s) against live app behavior", len(s.Checks)), s.Limits.Grade.Duration)
@@ -103,17 +103,6 @@ func setupAction(s *scenario.Scenario) string {
 	default:
 		return fmt.Sprintf("start image %s on port %d", s.App.Image, s.App.Port)
 	}
-}
-
-func join(ss []string) string {
-	out := ""
-	for i, s := range ss {
-		if i > 0 {
-			out += ", "
-		}
-		out += s
-	}
-	return out
 }
 
 // ManifestLimit is how long to wait for a fault to show an effect.
