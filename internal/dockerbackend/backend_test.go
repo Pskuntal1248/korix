@@ -2,6 +2,7 @@ package dockerbackend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,14 +22,17 @@ import (
 const rid = "unit-test-run-0001"
 
 type fake struct {
-	calls     []string
-	running   bool
-	addr      string
-	left      string          // what `ps -aq` lists
-	failOn    string          // substring of a call that errors
-	honors    map[string]bool // signals the fake app dies on, e.g. KILL
-	stopSig   string          // Config.StopSignal the fake image reports ("" = none)
-	stopFails bool            // docker stop leaves the container running
+	calls      []string
+	running    bool
+	addr       string
+	left       string          // what `ps -aq` lists
+	failOn     string          // substring of a call that errors
+	honors     map[string]bool // signals the fake app dies on, e.g. KILL
+	stopSig    string          // Config.StopSignal the fake image reports ("" = none)
+	stopFails  bool            // docker stop leaves the container running
+	env        []string        // Config.Env of the last `run`
+	exitsOnRun bool            // a recreated container starts and exits at once
+	addrs      []string        // successive published addresses for `port`
 }
 
 func (f *fake) exec(_ context.Context, args ...string) (string, error) {
@@ -39,9 +43,23 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 	}
 	switch {
 	case args[0] == "port":
+		if len(f.addrs) > 0 {
+			f.addr, f.addrs = f.addrs[0], f.addrs[1:]
+		}
 		return f.addr + "\n", nil
+	case args[0] == "rm":
+		f.running = false
+	case args[0] == "run":
+		f.env = nil
+		for i, a := range args {
+			if a == "-e" && i+1 < len(args) {
+				f.env = append(f.env, args[i+1])
+			}
+		}
+		f.running = !f.exitsOnRun
 	case args[0] == "inspect":
-		cfg := `"Config":{"StopSignal":"` + f.stopSig + `"}`
+		envJSON, _ := json.Marshal(f.env)
+		cfg := `"Config":{"StopSignal":"` + f.stopSig + `","Env":` + string(envJSON) + `}`
 		if f.running {
 			return `[{` + cfg + `,"State":{"Running":true,"Status":"running"}}]`, nil
 		}
