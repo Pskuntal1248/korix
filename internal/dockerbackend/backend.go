@@ -33,6 +33,15 @@ type Backend struct {
 	Poll        time.Duration // health poll gap; default 500ms
 	ConfirmWait time.Duration // how long to wait for a fault to show; default 5s
 	MemoryMB    int           // container memory cap; Korix default 256, NOT a scenario setting
+	// ReadOnly runs the app with a read-only root filesystem. Off by default:
+	// many images need writable paths (the official nginx image writes
+	// /var/cache/nginx and /var/run and exits at start when read-only), so the
+	// app keeps a writable layer. Memory, capabilities, loopback-only publish
+	// and no host mounts still apply.
+	ReadOnly bool
+	// LogsExec runs `docker logs`; it should merge stderr (OSExecCombined).
+	// When nil, Exec is used.
+	LogsExec dockercli.Exec
 
 	name, addr string
 	port       int
@@ -105,7 +114,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.port = port
 	b.base = dockercli.RunSpec{
 		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
-		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: true,
+		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: b.ReadOnly,
 	}
 	if err := b.startApp(ctx, b.base); err != nil {
 		return err
@@ -155,10 +164,39 @@ func (b *Backend) startApp(ctx context.Context, spec dockercli.RunSpec) error {
 	}
 	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(b.port)+"/tcp")
 	if err != nil {
-		return fmt.Errorf("port: %w", err)
+		return b.startupFailure(ctx, err)
 	}
 	b.addr, err = dockercli.ParsePort(out)
 	return err
+}
+
+// startupFailure explains a failed port lookup. A container that exited right
+// after start has no published port, so the bare docker error ("No public
+// port") hides the real cause. When the app is stopped, report its exit code
+// and the tail of its logs; otherwise keep the original error.
+func (b *Backend) startupFailure(ctx context.Context, portErr error) error {
+	st, serr := b.state(ctx)
+	if serr != nil || st.Running {
+		return fmt.Errorf("port: %w", portErr)
+	}
+	logs := ""
+	le := b.LogsExec
+	if le == nil {
+		le = b.Exec
+	}
+	if out, err := le(ctx, "logs", "--tail", "20", b.name); err == nil || out != "" {
+		logs = strings.TrimSpace(out)
+		if len(logs) > 800 {
+			logs = logs[len(logs)-800:]
+		}
+	}
+	msg := fmt.Sprintf("app container exited right after start (status %s, exit code %d); the app never ran", st.Status, st.ExitCode)
+	if logs != "" {
+		msg += "; last log lines: " + logs
+	} else {
+		msg += "; no log output"
+	}
+	return errors.New(msg)
 }
 
 func (b *Backend) setEnv(e *checks.Env) {
