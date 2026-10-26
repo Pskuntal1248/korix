@@ -111,10 +111,14 @@ const (
 
 // Fault is one injection step.
 type Fault struct {
-	ID     string            `yaml:"id"`
-	Type   FaultType         `yaml:"type"`
-	Target string            `yaml:"target"` // a service name
-	At     Duration          `yaml:"at,omitempty"`
+	ID     string    `yaml:"id"`
+	Type   FaultType `yaml:"type"`
+	Target string    `yaml:"target"` // a service name
+	At     Duration  `yaml:"at,omitempty"`
+	// Expect lists check IDs that must fail once the fault is in effect. It
+	// states the intended symptom, so an unrelated failure is not mistaken for
+	// the fault working. When no fault sets it, any failing check is accepted.
+	Expect []string          `yaml:"expect,omitempty"`
 	Params map[string]string `yaml:"params,omitempty"`
 }
 
@@ -186,5 +190,22 @@ type Duration struct{ time.Duration }
 func (s *Scenario) FaultsInOrder() []Fault {
 	out := append([]Fault(nil), s.Faults...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Duration < out[j].At.Duration })
+	return out
+}
+
+// ExpectedFailures returns the sorted, de-duplicated check IDs that faults
+// expect to fail. Empty means no fault stated an expected symptom.
+func (s *Scenario) ExpectedFailures() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range s.Faults {
+		for _, id := range f.Expect {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
 	return out
 }
