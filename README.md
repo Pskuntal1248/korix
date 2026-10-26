@@ -29,7 +29,7 @@ the validator does not mean the engine can run it yet.
 | HTTP and command checks, sustain, weighting | Implemented; command checks need a backend |
 | `internal/dockercli` (docker argv builders, run-label scoping, output parsing) | Implemented and unit tested with a fake exec and synthetic output; **never run against a real Docker daemon** |
 | `make docker-smoke` (Docker capability smoke) | Written; script logic tested against a fake docker; **not yet run on real Docker**. It is not a Korix backend test |
-| Docker/Compose backend (runner `Backend`) | **Not built** |
+| `internal/dockerbackend` (Backend over docker CLI: image or build, process_kill only) | Unit tested with a fake docker; **not run on real Docker**. `make docker-live` is the live check. Compose and other fault types are refused |
 | Fault recipes (network block, config, source overlay...) | **Not built** (names are accepted by the validator only) |
 | Incident library | **Not built** (`incident_library` mode refuses to run) |
 | Python agent side | **Not built** |
