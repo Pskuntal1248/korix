@@ -29,6 +29,7 @@ type fakeBackend struct {
 	torndown    atomic.Int32
 	injected    []string
 	breakOnInj  bool
+	noop        bool // injector reports it could not apply the fault
 	setupBlocks bool
 }
 
@@ -53,15 +54,18 @@ func (f *fakeBackend) Setup(ctx context.Context, _ *scenario.Scenario) error {
 	return f.setupErr
 }
 func (f *fakeBackend) WaitHealthy(context.Context, *scenario.Scenario) error { return f.waitErr }
-func (f *fakeBackend) Inject(_ context.Context, fl scenario.Fault) error {
+func (f *fakeBackend) Inject(_ context.Context, fl scenario.Fault) (Injection, error) {
 	if f.injectErr != nil {
-		return f.injectErr
+		return Injection{}, f.injectErr
+	}
+	if f.noop {
+		return Injection{Applied: false, Evidence: "rule not found after apply"}, nil
 	}
 	f.injected = append(f.injected, fl.ID)
 	if f.breakOnInj {
 		f.healthy.Store(false)
 	}
-	return nil
+	return Injection{Applied: true, Evidence: "fake: marked applied"}, nil
 }
 func (f *fakeBackend) CheckEnv() *checks.Env {
 	return &checks.Env{BaseURL: f.srv.URL, Poll: 5 * time.Millisecond}
@@ -267,7 +271,7 @@ faults:
   - {id: f1, type: process_kill, target: app}
 checks:
   - {id: up, type: http, path: /}
-limits: {setup: 2s, grade: 100ms}
+limits: {setup: 2s, grade: 100ms, manifest: 100ms}
 `
 	res, err := Run(context.Background(), scen(t, r), f, nil, l)
 	if err != nil {
@@ -276,7 +280,7 @@ limits: {setup: 2s, grade: 100ms}
 	if res.Passed || res.Class != failure.App {
 		t.Fatalf("app with no recovery must fail resilience: %+v", res)
 	}
-	if got := strings.Join(phases(t, p), ","); got != "setup,baseline,inject,observe,grade,teardown" {
+	if got := strings.Join(phases(t, p), ","); got != "setup,baseline,inject,manifest,observe,grade,teardown" {
 		t.Fatalf("phases = %s", got)
 	}
 	// Same, but the app recovers by itself.
@@ -286,6 +290,47 @@ limits: {setup: 2s, grade: 100ms}
 	res, err = Run(context.Background(), scen(t, r), f2, nil, l2)
 	if err != nil || !res.Passed {
 		t.Fatalf("self-healing app should pass: %+v %v", res, err)
+	}
+	if res.FaultManifested == nil || *res.FaultManifested {
+		t.Fatal("an absorbed fault must be reported as FaultManifested=false")
+	}
+	if len(res.Injections) != 1 || !res.Injections[0].Applied {
+		t.Fatalf("injection confirmation must be recorded: %+v", res.Injections)
+	}
+}
+
+func TestResilienceNoOpInjectorIsInvalidNotResilient(t *testing.T) {
+	f := newFake()
+	f.noop = true
+	l, _ := led(t)
+	r := `
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: r}
+mode: resilience
+app:
+  build: {context: ., port: 80}
+  health: {path: /}
+faults:
+  - {id: f1, type: process_kill, target: app}
+checks:
+  - {id: up, type: http, path: /}
+limits: {setup: 2s, grade: 100ms, manifest: 100ms}
+`
+	res, err := Run(context.Background(), scen(t, r), f, nil, l)
+	if err == nil || res.Passed || res.Scored || res.Reason != "injection_not_applied" || res.Class != failure.Environment {
+		t.Fatalf("a no-op injector must not look like a resilient app: res=%+v err=%v", res, err)
+	}
+}
+
+func TestAgentModeNoOpInjectorIsInvalid(t *testing.T) {
+	f := newFake()
+	f.noop = true
+	l, _ := led(t)
+	ran := false
+	res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { ran = true; return nil }), l)
+	if err == nil || res.Reason != "injection_not_applied" || res.Scored || ran {
+		t.Fatalf("res=%+v err=%v ran=%v", res, err, ran)
 	}
 }
 
