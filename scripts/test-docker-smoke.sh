@@ -5,7 +5,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'kill $SRV 2>/dev/null; rm -rf "$T"' EXIT
-mkdir -p "$T/bin"; cp "$ROOT/test/docker-smoke/fake-docker.sh" "$T/bin/docker"
+mkdir -p "$T/bin"; cp "$ROOT/test/docker-smoke/fake-docker.sh" "$T/bin/docker"; chmod +x "$T/bin/docker"
 export FAKE_DOCKER_STATE="$T/state" PATH="$T/bin:$PATH"; mkdir -p "$T/state"
 PORT="${FAKE_PORT:-18765}"; export FAKE_PORT="$PORT"
 python3 - "$PORT" "$T/state" <<'PY' &
