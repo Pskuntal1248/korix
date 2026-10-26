@@ -92,7 +92,7 @@ Rule 2 depends on docker's error text, which is a heuristic. The dockerlive
 test logs what a real daemon returns for exec into a stopped container and
 asserts the classification; until someone runs it, this is unverified.
 
-## config_failure and reset (design, not yet implemented in Docker)
+## config_failure and reset (env source implemented, unrun on real Docker)
 
 SREGym's config faults (inject_virtual.py, e.g. env variable shadowing) edit a
 Kubernetes Deployment, save the original, and re-apply it in `recover_fault`;
@@ -106,6 +106,7 @@ does not copy kubectl, configmaps or probes.
 - `source` defaults to `file` when `file` is given, so the existing benchmark
   example keeps its meaning. `required` params changed: `file` is now required
   only for source `file`.
-- Container recreation, URL refresh and a Reset interface wait for real-Docker
-  evidence. Revision coverage: the user's live run covered b1a9484 (process_kill
+- Env source: the app container is removed and recreated from the base spec;
+  the address is re-read and a stopped app gets an unreachable address so
+  checks fail as an app result. Revision coverage: the user's live run covered b1a9484 (process_kill
   and exec classification); later commits are unit tested only.
