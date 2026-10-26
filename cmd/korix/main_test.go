@@ -52,7 +52,7 @@ func TestPlanOutput(t *testing.T) {
 	}
 }
 
-func TestRunIsHonestlyUnimplemented(t *testing.T) {
+func TestRunRefusesAgentModesWithoutTouchingDocker(t *testing.T) {
 	c, _, e := do("run", "../../examples/custom-fault.yaml")
 	if c != 3 || !strings.Contains(e, "not implemented") {
 		t.Fatalf("%d %q", c, e)
