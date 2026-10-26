@@ -40,11 +40,18 @@ var knownFaults = map[FaultType]bool{
 	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
 }
 
+// ProcessKillModes are the accepted params.mode values for process_kill.
+// crash is SIGKILL (a hard crash); graceful is SIGTERM (an orderly shutdown
+// request that an app may ignore). There is deliberately no default: the two
+// test different things, so a scenario must say which it means.
+var ProcessKillModes = map[string]bool{"crash": true, "graceful": true}
+
 // requiredParams lists the params each fault recipe needs.
 var requiredParams = map[FaultType][]string{
 	FaultNetworkBlock:   {"to"},
 	FaultConfigFailure:  {"file", "key", "value"},
 	FaultSourceOverlay:  {"file", "patch"},
+	FaultProcessKill:    {"mode"},
 	FaultResourceLimit:  {"memory"},
 	FaultDependencyDown: {"dependency"},
 }
@@ -238,6 +245,9 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			if f.Params[k] == "" {
 				add(p+".params."+k, "is required for %s", f.Type)
 			}
+		}
+		if f.Type == FaultProcessKill && f.Params["mode"] != "" && !ProcessKillModes[f.Params["mode"]] {
+			add(p+".params.mode", "must be one of crash, graceful (got %q)", f.Params["mode"])
 		}
 		if f.Type == FaultSourceOverlay || f.Type == FaultConfigFailure {
 			if f.Params["file"] != "" && !safeRelPath(f.Params["file"]) {
