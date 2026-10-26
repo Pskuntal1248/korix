@@ -33,12 +33,11 @@ type Backend struct {
 	Poll        time.Duration // health poll gap; default 500ms
 	ConfirmWait time.Duration // how long to wait for a fault to show; default 5s
 	MemoryMB    int           // container memory cap; Korix default 256, NOT a scenario setting
-	// ReadOnly runs the app with a read-only root filesystem. Off by default:
-	// many images need writable paths (the official nginx image writes
-	// /var/cache/nginx and /var/run and exits at start when read-only), so the
-	// app keeps a writable layer. Memory, capabilities, loopback-only publish
-	// and no host mounts still apply.
-	ReadOnly bool
+	// WritableRoot gives the app a writable root filesystem. Off by default:
+	// the app root is read-only and only the scenario's app.writable_paths are
+	// writable (empty tmpfs). Turn this on only deliberately, since it loosens
+	// the isolation for every app.
+	WritableRoot bool
 	// LogsExec runs `docker logs`; it should merge stderr (OSExecCombined).
 	// When nil, Exec is used.
 	LogsExec dockercli.Exec
@@ -51,6 +50,13 @@ type Backend struct {
 }
 
 var _ runner.Backend = (*Backend)(nil)
+
+// NewOS is the backend the CLI runs and the live tests use, so both share the
+// same options: real docker, stderr merged into the startup-failure log tail,
+// read-only root with only the scenario's writable paths.
+func NewOS(runID, projectDir string) *Backend {
+	return &Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec, LogsExec: dockercli.OSExecCombined}
+}
 
 func (b *Backend) memoryMB() int {
 	if b.MemoryMB > 0 {
@@ -114,7 +120,8 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.port = port
 	b.base = dockercli.RunSpec{
 		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
-		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: b.ReadOnly,
+		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: !b.WritableRoot,
+		Tmpfs: append([]string(nil), a.WritablePaths...),
 	}
 	if err := b.startApp(ctx, b.base); err != nil {
 		return err
@@ -185,14 +192,14 @@ func (b *Backend) startupFailure(ctx context.Context, portErr error) error {
 		le = b.Exec
 	}
 	if out, err := le(ctx, "logs", "--tail", "20", b.name); err == nil || out != "" {
-		logs = strings.TrimSpace(out)
+		logs = redactLog(strings.TrimSpace(out))
 		if len(logs) > 800 {
 			logs = logs[len(logs)-800:]
 		}
 	}
 	msg := fmt.Sprintf("app container exited right after start (status %s, exit code %d); the app never ran", st.Status, st.ExitCode)
 	if logs != "" {
-		msg += "; last log lines: " + logs
+		msg += "; last log lines (best-effort redacted, may still hold secrets; local output only): " + logs
 	} else {
 		msg += "; no log output"
 	}
