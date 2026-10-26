@@ -1,0 +1,388 @@
+package scenario
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Problem is one validation failure with the field it belongs to.
+type Problem struct {
+	Field string
+	Msg   string
+}
+
+func (p Problem) Error() string { return p.Field + ": " + p.Msg }
+
+// ValidationError carries every problem found, not only the first.
+type ValidationError struct{ Problems []Problem }
+
+func (e *ValidationError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "scenario is invalid (%d problem", len(e.Problems))
+	if len(e.Problems) != 1 {
+		b.WriteString("s")
+	}
+	b.WriteString(")")
+	for _, p := range e.Problems {
+		b.WriteString("\n  - " + p.Error())
+	}
+	return b.String()
+}
+
+var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+var knownFaults = map[FaultType]bool{
+	FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
+	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
+}
+
+// requiredParams lists the params each fault recipe needs.
+var requiredParams = map[FaultType][]string{
+	FaultNetworkBlock:   {"to"},
+	FaultConfigFailure:  {"file", "key", "value"},
+	FaultSourceOverlay:  {"file", "patch"},
+	FaultResourceLimit:  {"memory"},
+	FaultDependencyDown: {"dependency"},
+}
+
+// Tools an agent may be given. Anything else is rejected so a scenario cannot
+// quietly hand the agent a way to reach the controller.
+var allowedTools = map[string]bool{
+	"shell": true, "read_file": true, "write_file": true,
+	"logs": true, "http_get": true, "submit": true,
+}
+
+// Validate checks the scenario and returns a *ValidationError listing every
+// problem, or nil.
+func (s *Scenario) Validate() error {
+	var ps []Problem
+	add := func(field, format string, a ...any) {
+		ps = append(ps, Problem{field, fmt.Sprintf(format, a...)})
+	}
+
+	if s.APIVersion != APIVersion {
+		add("apiVersion", "must be %q, got %q", APIVersion, s.APIVersion)
+	}
+	if s.Kind != Kind {
+		add("kind", "must be %q, got %q", Kind, s.Kind)
+	}
+	if !nameRe.MatchString(s.Metadata.Name) {
+		add("metadata.name", "must be lowercase letters, digits and dashes (got %q)", s.Metadata.Name)
+	}
+
+	switch s.Mode {
+	case ModeIncidentLibrary, ModeCustomFault, ModeBenchmark, ModeResilience:
+	case "":
+		add("mode", "is required (incident_library, custom_fault, benchmark or resilience)")
+	default:
+		add("mode", "unknown mode %q", s.Mode)
+	}
+
+	s.validateApp(add)
+	services := s.serviceNames()
+
+	s.validateFaults(add, services)
+	s.validateAgent(add)
+	s.validateChecks(add)
+
+	if s.Limits.Setup.Duration <= 0 {
+		add("limits.setup", "is required and must be greater than 0")
+	}
+	if s.Limits.Grade.Duration <= 0 {
+		add("limits.grade", "is required and must be greater than 0")
+	}
+	if s.Limits.Manifest.Duration < 0 {
+		add("limits.manifest", "must not be negative")
+	}
+	if s.Mode != ModeResilience && s.Limits.Agent.Duration <= 0 && s.Mode != "" {
+		add("limits.agent", "is required when an agent runs")
+	}
+
+	if len(ps) == 0 {
+		return nil
+	}
+	return &ValidationError{Problems: ps}
+}
+
+func (s *Scenario) serviceNames() map[string]bool {
+	m := map[string]bool{}
+	switch {
+	case s.App.Compose != nil && s.App.Compose.Service != "":
+		m[s.App.Compose.Service] = true
+	case s.App.Build != nil, s.App.Image != "":
+		m["app"] = true
+	}
+	return m
+}
+
+// safeRelPath reports whether p is a relative path that stays inside the
+// scenario directory.
+func safeRelPath(p string) bool {
+	if p == "" || path.IsAbs(p) || strings.Contains(p, `\`) {
+		return false
+	}
+	c := path.Clean(p)
+	return c != ".." && !strings.HasPrefix(c, "../")
+}
+
+func validPort(p int) bool { return p >= 1 && p <= 65535 }
+
+func (s *Scenario) validateApp(add func(string, string, ...any)) {
+	n := 0
+	if s.App.Build != nil {
+		n++
+	}
+	if s.App.Compose != nil {
+		n++
+	}
+	if s.App.Image != "" {
+		n++
+	}
+	if n != 1 {
+		add("app", "set exactly one of build, compose or image (found %d)", n)
+	}
+	if b := s.App.Build; b != nil {
+		if !safeRelPath(b.Context) {
+			add("app.build.context", "must be a relative path inside the project (got %q)", b.Context)
+		}
+		if b.Dockerfile != "" && !safeRelPath(b.Dockerfile) {
+			add("app.build.dockerfile", "must be a relative path inside the project (got %q)", b.Dockerfile)
+		}
+		if !validPort(b.Port) {
+			add("app.build.port", "must be between 1 and 65535")
+		}
+	}
+	if c := s.App.Compose; c != nil {
+		if !safeRelPath(c.File) {
+			add("app.compose.file", "must be a relative path inside the project (got %q)", c.File)
+		}
+		if c.Service == "" {
+			add("app.compose.service", "is required: name the service to probe and fault")
+		}
+		if !validPort(c.Port) {
+			add("app.compose.port", "must be between 1 and 65535")
+		}
+	}
+	if s.App.Image != "" && !validPort(s.App.Port) {
+		add("app.port", "is required with image and must be between 1 and 65535")
+	}
+	if s.App.Image == "" && s.App.Port != 0 {
+		add("app.port", "only valid with image; build and compose set their own port")
+	}
+	if !strings.HasPrefix(s.App.Health.Path, "/") {
+		add("app.health.path", "must start with / (got %q)", s.App.Health.Path)
+	}
+	if d := s.App.Data; d != nil {
+		if d.Schema != "" && !safeRelPath(d.Schema) {
+			add("app.data.schema", "must be a relative path inside the project")
+		}
+		if d.Fixtures != "" && !safeRelPath(d.Fixtures) {
+			add("app.data.fixtures", "must be a relative path inside the project")
+		}
+		if d.Schema == "" && d.Fixtures == "" {
+			add("app.data", "remove it or set schema or fixtures; data is only needed when the app needs it")
+		}
+	}
+}
+
+func (s *Scenario) validateFaults(add func(string, string, ...any), services map[string]bool) {
+	switch s.Mode {
+	case ModeIncidentLibrary:
+		if s.Incident == nil || s.Incident.ID == "" {
+			add("incident.id", "is required in incident_library mode")
+		} else if !idRe.MatchString(s.Incident.ID) {
+			add("incident.id", "invalid id %q", s.Incident.ID)
+		}
+		if len(s.Faults) > 0 {
+			add("faults", "not allowed in incident_library mode; the incident defines the faults")
+		}
+		return
+	case ModeCustomFault, ModeBenchmark, ModeResilience:
+		if s.Incident != nil {
+			add("incident", "only valid in incident_library mode")
+		}
+		if len(s.Faults) == 0 {
+			add("faults", "at least one fault is required in %s mode", s.Mode)
+		}
+	}
+	seen := map[string]bool{}
+	for i, f := range s.Faults {
+		p := fmt.Sprintf("faults[%d]", i)
+		if !idRe.MatchString(f.ID) {
+			add(p+".id", "invalid id %q", f.ID)
+		} else if seen[f.ID] {
+			add(p+".id", "duplicate id %q", f.ID)
+		}
+		seen[f.ID] = true
+		if !knownFaults[f.Type] {
+			add(p+".type", "unknown fault type %q", f.Type)
+			continue
+		}
+		if len(services) > 0 && !services[f.Target] {
+			add(p+".target", "service %q does not exist (known: %s)", f.Target, keys(services))
+		}
+		for _, k := range requiredParams[f.Type] {
+			if f.Params[k] == "" {
+				add(p+".params."+k, "is required for %s", f.Type)
+			}
+		}
+		if f.Type == FaultSourceOverlay || f.Type == FaultConfigFailure {
+			if f.Params["file"] != "" && !safeRelPath(f.Params["file"]) {
+				add(p+".params.file", "must be a relative path inside the project")
+			}
+		}
+	}
+}
+
+func (s *Scenario) validateAgent(add func(string, string, ...any)) {
+	needsAgent := s.Mode == ModeIncidentLibrary || s.Mode == ModeCustomFault || s.Mode == ModeBenchmark
+	switch {
+	case s.Mode == ModeResilience && s.Agent != nil:
+		add("agent", "not allowed in resilience mode; no agent runs")
+	case needsAgent && s.Mode != ModeBenchmark && s.Agent == nil:
+		add("agent", "is required in %s mode", s.Mode)
+	}
+	if s.Mode == ModeBenchmark && s.Agent == nil {
+		add("agent", "is required in benchmark mode: it is the base all variants share")
+	}
+	if a := s.Agent; a != nil {
+		if a.Runtime != "python" && a.Runtime != "command" {
+			add("agent.runtime", "must be python or command (got %q)", a.Runtime)
+		}
+		if !safeRelPath(a.Entrypoint) && a.Runtime == "python" {
+			add("agent.entrypoint", "must be a relative path inside the project")
+		}
+		if a.Runtime == "command" && strings.TrimSpace(a.Entrypoint) == "" {
+			add("agent.entrypoint", "is required")
+		}
+		if len(a.Tools) == 0 {
+			add("agent.tools", "list at least one tool")
+		}
+		hasSubmit := false
+		for i, t := range a.Tools {
+			if !allowedTools[t] {
+				add(fmt.Sprintf("agent.tools[%d]", i), "unknown tool %q (allowed: %s)", t, keys(allowedTools))
+			}
+			hasSubmit = hasSubmit || t == "submit"
+		}
+		if len(a.Tools) > 0 && !hasSubmit {
+			add("agent.tools", "must include submit so the agent can end the run")
+		}
+		if a.MaxSteps < 0 {
+			add("agent.maxSteps", "must not be negative")
+		}
+	}
+
+	b := s.Benchmark
+	switch {
+	case s.Mode == ModeBenchmark && b == nil:
+		add("benchmark", "is required in benchmark mode")
+	case s.Mode != ModeBenchmark && b != nil:
+		add("benchmark", "only valid in benchmark mode")
+	}
+	if b != nil {
+		if len(b.Variants) < 2 {
+			add("benchmark.variants", "need at least 2 variants to compare (got %d)", len(b.Variants))
+		}
+		seen := map[string]bool{}
+		for i, v := range b.Variants {
+			p := fmt.Sprintf("benchmark.variants[%d]", i)
+			if !idRe.MatchString(v.Name) {
+				add(p+".name", "invalid name %q", v.Name)
+			} else if seen[v.Name] {
+				add(p+".name", "duplicate name %q", v.Name)
+			}
+			seen[v.Name] = true
+			for k, val := range v.Env {
+				switch {
+				case looksSecret(k) && !envRefRe.MatchString(val):
+					add(p+".env."+k, "this name looks like a credential: use a reference such as ${%s} instead of a literal value", k)
+				case literalSecret(val):
+					add(p+".env."+k, "value looks like a credential; use a ${NAME} reference instead")
+				}
+			}
+		}
+		if b.Repeats < 0 || b.Repeats > 100 {
+			add("benchmark.repeats", "must be between 0 and 100")
+		}
+	}
+}
+
+// envRefRe matches ${NAME}: a reference resolved from the controller's
+// environment at run time, never stored in the file.
+var envRefRe = regexp.MustCompile(`^\$\{[A-Z_][A-Z0-9_]*\}$`)
+
+// literalSecret is a best-effort screen for well-known credential shapes. It
+// is not credential protection: it will miss secrets and is only a guard
+// against pasting one into a file by accident.
+func literalSecret(v string) bool {
+	for _, p := range []string{"sk-", "ghp_", "gho_", "github_pat_", "AKIA", "xoxb-", "xoxp-", "AIza"} {
+		if strings.HasPrefix(v, p) && len(v) >= 16 {
+			return true
+		}
+	}
+	return strings.Contains(v, "-----BEGIN") && strings.Contains(v, "PRIVATE KEY")
+}
+
+func looksSecret(k string) bool {
+	k = strings.ToUpper(k)
+	for _, w := range []string{"KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD"} {
+		if strings.Contains(k, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Scenario) validateChecks(add func(string, string, ...any)) {
+	if len(s.Checks) == 0 {
+		add("checks", "at least one check is required; the fix must be verified by app behavior")
+	}
+	seen := map[string]bool{}
+	for i, c := range s.Checks {
+		p := fmt.Sprintf("checks[%d]", i)
+		if !idRe.MatchString(c.ID) {
+			add(p+".id", "invalid id %q", c.ID)
+		} else if seen[c.ID] {
+			add(p+".id", "duplicate id %q", c.ID)
+		}
+		seen[c.ID] = true
+		if c.Weight < 0 {
+			add(p+".weight", "must not be negative")
+		}
+		switch c.Type {
+		case CheckHTTP:
+			if !strings.HasPrefix(c.Path, "/") {
+				add(p+".path", "must start with /")
+			}
+			if c.Status != 0 && (c.Status < 100 || c.Status > 599) {
+				add(p+".status", "must be a valid HTTP status")
+			}
+			if c.Run != "" {
+				add(p+".run", "not valid for an http check")
+			}
+		case CheckCommand:
+			if strings.TrimSpace(c.Run) == "" {
+				add(p+".run", "is required for a command check")
+			}
+			if c.Path != "" || c.Body != "" || c.Status != 0 {
+				add(p, "path, status and bodyContains are not valid for a command check")
+			}
+		default:
+			add(p+".type", "unknown check type %q", c.Type)
+		}
+	}
+}
+
+func keys[V any](m map[string]V) string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ", ")
+}
