@@ -1,0 +1,60 @@
+package plan
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+func load(t *testing.T, f string) *scenario.Scenario {
+	t.Helper()
+	s, err := scenario.Load("../../examples/" + f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func phases(p *Plan) string {
+	var out []string
+	for _, s := range p.Steps {
+		out = append(out, s.Phase)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestPlans(t *testing.T) {
+	p, err := Build(load(t, "custom-fault.yaml"))
+	if err != nil || p.Runs != 1 || phases(p) != "setup,baseline,inject,manifest,agent,grade,teardown" {
+		t.Fatalf("%v %+v", err, p)
+	}
+	p, _ = Build(load(t, "benchmark.yaml"))
+	if p.Runs != 6 || !strings.Contains(phases(p), "observe") {
+		t.Fatalf("benchmark: 2 variants x 3 repeats = 6, control adds observe: %+v", p)
+	}
+	p, _ = Build(load(t, "resilience.yaml"))
+	if p.Runs != 0 || strings.Contains(phases(p), "agent") || strings.Contains(phases(p), "manifest") {
+		t.Fatalf("resilience has no agent: %+v", p)
+	}
+}
+
+func TestInvalidScenarioNeverPlans(t *testing.T) {
+	s := load(t, "custom-fault.yaml")
+	s.Checks = nil
+	if _, err := Build(s); err == nil {
+		t.Fatal("expected validation error")
+	}
+}
+
+func TestFaultsOrderedByTime(t *testing.T) {
+	s := load(t, "custom-fault.yaml")
+	s.Faults = append(s.Faults, scenario.Fault{ID: "early", Type: scenario.FaultProcessKill, Target: "web"})
+	p, err := Build(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Steps[2].Action, "early") {
+		t.Fatalf("earliest fault should come first: %q", p.Steps[2].Action)
+	}
+}
