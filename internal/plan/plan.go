@@ -101,11 +101,11 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 func setupAction(s *scenario.Scenario) string {
 	switch {
 	case s.App.Build != nil:
-		return fmt.Sprintf("build image from %s and start it on port %d", s.App.Build.Context, s.App.Build.Port)
+		return fmt.Sprintf("build image from %s and start it on port %d%s", s.App.Build.Context, s.App.Build.Port, fsNote(s))
 	case s.App.Compose != nil:
 		return fmt.Sprintf("bring up compose file %s (probe service %q)", s.App.Compose.File, s.App.Compose.Service)
 	default:
-		return fmt.Sprintf("start image %s on port %d", s.App.Image, s.App.Port)
+		return fmt.Sprintf("start image %s on port %d%s", s.App.Image, s.App.Port, fsNote(s))
 	}
 }
 
@@ -115,4 +115,14 @@ func ManifestLimit(s *scenario.Scenario) time.Duration {
 		return s.Limits.Manifest.Duration
 	}
 	return 30 * time.Second
+}
+
+// fsNote states the app filesystem policy the Docker backend applies, so the
+// plan shows the effective mounts: read-only root, and each declared path as an
+// empty 64 MB tmpfs (hides image content there, root-owned 1777, lost on recreate).
+func fsNote(s *scenario.Scenario) string {
+	if len(s.App.WritablePaths) == 0 {
+		return "; root filesystem read-only, no writable paths"
+	}
+	return "; root filesystem read-only, writable only at empty tmpfs: " + strings.Join(s.App.WritablePaths, ", ")
 }
