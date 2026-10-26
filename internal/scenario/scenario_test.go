@@ -281,3 +281,33 @@ func TestExpectValidation(t *testing.T) {
 		t.Fatalf("unknown expected check must be rejected: %v", err)
 	}
 }
+
+func TestProcessKillParams(t *testing.T) {
+	mk := func(params string) string {
+		return strings.Replace(base, "type: process_kill, target: app, params: {mode: crash}", "type: process_kill, target: app"+params, 1)
+	}
+	ok := map[string]string{
+		"no params (crash by default)": "",
+		"explicit crash":               ", params: {mode: crash}",
+		"graceful default grace":       ", params: {mode: graceful}",
+		"graceful with grace":          ", params: {mode: graceful, grace: 30s}",
+	}
+	for name, p := range ok {
+		if err := parse(t, mk(p)).Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	bad := map[string]string{
+		"unknown mode":           ", params: {mode: term}",
+		"grace without graceful": ", params: {grace: 5s}",
+		"grace with crash":       ", params: {mode: crash, grace: 5s}",
+		"grace too long":         ", params: {mode: graceful, grace: 10m}",
+		"grace unparsable":       ", params: {mode: graceful, grace: soon}",
+		"grace too short":        ", params: {mode: graceful, grace: 10ms}",
+	}
+	for name, p := range bad {
+		if err := parse(t, mk(p)).Validate(); err == nil {
+			t.Errorf("%s: expected a validation error", name)
+		}
+	}
+}
