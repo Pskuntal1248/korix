@@ -57,7 +57,7 @@ Layout: `cmd/korix` (CLI), `internal/scenario` (schema, validation),
   process or host dies, so a real backend must label what it creates.
 - The backend must confirm each injection took hold; an unconfirmed injection is
   an unscored environment failure. After that, agent modes wait for at least one
-  check to fail (a weak signal; see `docs/scenario-schema.md`). A fault with no
+  check to fail (weak unless a fault sets `expect`; see `docs/scenario-schema.md`). A fault with no
   effect is an unscored environment problem, not an agent pass. Resilience mode
   records it as a finding instead.
 - Scenario files reject YAML anchors/aliases, unknown fields and duplicate keys.
