@@ -26,6 +26,7 @@ type fakeBackend struct {
 	setupErr    error
 	waitErr     error
 	injectErr   error
+	teardownErr error
 	torndown    atomic.Int32
 	injected    []string
 	breakOnInj  bool
@@ -80,7 +81,11 @@ func (f *fakeBackend) Inject(_ context.Context, fl scenario.Fault) (Injection, e
 func (f *fakeBackend) CheckEnv() *checks.Env {
 	return &checks.Env{BaseURL: f.srv.URL, Poll: 5 * time.Millisecond, Exec: f.execFn}
 }
-func (f *fakeBackend) Teardown(context.Context) error { f.torndown.Add(1); f.srv.Close(); return nil }
+func (f *fakeBackend) Teardown(context.Context) error {
+	f.torndown.Add(1)
+	f.srv.Close()
+	return f.teardownErr
+}
 
 type fnAgent func(context.Context) error
 
@@ -488,5 +493,32 @@ func TestCommandNonZeroExitIsStillAnAppResult(t *testing.T) {
 	res, err := Run(context.Background(), scen(t, yCmd), f, fnAgent(func(context.Context) error { f.healthy.Store(true); return nil }), l)
 	if err != nil || !res.Scored || res.Passed || res.Reason != "checks_failed" {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+func TestTeardownFailureAfterPassIsUnscoredAndRecorded(t *testing.T) {
+	f := newFake()
+	f.teardownErr = errors.New("rm failed")
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error {
+		f.healthy.Store(true)
+		return nil
+	}), l)
+	if err == nil || res.Passed || res.Scored || res.CleanupError != "rm failed" || res.Reason != "teardown_failed" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+func TestTeardownFailureKeepsEarlierFailure(t *testing.T) {
+	f := newFake()
+	f.setupErr = errors.New("docker down")
+	f.teardownErr = errors.New("rm failed")
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { return nil }), l)
+	if err == nil || res.Reason != "setup_failed" || res.CleanupError != "rm failed" || res.Scored {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(err.Error(), "setup_failed") {
+		t.Fatalf("original error masked: %v", err)
 	}
 }
