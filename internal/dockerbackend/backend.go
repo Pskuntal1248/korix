@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/checks"
@@ -34,6 +35,9 @@ type Backend struct {
 	MemoryMB    int           // container memory cap; Korix default 256, NOT a scenario setting
 
 	name, addr string
+	port       int
+	base       dockercli.RunSpec // the app container as Setup created it
+	mu         sync.Mutex        // guards env, which a recreate replaces
 	env        *checks.Env
 }
 
@@ -98,25 +102,16 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if _, err := b.Exec(ctx, nargs...); err != nil {
 		return fmt.Errorf("network: %w", err)
 	}
-	rargs, err := dockercli.RunArgs(dockercli.RunSpec{
+	b.port = port
+	b.base = dockercli.RunSpec{
 		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
 		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: true,
-	})
-	if err != nil {
-		return err
 	}
-	if _, err := b.Exec(ctx, rargs...); err != nil {
-		return fmt.Errorf("run: %w", err)
-	}
-	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(port)+"/tcp")
-	if err != nil {
-		return fmt.Errorf("port: %w", err)
-	}
-	if b.addr, err = dockercli.ParsePort(out); err != nil {
+	if err := b.startApp(ctx, b.base); err != nil {
 		return err
 	}
 	name := b.name
-	b.env = &checks.Env{
+	b.setEnv(&checks.Env{
 		BaseURL: "http://" + b.addr,
 		Exec: func(ctx context.Context, cmd string) (int, string, error) {
 			// `sh -c` runs inside the container, not on the host.
@@ -144,8 +139,31 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			}
 			return code, o + err.Error(), nil
 		},
-	}
+	})
 	return nil
+}
+
+// startApp runs the spec and records the published address.
+func (b *Backend) startApp(ctx context.Context, spec dockercli.RunSpec) error {
+	rargs, err := dockercli.RunArgs(spec)
+	if err != nil {
+		return err
+	}
+	if _, err := b.Exec(ctx, rargs...); err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
+	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(b.port)+"/tcp")
+	if err != nil {
+		return fmt.Errorf("port: %w", err)
+	}
+	b.addr, err = dockercli.ParsePort(out)
+	return err
+}
+
+func (b *Backend) setEnv(e *checks.Env) {
+	b.mu.Lock()
+	b.env = e
+	b.mu.Unlock()
 }
 
 // WaitHealthy polls the health path until it returns the expected status.
@@ -160,9 +178,9 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
-	url := b.env.BaseURL + s.App.Health.Path
 	var last string
 	for {
+		url := b.CheckEnv().BaseURL + s.App.Health.Path
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
 		if err == nil {
@@ -183,7 +201,8 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 }
 
 // Inject applies a fault and confirms it by inspecting the container, never
-// by trusting the command's exit. Only process_kill is implemented:
+// by trusting the command's exit. Implemented: process_kill (below) and
+// config_failure with source env (envfault.go).
 //
 //	crash (default): `docker kill --signal KILL` from the host. SIGKILL is
 //	  forced by the kernel when sent from outside the container's PID
@@ -198,6 +217,9 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 //	  and timing is only suggestive.
 func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injection, error) {
 	inj := runner.Injection{FaultID: f.ID}
+	if f.Type == scenario.FaultConfigFailure {
+		return b.injectEnv(ctx, inj, f)
+	}
 	if f.Type != scenario.FaultProcessKill {
 		return inj, fmt.Errorf("docker backend: fault type %q is not implemented", f.Type)
 	}
@@ -305,7 +327,11 @@ func (b *Backend) state(ctx context.Context) (dockercli.State, error) {
 }
 
 // CheckEnv returns the controller-side access for checks (nil before Setup).
-func (b *Backend) CheckEnv() *checks.Env { return b.env }
+func (b *Backend) CheckEnv() *checks.Env {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.env
+}
 
 // Teardown removes everything carrying this run's label. Safe after a partial
 // Setup. It reports leftovers rather than assuming success.
