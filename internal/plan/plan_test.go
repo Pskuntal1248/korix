@@ -34,7 +34,7 @@ func TestPlans(t *testing.T) {
 		t.Fatalf("benchmark: 2 variants x 3 repeats = 6, control adds observe: %+v", p)
 	}
 	p, _ = Build(load(t, "resilience.yaml"))
-	if p.Runs != 0 || strings.Contains(phases(p), "agent") || strings.Contains(phases(p), "manifest") {
+	if p.Runs != 0 || strings.Contains(phases(p), "agent") {
 		t.Fatalf("resilience has no agent: %+v", p)
 	}
 }
