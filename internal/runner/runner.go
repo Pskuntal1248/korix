@@ -30,7 +30,10 @@ type Backend interface {
 	// must return Applied=false. A no-op injector is therefore never mistaken
 	// for a fault the app happened to survive.
 	Inject(ctx context.Context, f scenario.Fault) (Injection, error)
-	// CheckEnv gives checks controller-side access to the app.
+	// CheckEnv gives checks controller-side access to the app. The runner
+	// calls it again for every evaluation, so after an Inject that recreates
+	// the app (and may change its published address) it must return the
+	// current BaseURL and Exec, never a value captured at Setup.
 	CheckEnv() *checks.Env
 	// Teardown must be safe to call after a partial Setup.
 	Teardown(ctx context.Context) error
