@@ -174,3 +174,15 @@ func TestBuildAndNetworkArgs(t *testing.T) {
 		t.Fatalf("%v %v", n, err)
 	}
 }
+
+func TestParseStopSignal(t *testing.T) {
+	if sig, set, err := ParseStopSignal(`[{"Config":{"StopSignal":"SIGQUIT"}}]`); err != nil || sig != "SIGQUIT" || !set {
+		t.Fatalf("%q %v %v", sig, set, err)
+	}
+	if sig, set, err := ParseStopSignal(`[{"Config":{}}]`); err != nil || sig != "SIGTERM" || set {
+		t.Fatalf("none configured means docker's SIGTERM: %q %v %v", sig, set, err)
+	}
+	if _, _, err := ParseStopSignal(`[]`); err == nil {
+		t.Fatal("expected error")
+	}
+}
