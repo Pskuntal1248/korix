@@ -1,0 +1,125 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/ledger"
+	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// newBackend builds the backend for a run. Tests replace it with a fake;
+// production uses the Docker backend, which needs a Docker daemon.
+var newBackend = func(runID, projectDir string) runner.Backend {
+	return &dockerbackend.Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec}
+}
+
+func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
+
+// runCmd runs a scenario. Only resilience mode is available: it needs no
+// agent. The other modes need an agent runtime, which does not exist yet, and
+// are refused explicitly instead of being run without an agent.
+//
+// Exit codes: 0 the checks passed with the fault active; 1 they did not (an
+// app result); 3 the run could not be scored (environment failure or a Korix
+// error); 2 usage.
+func runCmd(args []string, out, errw io.Writer) int {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	project := fs.String("project", ".", "project directory (relative build contexts and files resolve here)")
+	outDir := fs.String("out", "", "directory for result.json and ledger.jsonl (default korix-results/<run id>)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(errw, "usage: korix run [--project DIR] [--out DIR] <scenario.yaml>")
+		return 2
+	}
+	s, ok := load(fs.Arg(0), errw)
+	if !ok {
+		return 1
+	}
+	if s.Mode != scenario.ModeResilience {
+		fmt.Fprintf(errw, "error: %s mode needs an agent runtime, which is not implemented yet. Only resilience mode can run (no agent).\n", s.Mode)
+		return 3
+	}
+	if err := s.CheckPaths(*project); err != nil {
+		fmt.Fprintf(errw, "%s: %v\n", fs.Arg(0), err)
+		return 1
+	}
+	runID := newRunID()
+	dir := *outDir
+	if dir == "" {
+		dir = filepath.Join("korix-results", runID)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return 3
+	}
+	l, err := ledger.Open(filepath.Join(dir, "ledger.jsonl"), runID)
+	if err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return 3
+	}
+	defer l.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	res, runErr := runner.Run(ctx, s, newBackend(runID, *project), nil, l)
+	if res == nil {
+		fmt.Fprintf(errw, "error: %v\n", runErr)
+		return 3
+	}
+	b, _ := json.MarshalIndent(res, "", "  ")
+	resultPath := filepath.Join(dir, "result.json")
+	if err := os.WriteFile(resultPath, append(b, '\n'), 0o644); err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return 3
+	}
+	summarize(out, res, resultPath, runErr)
+	switch {
+	case !res.Scored:
+		return 3
+	case res.Passed:
+		return 0
+	}
+	return 1
+}
+
+func summarize(w io.Writer, r *runner.Result, path string, runErr error) {
+	switch {
+	case !r.Scored:
+		fmt.Fprintf(w, "NOT SCORED: %s/%s. This says nothing about the app.\n", r.Class, r.Reason)
+	case r.Passed:
+		fmt.Fprintln(w, "PASSED: checks passed with the fault active")
+	default:
+		fmt.Fprintf(w, "FAILED: %s/%s\n", r.Class, r.Reason)
+	}
+	if r.FaultManifested != nil {
+		fmt.Fprintf(w, "fault manifested: %v\n", *r.FaultManifested)
+	}
+	for _, in := range r.Injections {
+		fmt.Fprintf(w, "injection %s applied=%v: %s\n", in.FaultID, in.Applied, in.Evidence)
+	}
+	if r.CleanupError != "" {
+		fmt.Fprintf(w, "cleanup error: %s\n", r.CleanupError)
+	}
+	if runErr != nil && !r.Scored {
+		fmt.Fprintf(w, "error: %v\n", runErr)
+	}
+	fmt.Fprintf(w, "result: %s\n", path)
+}
