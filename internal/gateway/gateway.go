@@ -1,0 +1,253 @@
+// Package gateway holds the pure rules for the tool gateway that will stand
+// between an agent and its app (see docs/agent-runtime.md). It is types,
+// policy checks, redaction and per-run auth only. Nothing here executes a
+// command, talks to Docker or is exposed to an agent yet.
+package gateway
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// Tool names the gateway can serve. A scenario's agent.tools allowlist selects
+// among them; anything else is refused.
+const (
+	ToolShell      = "shell"
+	ToolReadFile   = "read_file"
+	ToolWriteFile  = "write_file"
+	ToolLogs       = "logs"
+	ToolHTTPGet    = "http_get"
+	ToolGetEnv     = "get_env"
+	ToolSetEnv     = "set_env"
+	ToolRestartApp = "restart_app"
+	ToolSubmit     = "submit"
+)
+
+var known = map[string]bool{
+	ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
+	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true,
+}
+
+// Request is one tool call from the agent.
+type Request struct {
+	Tool string            `json:"tool"`
+	Args map[string]string `json:"args,omitempty"`
+}
+
+// Limits bound what one call may cost. Zero values take the defaults.
+type Limits struct {
+	MaxCommand  int           // bytes of a shell command
+	MaxWrite    int           // bytes written by write_file
+	MaxOutput   int           // bytes returned to the agent
+	CallTimeout time.Duration // deadline for one call
+}
+
+const (
+	DefaultMaxCommand  = 4 << 10
+	DefaultMaxWrite    = 256 << 10
+	DefaultMaxOutput   = 64 << 10
+	DefaultCallTimeout = 30 * time.Second
+)
+
+func (l Limits) withDefaults() Limits {
+	if l.MaxCommand <= 0 {
+		l.MaxCommand = DefaultMaxCommand
+	}
+	if l.MaxWrite <= 0 {
+		l.MaxWrite = DefaultMaxWrite
+	}
+	if l.MaxOutput <= 0 {
+		l.MaxOutput = DefaultMaxOutput
+	}
+	if l.CallTimeout <= 0 {
+		l.CallTimeout = DefaultCallTimeout
+	}
+	return l
+}
+
+// Policy decides whether a call may proceed. It does not execute anything.
+type Policy struct {
+	Allowed map[string]bool // tool allowlist from the scenario
+	// WritableRoots are absolute directories write_file may target. Empty
+	// means write_file is refused (the app filesystem is read-only).
+	WritableRoots []string
+	Limits        Limits
+}
+
+// NewPolicy builds a policy from a scenario's tool allowlist. Unknown tool
+// names are an error, so a typo cannot silently widen or narrow access.
+func NewPolicy(tools []string, writableRoots []string, l Limits) (*Policy, error) {
+	p := &Policy{Allowed: map[string]bool{}, WritableRoots: writableRoots, Limits: l.withDefaults()}
+	for _, t := range tools {
+		if !known[t] {
+			return nil, fmt.Errorf("unknown tool %q (known: %s)", t, strings.Join(knownNames(), ", "))
+		}
+		p.Allowed[t] = true
+	}
+	for _, r := range writableRoots {
+		if !path.IsAbs(r) || path.Clean(r) != r || r == "/" {
+			return nil, fmt.Errorf("writable root %q must be a clean absolute path other than /", r)
+		}
+	}
+	return p, nil
+}
+
+func knownNames() []string {
+	var n []string
+	for k := range known {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}
+
+// ErrDenied marks a refused call.
+var ErrDenied = errors.New("gateway: call refused")
+
+func deny(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrDenied, fmt.Sprintf(format, a...))
+}
+
+// Check validates a request. It is necessary, not sufficient: a path that
+// passes the lexical rules here must still be resolved inside the container
+// (symlinks) and re-checked against the same roots before any write.
+func (p *Policy) Check(r Request) error {
+	if !known[r.Tool] {
+		return deny("unknown tool %q", r.Tool)
+	}
+	if !p.Allowed[r.Tool] {
+		return deny("tool %q is not in this scenario's allowlist", r.Tool)
+	}
+	l := p.Limits
+	switch r.Tool {
+	case ToolShell:
+		c := r.Args["command"]
+		if strings.TrimSpace(c) == "" {
+			return deny("shell needs a command")
+		}
+		if len(c) > l.MaxCommand {
+			return deny("command is %d bytes, limit %d", len(c), l.MaxCommand)
+		}
+	case ToolReadFile:
+		if err := cleanAbs(r.Args["path"]); err != nil {
+			return err
+		}
+	case ToolWriteFile:
+		if len(p.WritableRoots) == 0 {
+			return deny("write_file is refused: this app filesystem is read-only (no writable roots)")
+		}
+		pa := r.Args["path"]
+		if err := cleanAbs(pa); err != nil {
+			return err
+		}
+		if !underAny(pa, p.WritableRoots) {
+			return deny("path %q is outside the writable roots", pa)
+		}
+		if n := len(r.Args["content"]); n > l.MaxWrite {
+			return deny("content is %d bytes, limit %d", n, l.MaxWrite)
+		}
+	case ToolSetEnv:
+		k := r.Args["key"]
+		if k == "" || strings.ContainsAny(k, "=\x00") || strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
+			return deny("invalid or reserved environment variable name")
+		}
+		if strings.ContainsRune(r.Args["value"], 0) {
+			return deny("value contains a NUL byte")
+		}
+	}
+	return nil
+}
+
+// cleanAbs requires an absolute, already-clean path with no traversal.
+func cleanAbs(p string) error {
+	if p == "" || !path.IsAbs(p) {
+		return deny("path must be absolute (got %q)", p)
+	}
+	if strings.ContainsRune(p, 0) || path.Clean(p) != p {
+		return deny("path %q must be clean (no .., //, or trailing /)", p)
+	}
+	return nil
+}
+
+func underAny(p string, roots []string) bool {
+	for _, r := range roots {
+		if p == r || strings.HasPrefix(p, r+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Truncate cuts agent-bound output to the limit and says so.
+func (p *Policy) Truncate(s string) string {
+	if n := p.Limits.MaxOutput; len(s) > n {
+		return s[:n] + fmt.Sprintf("\n[output truncated at %d bytes]", n)
+	}
+	return s
+}
+
+// RedactEnv returns a copy of env with credential-looking keys masked and
+// Korix's own variables removed. This lowers accidental leakage through
+// get_env only. It is NOT confidentiality: an agent with shell or read_file
+// can still read /proc/1/environ, so do not put real credentials in the app.
+func RedactEnv(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		switch {
+		case strings.HasPrefix(strings.ToUpper(k), "KORIX_"):
+			continue
+		case scenario.LooksSecretKey(k):
+			out[k] = "<redacted>"
+		default:
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// Audit is the ledger-safe one-line form of a request: env values and file
+// contents are never included, only their presence and size.
+func Audit(r Request) string {
+	switch r.Tool {
+	case ToolSetEnv:
+		return fmt.Sprintf("set_env %s=<redacted>", r.Args["key"])
+	case ToolWriteFile:
+		return fmt.Sprintf("write_file %s (%d bytes)", r.Args["path"], len(r.Args["content"]))
+	case ToolShell:
+		return fmt.Sprintf("shell (%d bytes)", len(r.Args["command"]))
+	}
+	keys := make([]string, 0, len(r.Args))
+	for k := range r.Args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		parts = append(parts, k+"="+r.Args[k])
+	}
+	return strings.TrimSpace(r.Tool + " " + strings.Join(parts, " "))
+}
+
+// NewToken returns a random per-run bearer token. It is held by the
+// controller and given only to the agent of this run.
+func NewToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// TokenMatches compares tokens in constant time.
+func TokenMatches(want, got string) bool {
+	return want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
+}
