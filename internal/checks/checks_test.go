@@ -74,7 +74,7 @@ func TestCommandCheck(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	env.Exec = func(context.Context, string) (int, string, error) { return 0, "", errors.New("x") }
-	if r := Once(ctx, env, c); r.Passed || r.Reason != "exec_error" {
+	if r := Once(ctx, env, c); r.Passed || r.Reason != ReasonInfra {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -141,5 +141,17 @@ func TestEvaluateWeights(t *testing.T) {
 	}
 	if v := Evaluate(context.Background(), env, nil); v.Passed {
 		t.Fatal("no checks must not pass")
+	}
+}
+
+func TestInfraErrorIsReportedOnVerdict(t *testing.T) {
+	env := &Env{Exec: func(context.Context, string) (int, string, error) { return 0, "", errors.New("docker gone") }}
+	v := Evaluate(context.Background(), env, []scenario.Check{{ID: "c", Type: scenario.CheckCommand, Run: "true"}})
+	if v.Passed || len(v.Infra) != 1 {
+		t.Fatalf("%+v", v)
+	}
+	env.Exec = func(context.Context, string) (int, string, error) { return 2, "x", nil }
+	if v := Evaluate(context.Background(), env, []scenario.Check{{ID: "c", Type: scenario.CheckCommand, Run: "true"}}); len(v.Infra) != 0 {
+		t.Fatalf("a non-zero exit is not infra: %+v", v)
 	}
 }
