@@ -30,12 +30,20 @@ type Backend struct {
 	ProjectDir string // base for relative build contexts
 	Exec       dockercli.Exec
 	Poll       time.Duration // health poll gap; default 500ms
+	MemoryMB   int           // container memory cap; Korix default 256, NOT a scenario setting
 
 	name, addr string
 	env        *checks.Env
 }
 
 var _ runner.Backend = (*Backend)(nil)
+
+func (b *Backend) memoryMB() int {
+	if b.MemoryMB > 0 {
+		return b.MemoryMB
+	}
+	return 256
+}
 
 func (b *Backend) poll() time.Duration {
 	if b.Poll > 0 {
@@ -51,6 +59,10 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		return errors.New("invalid run id")
 	}
 	a := s.App
+	// Refuse what this backend does not implement instead of ignoring it.
+	if a.Data != nil {
+		return errors.New("docker backend: app.data (schema/fixtures) is not supported yet")
+	}
 	if a.Compose != nil {
 		return errors.New("docker backend: compose apps are not supported yet")
 	}
@@ -87,7 +99,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	rargs, err := dockercli.RunArgs(dockercli.RunSpec{
 		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
-		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: 256, ReadOnly: true,
+		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: true,
 	})
 	if err != nil {
 		return err
@@ -108,10 +120,18 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		Exec: func(ctx context.Context, cmd string) (int, string, error) {
 			// `sh -c` runs inside the container, not on the host.
 			o, err := b.Exec(ctx, "exec", name, "sh", "-c", cmd)
-			if err != nil {
-				return 1, o, nil // non-zero exit is a result, not a backend error
+			if err == nil {
+				return 0, o, nil
 			}
-			return 0, o, nil
+			// Only a command's own non-zero exit is a result about the app.
+			// Docker not running, a cancelled context or docker's reserved
+			// exit 125 are infrastructure errors: returned as errors so the
+			// runner never grades them as app failure.
+			code, ok := dockercli.ExitCode(err)
+			if !ok || code == 125 {
+				return 0, o, fmt.Errorf("docker infrastructure error: %w", err)
+			}
+			return code, o + err.Error(), nil
 		},
 	}
 	return nil
