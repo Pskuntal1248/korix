@@ -1,0 +1,145 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+func dur(d time.Duration) scenario.Duration { return scenario.Duration{Duration: d} }
+
+func server(status *atomic.Int32, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(status.Load()))
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+func TestHTTPCheck(t *testing.T) {
+	var st atomic.Int32
+	st.Store(200)
+	srv := server(&st, `{"orders":[]}`)
+	defer srv.Close()
+	env := &Env{BaseURL: srv.URL}
+	ctx := context.Background()
+
+	if r := Once(ctx, env, scenario.Check{ID: "a", Type: scenario.CheckHTTP, Path: "/"}); !r.Passed {
+		t.Fatalf("want pass: %+v", r)
+	}
+	if r := Once(ctx, env, scenario.Check{ID: "a", Type: scenario.CheckHTTP, Path: "/", Body: "orders"}); !r.Passed {
+		t.Fatalf("body should match: %+v", r)
+	}
+	if r := Once(ctx, env, scenario.Check{ID: "a", Type: scenario.CheckHTTP, Path: "/", Body: "missing"}); r.Passed || r.Reason != "body_mismatch" {
+		t.Fatalf("want body_mismatch: %+v", r)
+	}
+	st.Store(500)
+	if r := Once(ctx, env, scenario.Check{ID: "a", Type: scenario.CheckHTTP, Path: "/"}); r.Passed || r.Reason != "wrong_status" {
+		t.Fatalf("want wrong_status: %+v", r)
+	}
+	if r := Once(ctx, env, scenario.Check{ID: "a", Type: scenario.CheckHTTP, Path: "/", Status: 500}); !r.Passed {
+		t.Fatalf("explicit 500 should pass: %+v", r)
+	}
+}
+
+func TestHTTPUnreachable(t *testing.T) {
+	var st atomic.Int32
+	st.Store(200)
+	srv := server(&st, "")
+	url := srv.URL
+	srv.Close()
+	r := Once(context.Background(), &Env{BaseURL: url}, scenario.Check{ID: "a", Type: scenario.CheckHTTP, Path: "/"})
+	if r.Passed || r.Reason != "unreachable" {
+		t.Fatalf("want unreachable: %+v", r)
+	}
+}
+
+func TestCommandCheck(t *testing.T) {
+	ctx := context.Background()
+	c := scenario.Check{ID: "c", Type: scenario.CheckCommand, Run: "true"}
+	if r := Once(ctx, &Env{}, c); r.Passed || r.Reason != "no_exec" {
+		t.Fatalf("want no_exec: %+v", r)
+	}
+	env := &Env{Exec: func(context.Context, string) (int, string, error) { return 0, "", nil }}
+	if r := Once(ctx, env, c); !r.Passed {
+		t.Fatalf("%+v", r)
+	}
+	env.Exec = func(context.Context, string) (int, string, error) { return 2, "boom", nil }
+	if r := Once(ctx, env, c); r.Passed || r.Reason != "nonzero_exit" {
+		t.Fatalf("%+v", r)
+	}
+	env.Exec = func(context.Context, string) (int, string, error) { return 0, "", errors.New("x") }
+	if r := Once(ctx, env, c); r.Passed || r.Reason != "exec_error" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestSustainRestartsOnFlap(t *testing.T) {
+	var st atomic.Int32
+	st.Store(200)
+	srv := server(&st, "")
+	defer srv.Close()
+	env := &Env{BaseURL: srv.URL, Poll: 10 * time.Millisecond}
+	c := scenario.Check{ID: "s", Type: scenario.CheckHTTP, Path: "/", Sustain: dur(300 * time.Millisecond)}
+
+	// A brief failure mid-window restarts it, so the check takes longer than
+	// the sustain window alone.
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		st.Store(500)
+		time.Sleep(60 * time.Millisecond)
+		st.Store(200)
+	}()
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r := Run(ctx, env, c)
+	if !r.Passed {
+		t.Fatalf("want pass: %+v", r)
+	}
+	if time.Since(start) < 450*time.Millisecond {
+		t.Fatalf("flap did not restart the window: took %s", time.Since(start))
+	}
+}
+
+func TestSustainNotReached(t *testing.T) {
+	var st atomic.Int32
+	st.Store(200)
+	srv := server(&st, "")
+	defer srv.Close()
+	env := &Env{BaseURL: srv.URL, Poll: 10 * time.Millisecond}
+	c := scenario.Check{ID: "s", Type: scenario.CheckHTTP, Path: "/", Sustain: dur(2 * time.Second)}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	r := Run(ctx, env, c)
+	if r.Passed || r.Reason != "sustain_not_reached" {
+		t.Fatalf("want sustain_not_reached: %+v", r)
+	}
+}
+
+func TestEvaluateWeights(t *testing.T) {
+	var st atomic.Int32
+	st.Store(200)
+	srv := server(&st, "ok")
+	defer srv.Close()
+	env := &Env{BaseURL: srv.URL}
+	cs := []scenario.Check{
+		{ID: "good", Type: scenario.CheckHTTP, Path: "/", Weight: 3},
+		{ID: "bad", Type: scenario.CheckHTTP, Path: "/", Body: "nope", Weight: 1},
+	}
+	v := Evaluate(context.Background(), env, cs)
+	if v.Passed {
+		t.Fatal("one failed check must fail the verdict")
+	}
+	if v.Score != 75 {
+		t.Fatalf("score = %v, want 75", v.Score)
+	}
+	if v := Evaluate(context.Background(), env, nil); v.Passed {
+		t.Fatal("no checks must not pass")
+	}
+}
