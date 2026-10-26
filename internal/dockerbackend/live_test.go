@@ -6,10 +6,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
@@ -92,55 +92,115 @@ func TestLiveBackendGracefulStop(t *testing.T) {
 	}
 }
 
-// env config_failure and Reset against real Docker. The fixture ignores the
-// variable, so this proves the mechanics only: the recreated container really
-// has the variable, the refreshed address answers, evidence omits the value,
-// and Reset returns to the base configuration. It does not prove an app
-// misbehaves from a bad setting, and it does not show fresh-state isolation.
-func TestLiveBackendEnvFaultAndReset(t *testing.T) {
+// Config fault against real Docker with a fixture whose behavior depends on
+// the setting (test/docker-smoke/configfixture; the original fixture is
+// untouched). Flow: healthy baseline, a bad setting confirmed independently
+// with a raw docker inspect, an observable app failure from the checks, a
+// Reset to the base configuration, then healthy on the current address.
+// Reset restores configuration only; this makes no isolation claim.
+func liveConfigBackend(t *testing.T) (*Backend, *scenario.Scenario, []scenario.Check) {
+	t.Helper()
 	rid := fmt.Sprintf("live-%d", time.Now().UnixNano())
 	b := &Backend{RunID: rid, ProjectDir: "../..", Exec: dockercli.OSExec}
-	ctx := context.Background()
 	t.Cleanup(func() {
-		if err := b.Teardown(ctx); err != nil {
+		if err := b.Teardown(context.Background()); err != nil {
 			t.Errorf("teardown: %v", err)
 		}
 	})
 	s := &scenario.Scenario{App: scenario.App{
-		Build:  &scenario.Build{Context: "test/docker-smoke/fixture", Port: 8080},
+		Build:  &scenario.Build{Context: "test/docker-smoke/configfixture", Port: 8080},
 		Health: scenario.Health{Path: "/", Within: scenario.Duration{Duration: 20 * time.Second}},
 	}}
+	cs := []scenario.Check{{ID: "home", Type: scenario.CheckHTTP, Path: "/", Status: 200}}
+	return b, s, cs
+}
+
+func liveEval(ctx context.Context, b *Backend, cs []scenario.Check) *checks.Verdict {
+	v := checks.Evaluate(ctx, b.CheckEnv(), cs)
+	return &v
+}
+
+func TestLiveConfigFaultBrokenThenRestored(t *testing.T) {
+	ctx := context.Background()
+	b, s, cs := liveConfigBackend(t)
 	if err := b.Setup(ctx, s); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 	if err := b.WaitHealthy(ctx, s); err != nil {
 		t.Fatalf("healthy: %v", err)
 	}
-	before := b.CheckEnv().BaseURL
-	const val = "korix-sentinel-value"
-	inj, err := b.Inject(ctx, scenario.Fault{ID: "e", Type: scenario.FaultConfigFailure, Params: map[string]string{"key": "KORIX_TEST_SETTING", "value": val}})
+	if v := liveEval(ctx, b, cs); !v.Passed {
+		t.Fatalf("baseline must pass: %+v", v)
+	}
+	inj, err := b.Inject(ctx, scenario.Fault{ID: "c", Type: scenario.FaultConfigFailure, Params: map[string]string{"key": "KORIX_FIXTURE_MODE", "value": "broken"}})
 	if err != nil || !inj.Applied {
 		t.Fatalf("inject: %+v %v", inj, err)
 	}
-	t.Logf("env fault evidence: %s", inj.Evidence)
-	if strings.Contains(inj.Evidence, val) {
-		t.Fatal("evidence leaks the value")
+	t.Logf("evidence: %s", inj.Evidence)
+	// Independent confirmation, not through the backend.
+	raw, err := dockercli.OSExec(ctx, "inspect", "korix-app-"+b.RunID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	after := b.CheckEnv().BaseURL
-	t.Logf("address before=%s after=%s", before, after)
-	if err := b.WaitHealthy(ctx, s); err != nil {
-		t.Fatalf("recreated app should answer at the refreshed address: %v", err)
+	if ok, err := dockercli.EnvEquals(raw, "KORIX_FIXTURE_MODE", "broken"); err != nil || !ok {
+		t.Fatalf("raw inspect does not show the bad setting: ok=%v err=%v", ok, err)
 	}
-	if code, out, err := b.CheckEnv().Exec(ctx, `test "$KORIX_TEST_SETTING" = `+val); err != nil || code != 0 {
-		t.Fatalf("variable not visible inside the container: code=%d out=%q err=%v", code, out, err)
+	v := liveEval(ctx, b, cs)
+	t.Logf("verdict after fault: passed=%v results=%+v", v.Passed, v.Results)
+	if v.Passed || v.Results[0].Reason != "wrong_status" || len(v.Infra) != 0 {
+		t.Fatalf("expected the running app to fail with 404 as an app result: %+v", v)
 	}
 	if err := b.Reset(ctx); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
 	if err := b.WaitHealthy(ctx, s); err != nil {
-		t.Fatalf("after reset: %v", err)
+		t.Fatalf("not healthy after reset on %s: %v", b.CheckEnv().BaseURL, err)
 	}
-	if code, _, err := b.CheckEnv().Exec(ctx, `test -z "$KORIX_TEST_SETTING"`); err != nil || code != 0 {
-		t.Fatalf("variable should be gone after reset: code=%d err=%v", code, err)
+	if v := liveEval(ctx, b, cs); !v.Passed {
+		t.Fatalf("after reset: %+v", v)
+	}
+	if code, out, err := b.CheckEnv().Exec(ctx, `test -z "$KORIX_FIXTURE_MODE"`); err != nil || code != 0 {
+		t.Fatalf("setting should be gone after reset: code=%d out=%q err=%v", code, out, err)
+	}
+}
+
+func TestLiveConfigFaultThatStopsTheApp(t *testing.T) {
+	ctx := context.Background()
+	b, s, cs := liveConfigBackend(t)
+	if err := b.Setup(ctx, s); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("healthy: %v", err)
+	}
+	inj, err := b.Inject(ctx, scenario.Fault{ID: "c", Type: scenario.FaultConfigFailure, Params: map[string]string{"key": "KORIX_FIXTURE_MODE", "value": "exit"}})
+	if err != nil || !inj.Applied {
+		t.Fatalf("a config that stops the app is still applied: %+v %v", inj, err)
+	}
+	t.Logf("evidence: %s", inj.Evidence)
+	// The app may still be starting up or already exited; wait for the state.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, stopped, err := b.stoppedHook(ctx); err == nil && stopped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("container never reached the stopped state")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	v := liveEval(ctx, b, cs)
+	t.Logf("verdict: passed=%v results=%+v", v.Passed, v.Results)
+	if v.Passed || v.Results[0].Reason != checks.ReasonNotRunning || len(v.Infra) != 0 {
+		t.Fatalf("a stopped app must fail as an app result: %+v", v)
+	}
+	if err := b.Reset(ctx); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("not healthy after reset: %v", err)
+	}
+	if v := liveEval(ctx, b, cs); !v.Passed {
+		t.Fatalf("after reset: %+v", v)
 	}
 }
