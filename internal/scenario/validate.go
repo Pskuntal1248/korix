@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Problem is one validation failure with the field it belongs to.
@@ -41,17 +42,39 @@ var knownFaults = map[FaultType]bool{
 }
 
 // ProcessKillModes are the accepted params.mode values for process_kill.
-// crash is SIGKILL (a hard crash); graceful is SIGTERM (an orderly shutdown
-// request that an app may ignore). There is deliberately no default: the two
-// test different things, so a scenario must say which it means.
+// crash (the default) is an immediate SIGKILL. graceful is a timed shutdown:
+// the container's configured stop signal, then SIGKILL after params.grace.
 var ProcessKillModes = map[string]bool{"crash": true, "graceful": true}
+
+// Bounds for params.grace (graceful mode).
+const (
+	MinGrace     = time.Second
+	MaxGrace     = 120 * time.Second
+	DefaultGrace = 10 * time.Second
+)
+
+func validateProcessKill(p string, f Fault, add func(string, string, ...any)) {
+	mode := f.Params["mode"]
+	if mode != "" && !ProcessKillModes[mode] {
+		add(p+".params.mode", "must be crash or graceful (got %q); crash is the default", mode)
+	}
+	if g, ok := f.Params["grace"]; ok {
+		if mode != "graceful" {
+			add(p+".params.grace", "only applies with mode: graceful")
+			return
+		}
+		d, err := time.ParseDuration(g)
+		if err != nil || d < MinGrace || d > MaxGrace {
+			add(p+".params.grace", "must be a duration between %s and %s (got %q); default %s", MinGrace, MaxGrace, g, DefaultGrace)
+		}
+	}
+}
 
 // requiredParams lists the params each fault recipe needs.
 var requiredParams = map[FaultType][]string{
 	FaultNetworkBlock:   {"to"},
 	FaultConfigFailure:  {"file", "key", "value"},
 	FaultSourceOverlay:  {"file", "patch"},
-	FaultProcessKill:    {"mode"},
 	FaultResourceLimit:  {"memory"},
 	FaultDependencyDown: {"dependency"},
 }
@@ -246,8 +269,8 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 				add(p+".params."+k, "is required for %s", f.Type)
 			}
 		}
-		if f.Type == FaultProcessKill && f.Params["mode"] != "" && !ProcessKillModes[f.Params["mode"]] {
-			add(p+".params.mode", "must be one of crash, graceful (got %q)", f.Params["mode"])
+		if f.Type == FaultProcessKill {
+			validateProcessKill(p, f, add)
 		}
 		if f.Type == FaultSourceOverlay || f.Type == FaultConfigFailure {
 			if f.Params["file"] != "" && !safeRelPath(f.Params["file"]) {
