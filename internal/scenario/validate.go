@@ -238,6 +238,7 @@ func (s *Scenario) validateApp(add func(string, string, ...any)) {
 	if s.App.Image == "" && s.App.Port != 0 {
 		add("app.port", "only valid with image; build and compose set their own port")
 	}
+	s.validateWritablePaths(add)
 	if !strings.HasPrefix(s.App.Health.Path, "/") {
 		add("app.health.path", "must start with / (got %q)", s.App.Health.Path)
 	}
@@ -470,3 +471,63 @@ func keys[V any](m map[string]V) string {
 // LooksSecretKey reports whether an environment variable name looks like it
 // holds a credential. It is a name heuristic only.
 func LooksSecretKey(k string) bool { return looksSecret(k) }
+
+// MaxWritablePaths bounds app.writable_paths.
+const MaxWritablePaths = 8
+
+// ValidWritablePath reports whether p is an acceptable tmpfs mount point: an
+// absolute, already-clean path with no option separators, that is not the
+// root and not under /proc, /sys or /dev. It is lexical; the container image
+// decides what exists there (and a symlink like /var/run -> /run is handled
+// by the alias check in validateWritablePaths, not here).
+func ValidWritablePath(p string) bool {
+	if p == "" || p[0] != '/' || p == "/" || path.Clean(p) != p {
+		return false
+	}
+	if strings.ContainsAny(p, ":, \t\n\r\\\"'") {
+		return false
+	}
+	for _, r := range []string{"/proc", "/sys", "/dev"} {
+		if p == r || strings.HasPrefix(p, r+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Scenario) validateWritablePaths(add func(string, string, ...any)) {
+	w := s.App.WritablePaths
+	if len(w) == 0 {
+		return
+	}
+	if s.App.Image == "" && s.App.Build == nil {
+		add("app.writable_paths", "only valid with image or build")
+		return
+	}
+	if len(w) > MaxWritablePaths {
+		add("app.writable_paths", "at most %d paths (got %d)", MaxWritablePaths, len(w))
+	}
+	canon := func(p string) string {
+		// /var/run is a symlink to /run in common images: treat as one place.
+		if p == "/var/run" || strings.HasPrefix(p, "/var/run/") {
+			return "/run" + strings.TrimPrefix(p, "/var/run")
+		}
+		return p
+	}
+	for i, p := range w {
+		f := fmt.Sprintf("app.writable_paths[%d]", i)
+		if !ValidWritablePath(p) {
+			add(f, "must be an absolute clean path, not / and not under /proc, /sys or /dev (got %q)", p)
+			continue
+		}
+		for j := 0; j < i; j++ {
+			if !ValidWritablePath(w[j]) {
+				continue
+			}
+			a, b := canon(w[j]), canon(p)
+			if a == b || strings.HasPrefix(b, a+"/") || strings.HasPrefix(a, b+"/") {
+				add(f, "overlaps %q (nested or the same place, including /var/run vs /run)", w[j])
+			}
+		}
+	}
+}
