@@ -54,7 +54,11 @@ func TestPlanOutput(t *testing.T) {
 
 func TestRunRefusesAgentModesWithoutTouchingDocker(t *testing.T) {
 	c, _, e := do("run", "../../examples/custom-fault.yaml")
-	if c != 3 || !strings.Contains(e, "not implemented") {
+	if c != 3 || !strings.Contains(e, "container") {
+		t.Fatalf("%d %q", c, e)
+	}
+	c, _, e = do("run", "../../examples/benchmark.yaml")
+	if c != 3 || !strings.Contains(e, "cannot run yet") {
 		t.Fatalf("%d %q", c, e)
 	}
 }
