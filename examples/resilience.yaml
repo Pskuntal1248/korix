@@ -1,0 +1,23 @@
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata:
+  name: resilience-no-agent
+mode: resilience
+app:
+  image: nginx:1.27
+  port: 80
+  health:
+    path: /
+faults:
+  - id: kill-app
+    type: process_kill
+    target: app
+    at: 5s
+checks:
+  - id: up
+    type: http
+    path: /
+    sustain: 10s
+limits:
+  setup: 2m
+  grade: 1m
