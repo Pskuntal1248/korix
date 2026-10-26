@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +89,58 @@ func TestLiveBackendGracefulStop(t *testing.T) {
 	t.Logf("graceful evidence: %s", inj.Evidence)
 	if err != nil || !inj.Applied {
 		t.Fatalf("inject: %+v %v", inj, err)
+	}
+}
+
+// env config_failure and Reset against real Docker. The fixture ignores the
+// variable, so this proves the mechanics only: the recreated container really
+// has the variable, the refreshed address answers, evidence omits the value,
+// and Reset returns to the base configuration. It does not prove an app
+// misbehaves from a bad setting, and it does not show fresh-state isolation.
+func TestLiveBackendEnvFaultAndReset(t *testing.T) {
+	rid := fmt.Sprintf("live-%d", time.Now().UnixNano())
+	b := &Backend{RunID: rid, ProjectDir: "../..", Exec: dockercli.OSExec}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := b.Teardown(ctx); err != nil {
+			t.Errorf("teardown: %v", err)
+		}
+	})
+	s := &scenario.Scenario{App: scenario.App{
+		Build:  &scenario.Build{Context: "test/docker-smoke/fixture", Port: 8080},
+		Health: scenario.Health{Path: "/", Within: scenario.Duration{Duration: 20 * time.Second}},
+	}}
+	if err := b.Setup(ctx, s); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("healthy: %v", err)
+	}
+	before := b.CheckEnv().BaseURL
+	const val = "korix-sentinel-value"
+	inj, err := b.Inject(ctx, scenario.Fault{ID: "e", Type: scenario.FaultConfigFailure, Params: map[string]string{"key": "KORIX_TEST_SETTING", "value": val}})
+	if err != nil || !inj.Applied {
+		t.Fatalf("inject: %+v %v", inj, err)
+	}
+	t.Logf("env fault evidence: %s", inj.Evidence)
+	if strings.Contains(inj.Evidence, val) {
+		t.Fatal("evidence leaks the value")
+	}
+	after := b.CheckEnv().BaseURL
+	t.Logf("address before=%s after=%s", before, after)
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("recreated app should answer at the refreshed address: %v", err)
+	}
+	if code, out, err := b.CheckEnv().Exec(ctx, `test "$KORIX_TEST_SETTING" = `+val); err != nil || code != 0 {
+		t.Fatalf("variable not visible inside the container: code=%d out=%q err=%v", code, out, err)
+	}
+	if err := b.Reset(ctx); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("after reset: %v", err)
+	}
+	if code, _, err := b.CheckEnv().Exec(ctx, `test -z "$KORIX_TEST_SETTING"`); err != nil || code != 0 {
+		t.Fatalf("variable should be gone after reset: code=%d err=%v", code, err)
 	}
 }
