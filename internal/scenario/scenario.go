@@ -9,7 +9,10 @@
 // separate evaluator) but is Docker/Compose based and adds Korix's own modes.
 package scenario
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 const (
 	APIVersion = "korix/v1alpha1"
@@ -177,3 +180,11 @@ type Limits struct {
 
 // Duration is a time.Duration that unmarshals from strings like "90s".
 type Duration struct{ time.Duration }
+
+// FaultsInOrder returns the faults sorted by injection time. Faults with the
+// same time keep their file order.
+func (s *Scenario) FaultsInOrder() []Fault {
+	out := append([]Fault(nil), s.Faults...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Duration < out[j].At.Duration })
+	return out
+}
