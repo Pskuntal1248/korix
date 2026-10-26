@@ -113,6 +113,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	name := b.name
 	b.setEnv(&checks.Env{
 		BaseURL: "http://" + b.addr,
+		Stopped: b.stoppedHook,
 		Exec: func(ctx context.Context, cmd string) (int, string, error) {
 			// `sh -c` runs inside the container, not on the host.
 			o, err := b.Exec(ctx, "exec", name, "sh", "-c", cmd)
