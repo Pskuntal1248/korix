@@ -281,3 +281,15 @@ func WithEnv(s RunSpec, key, value string) RunSpec {
 	out.Env[key] = value
 	return out
 }
+
+// EnvEquals reports whether the inspected container has key set to exactly
+// value. The comparison is exact and internal; callers must not print value,
+// since config values can be credentials.
+func EnvEquals(out, key, value string) (bool, error) {
+	m, err := ParseEnv(out)
+	if err != nil {
+		return false, err
+	}
+	got, ok := m[key]
+	return ok && got == value, nil
+}
