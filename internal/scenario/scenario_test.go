@@ -266,3 +266,18 @@ func TestFaultsInOrderIsStableAndDoesNotMutate(t *testing.T) {
 		t.Fatal("FaultsInOrder must not reorder the scenario")
 	}
 }
+
+func TestExpectValidation(t *testing.T) {
+	y := strings.Replace(base, "type: process_kill, target: app}", "type: process_kill, target: app, expect: [c1]}", 1)
+	s := parse(t, y)
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ExpectedFailures(); len(got) != 1 || got[0] != "c1" {
+		t.Fatalf("got %v", got)
+	}
+	bad := parse(t, strings.Replace(y, "expect: [c1]", "expect: [nope]", 1))
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "faults[0].expect[0]") {
+		t.Fatalf("unknown expected check must be rejected: %v", err)
+	}
+}
