@@ -2,12 +2,15 @@ package dockerbackend
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
 
@@ -151,5 +154,52 @@ func TestTeardownSafeAfterPartialSetup(t *testing.T) {
 	f.failOn = ""
 	if err := b.Teardown(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExecCheckSeparatesInfraFromCommandExit(t *testing.T) {
+	cases := map[string]struct {
+		err      error
+		wantCode int
+		wantErr  bool
+	}{
+		"ok":                {nil, 0, false},
+		"command exit 3":    {&dockercli.ExitError{Code: 3, Stderr: "no"}, 3, false},
+		"docker error 125":  {&dockercli.ExitError{Code: 125, Stderr: "daemon"}, 0, true},
+		"docker not found":  {errors.New("exec: docker: not found"), 0, true},
+		"wrapped exit code": {fmt.Errorf("wrap: %w", &dockercli.ExitError{Code: 7}), 7, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := &fake{}
+			b, _ := setup(t, f)
+			if err := b.Setup(context.Background(), scn("img")); err != nil {
+				t.Fatal(err)
+			}
+			b.Exec = func(_ context.Context, args ...string) (string, error) { return "", c.err }
+			code, _, err := b.CheckEnv().Exec(context.Background(), "x")
+			if (err != nil) != c.wantErr || code != c.wantCode {
+				t.Fatalf("code=%d err=%v", code, err)
+			}
+		})
+	}
+}
+
+func TestUnsupportedAppDataIsRefusedNotIgnored(t *testing.T) {
+	s := scn("img")
+	s.App.Data = &scenario.Data{Schema: "s.sql"}
+	f := &fake{}
+	if err := (&Backend{RunID: rid, Exec: f.exec}).Setup(context.Background(), s); err == nil || len(f.calls) != 0 {
+		t.Fatalf("data must be refused before any docker call; err=%v calls=%v", err, f.calls)
+	}
+}
+
+func TestMemoryDefaultIsExplicit(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	b.MemoryMB = 128
+	_ = b.Setup(context.Background(), scn("img"))
+	if !strings.Contains(strings.Join(f.calls, "\n"), "--memory 128m") {
+		t.Fatal("configured memory not used")
 	}
 }
