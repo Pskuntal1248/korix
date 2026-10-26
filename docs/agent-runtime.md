@@ -85,9 +85,10 @@ contents, per-run token). Everything below that executes anything is design.
   only keeps both off the host network and away from other runs. Both claims
   need a live check before being relied on. Controller-side checks keep using
   the backend's current address.
-- Files: `write_file` needs a writable app filesystem. Proposal: an explicit
-  scenario setting `app.writable` (default false, shown in the plan). Without
-  it `write_file` is refused with a clear error (implemented in the policy).
+- Files: `write_file` needs a writable app filesystem. The backend app root
+  filesystem is now writable by default (see decisions.md), so the real limit
+  is the declared writable roots; with none declared `write_file` is refused with a
+  clear error (implemented in the policy).
   Writable roots must be declared. The lexical rules reject relative paths,
   `..`, `//` and paths outside a root. They cannot see symlinks, so before any
   write the executor must resolve the real path inside the container and
