@@ -57,6 +57,10 @@ func labelFlags(m map[string]string) []string {
 	return out
 }
 
+// TmpfsSizeMB is the size cap of each tmpfs mount. A Korix default, not a
+// scenario setting.
+const TmpfsSizeMB = 64
+
 // RunSpec describes one container. Fields map one-to-one to docker flags.
 type RunSpec struct {
 	Name     string
@@ -67,8 +71,11 @@ type RunSpec struct {
 	MemoryMB int
 	CPUs     string
 	ReadOnly bool
-	Env      map[string]string
-	Command  []string
+	// Tmpfs are container paths mounted as empty tmpfs (the only writable
+	// places when ReadOnly). Each is capped at TmpfsSizeMB and checked in RunArgs.
+	Tmpfs   []string
+	Env     map[string]string
+	Command []string
 }
 
 // RunArgs builds `docker run -d ...`. It never adds --privileged, host
@@ -99,6 +106,12 @@ func RunArgs(s RunSpec) ([]string, error) {
 	}
 	if s.ReadOnly {
 		a = append(a, "--read-only")
+	}
+	for _, t := range s.Tmpfs {
+		if t == "" || t[0] != '/' || t == "/" || strings.ContainsAny(t, ":, \t\n\r") {
+			return nil, fmt.Errorf("invalid tmpfs path %q", t)
+		}
+		a = append(a, "--tmpfs", fmt.Sprintf("%s:rw,nosuid,nodev,noexec,size=%dm", t, TmpfsSizeMB))
 	}
 	envKeys := make([]string, 0, len(s.Env))
 	for k := range s.Env {
