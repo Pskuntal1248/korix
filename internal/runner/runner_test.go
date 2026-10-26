@@ -1,0 +1,306 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/failure"
+	"github.com/Pskuntal1248/korix/internal/ledger"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// fakeBackend is a test double, NOT a Docker backend. It serves a real local
+// HTTP app whose health a "fault" toggles, so the check and lifecycle code run
+// against real HTTP, but no container or fault is real.
+type fakeBackend struct {
+	healthy     atomic.Bool
+	srv         *httptest.Server
+	setupErr    error
+	waitErr     error
+	injectErr   error
+	torndown    atomic.Int32
+	injected    []string
+	breakOnInj  bool
+	setupBlocks bool
+}
+
+func newFake() *fakeBackend {
+	f := &fakeBackend{breakOnInj: true}
+	f.healthy.Store(true)
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !f.healthy.Load() {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	return f
+}
+
+func (f *fakeBackend) Setup(ctx context.Context, _ *scenario.Scenario) error {
+	if f.setupBlocks {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return f.setupErr
+}
+func (f *fakeBackend) WaitHealthy(context.Context, *scenario.Scenario) error { return f.waitErr }
+func (f *fakeBackend) Inject(_ context.Context, fl scenario.Fault) error {
+	if f.injectErr != nil {
+		return f.injectErr
+	}
+	f.injected = append(f.injected, fl.ID)
+	if f.breakOnInj {
+		f.healthy.Store(false)
+	}
+	return nil
+}
+func (f *fakeBackend) CheckEnv() *checks.Env {
+	return &checks.Env{BaseURL: f.srv.URL, Poll: 5 * time.Millisecond}
+}
+func (f *fakeBackend) Teardown(context.Context) error { f.torndown.Add(1); f.srv.Close(); return nil }
+
+type fnAgent func(context.Context) error
+
+func (a fnAgent) Run(ctx context.Context) error { return a(ctx) }
+
+const y = `
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: t}
+mode: custom_fault
+app:
+  build: {context: ., port: 80}
+  health: {path: /}
+faults:
+  - {id: f1, type: process_kill, target: app}
+agent: {runtime: python, entrypoint: a.py, tools: [shell, submit]}
+checks:
+  - {id: up, type: http, path: /}
+limits: {setup: 2s, agent: 2s, grade: 2s, teardown: 2s}
+`
+
+func scen(t *testing.T, text string) *scenario.Scenario {
+	t.Helper()
+	s, err := scenario.Parse(strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func led(t *testing.T) (*ledger.Ledger, string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "l.jsonl")
+	l, err := ledger.Open(p, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return l, p
+}
+
+func phases(t *testing.T, p string) []string {
+	recs, err := ledger.Read(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, r := range recs {
+		if r.Event == "start" {
+			out = append(out, r.Phase)
+		}
+	}
+	return out
+}
+
+func TestAgentFixesApp(t *testing.T) {
+	f := newFake()
+	l, p := led(t)
+	res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error {
+		f.healthy.Store(true) // the "agent" repairs the app
+		return nil
+	}), l)
+	if err != nil || !res.Passed || !res.Scored {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if !res.Baseline.Passed {
+		t.Fatal("baseline should have passed before the fault")
+	}
+	if f.torndown.Load() != 1 {
+		t.Fatal("teardown must run exactly once")
+	}
+	got := strings.Join(phases(t, p), ",")
+	if got != "setup,baseline,inject,manifest,agent,grade,teardown" {
+		t.Fatalf("phase order = %s", got)
+	}
+}
+
+func TestAgentSaysDoneButAppStillBroken(t *testing.T) {
+	f := newFake()
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { return nil }), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || res.Class != failure.App || res.Reason != "checks_failed" || !res.Scored {
+		t.Fatalf("a claimed fix must not pass if the app is still broken: %+v", res)
+	}
+}
+
+func TestAgentErrorAndTimeout(t *testing.T) {
+	f := newFake()
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { return errors.New("crash") }), l)
+	if res.Class != failure.Agent || res.Reason != "agent_error" || err == nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+
+	f = newFake()
+	l, _ = led(t)
+	s := scen(t, strings.Replace(y, "agent: 2s", "agent: 50ms", 1))
+	res, _ = Run(context.Background(), s, f, fnAgent(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }), l)
+	if res.Class != failure.Agent || res.Reason != "agent_timeout" || !res.Scored {
+		t.Fatalf("%+v", res)
+	}
+	if f.torndown.Load() != 1 {
+		t.Fatal("teardown must run after an agent timeout")
+	}
+}
+
+func TestEnvironmentFailuresAreNotScored(t *testing.T) {
+	cases := map[string]func(*fakeBackend){
+		"setup_failed":          func(f *fakeBackend) { f.setupErr = errors.New("docker down") },
+		"app_never_healthy":     func(f *fakeBackend) { f.waitErr = errors.New("nope") },
+		"inject_failed":         func(f *fakeBackend) { f.injectErr = errors.New("no") },
+		"baseline_check_failed": func(f *fakeBackend) { f.healthy.Store(false) },
+	}
+	for want, mod := range cases {
+		t.Run(want, func(t *testing.T) {
+			f := newFake()
+			mod(f)
+			l, _ := led(t)
+			ran := false
+			res, err := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { ran = true; return nil }), l)
+			if err == nil || res.Class != failure.Environment || res.Reason != want || res.Scored {
+				t.Fatalf("res=%+v err=%v", res, err)
+			}
+			if ran {
+				t.Fatal("agent must not run after an environment failure")
+			}
+			if f.torndown.Load() != 1 {
+				t.Fatal("teardown must still run")
+			}
+		})
+	}
+}
+
+func TestFaultThatDoesNothingIsNotAnAgentPass(t *testing.T) {
+	old := manifestPoll
+	manifestPoll = 5 * time.Millisecond
+	defer func() { manifestPoll = old }()
+	f := newFake()
+	f.breakOnInj = false // the fault has no effect on the app
+	l, _ := led(t)
+	ran := false
+	s := scen(t, strings.Replace(y, "grade: 2s,", "grade: 2s, manifest: 100ms,", 1))
+	res, err := Run(context.Background(), s, f, fnAgent(func(context.Context) error { ran = true; return nil }), l)
+	if err == nil || res.Reason != "fault_not_manifested" || res.Class != failure.Environment || res.Scored {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if ran || res.Passed {
+		t.Fatal("agent must not run and the run must not pass when the fault had no effect")
+	}
+	if f.torndown.Load() != 1 {
+		t.Fatal("teardown must run")
+	}
+}
+
+func TestSetupTimeout(t *testing.T) {
+	f := newFake()
+	f.setupBlocks = true
+	l, _ := led(t)
+	s := scen(t, strings.Replace(y, "setup: 2s", "setup: 50ms", 1))
+	res, _ := Run(context.Background(), s, f, fnAgent(func(context.Context) error { return nil }), l)
+	if res.Reason != "setup_timeout" || res.Class != failure.Environment {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestCancelledRunIsEnvironmentAndCleansUp(t *testing.T) {
+	f := newFake()
+	l, _ := led(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	res, _ := Run(ctx, scen(t, y), f, fnAgent(func(c context.Context) error {
+		cancel()
+		<-c.Done()
+		return c.Err()
+	}), l)
+	if res.Class != failure.Environment || res.Reason != "run_cancelled" {
+		t.Fatalf("%+v", res)
+	}
+	if f.torndown.Load() != 1 {
+		t.Fatal("teardown must run after cancellation")
+	}
+}
+
+func TestResilienceModeNoAgent(t *testing.T) {
+	f := newFake()
+	l, p := led(t)
+	r := `
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: r}
+mode: resilience
+app:
+  build: {context: ., port: 80}
+  health: {path: /}
+faults:
+  - {id: f1, type: process_kill, target: app}
+checks:
+  - {id: up, type: http, path: /}
+limits: {setup: 2s, grade: 100ms}
+`
+	res, err := Run(context.Background(), scen(t, r), f, nil, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || res.Class != failure.App {
+		t.Fatalf("app with no recovery must fail resilience: %+v", res)
+	}
+	if got := strings.Join(phases(t, p), ","); got != "setup,baseline,inject,observe,grade,teardown" {
+		t.Fatalf("phases = %s", got)
+	}
+	// Same, but the app recovers by itself.
+	f2 := newFake()
+	f2.breakOnInj = false
+	l2, _ := led(t)
+	res, err = Run(context.Background(), scen(t, r), f2, nil, l2)
+	if err != nil || !res.Passed {
+		t.Fatalf("self-healing app should pass: %+v %v", res, err)
+	}
+}
+
+func TestModeGuards(t *testing.T) {
+	l, _ := led(t)
+	if _, err := Run(context.Background(), scen(t, y), newFake(), nil, l); err == nil {
+		t.Fatal("agent mode without agent must error")
+	}
+	inc := strings.Replace(y, "mode: custom_fault", "mode: incident_library", 1)
+	inc = strings.Replace(inc, "faults:\n  - {id: f1, type: process_kill, target: app}\n", "incident: {id: some-incident}\n", 1)
+	if _, err := Run(context.Background(), scen(t, inc), newFake(), fnAgent(func(context.Context) error { return nil }), l); err == nil || !strings.Contains(err.Error(), "not implemented") {
+		t.Fatalf("incident mode must refuse to run: %v", err)
+	}
+	bad := strings.Replace(y, "mode: custom_fault", "mode: nope", 1)
+	if _, err := Run(context.Background(), scen(t, bad), newFake(), nil, l); err == nil {
+		t.Fatal("invalid scenario must not run")
+	}
+}
