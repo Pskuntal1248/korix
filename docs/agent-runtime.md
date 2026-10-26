@@ -68,32 +68,56 @@ over HTTP on the run network. The agent gets no Docker access. The gateway:
 ## Proposed control plane for changing the app (not built)
 
 The agent never gets Docker. Every change to the app goes through a fixed set
-of gateway tools that the controller implements and logs. Each tool acts only
-on the run's labeled app container.
+of gateway tools that the controller implements and logs. Label scope (acting
+only on the run's labeled app container) is necessary, not sufficient. The
+authority for a call is: a per-run bearer token held only by that run's agent,
+the scenario's tool allowlist, bounded arguments, and a per-call deadline.
 
-- Stable address: a recreate keeps the container name and network, so the
-  in-network name (for example `korix-app-<run id>`) does not change even when
-  the host-published port does. The agent uses the in-network name, which makes
-  the refreshed-URL problem disappear for the agent. Controller-side checks
-  keep using the backend's current address.
+Implemented as pure code with unit tests, and exposed to nothing:
+`internal/gateway` (tool names, allowlist policy, lexical path and size
+checks, env redaction, audit lines that never contain env values or file
+contents, per-run token). Everything below that executes anything is design.
+
+- Address: a recreate keeps the container name and network, so the in-network
+  name should still resolve. That is not proof an agent's open connections
+  survive: they drop when the old container goes, and clients must reconnect.
+  A shared run network also isolates nothing between the app and the agent; it
+  only keeps both off the host network and away from other runs. Both claims
+  need a live check before being relied on. Controller-side checks keep using
+  the backend's current address.
 - Files: `write_file` needs a writable app filesystem. Proposal: an explicit
   scenario setting `app.writable` (default false, shown in the plan). Without
-  it the app stays `--read-only` and `write_file` is refused with a clear
-  error, not silently ignored. Writes land in the container's writable layer,
-  so a recreate or `Reset` discards them.
-- Restart: gateway tool `restart_app` runs `docker restart` on the app
-  container. It keeps the env and the writable layer. It is not a recreate.
-- Config: gateway tools `get_env` and `set_env` (key, value). `set_env`
-  recreates the container with that one change from the base spec plus any
-  earlier agent changes, using the same code path as the env fault. This is the
-  Docker-native counterpart of SREGym's `kubectl set env`. The agent can read
-  the current env (as it could in SREGym) but never sees the scenario's fault
-  params, so a fix still requires diagnosing the cause.
-- Restart policy: an explicit `app.restart` (`no` default, `on-failure`),
-  shown in the plan. It decides whether resilience mode can observe
-  self-recovery. It is not implied by the agent tools.
-- Audit: every gateway call goes to the ledger with the tool, arguments
-  (redacted for env values, as the plan does) and result status.
+  it `write_file` is refused with a clear error (implemented in the policy).
+  Writable roots must be declared. The lexical rules reject relative paths,
+  `..`, `//` and paths outside a root. They cannot see symlinks, so before any
+  write the executor must resolve the real path inside the container and
+  re-check it against the roots. Not built. Writes land in the container's
+  writable layer.
+- Observed semantics of loss: any recreate (including `set_env`) discards the
+  writable layer, so earlier file edits vanish. The tool result must say so
+  ("container recreated; earlier file changes were discarded") rather than let
+  the agent assume they persisted. `restart_app` (`docker restart`) keeps the
+  layer and env.
+- Config: `get_env` returns the CURRENT env with credential-looking values
+  masked and Korix variables removed. This reduces accidental leakage only. An
+  agent with `shell` or `read_file` can read `/proc/1/environ`, so real
+  credentials must not be in the app. The agent sees the app's actual state,
+  never the scenario's fault params. If the faulted key itself looks like a
+  credential it is masked, and the agent cannot diagnose it through `get_env`
+  (a known tension, not solved).
+- `set_env` changes the CURRENT configuration: the running container's env
+  plus the one requested change. It never rebuilds from the base spec, so it
+  cannot erase the injected fault as a free reset, and it hands the agent no
+  oracle. The immutable baseline spec stays with the controller. There is no
+  agent-facing reset. `Reset` is controller-only.
+- Power: arbitrary file write plus restart is already strong even without a
+  Docker socket. Bounds: writable roots, command length, write size, output
+  size, a per-call deadline, a per-run token and a call budget.
+- `app.restart` (`no` default, `on-failure`) is DESIGN ONLY. Whether a Docker
+  restart policy brings the app back after Korix's host-side `docker kill` or
+  `docker stop` is a Docker behavior that has not been observed here, so no
+  self-recovery claim and no implementation until a live test shows it.
+- Audit: every gateway call goes to the ledger through `gateway.Audit`.
 
 Grading is unchanged and independent: the controller runs the checks against
 the app, and a tool call that claims success proves nothing.
