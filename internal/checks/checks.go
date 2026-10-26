@@ -185,10 +185,23 @@ func Run(ctx context.Context, env *Env, c scenario.Check) Result {
 // Evaluate runs every check and combines them. The verdict passes only if
 // every check passes; Score is the weighted share that passed.
 func Evaluate(ctx context.Context, env *Env, cs []scenario.Check) Verdict {
+	return evaluate(ctx, env, cs, Run)
+}
+
+// EvaluateOnce is Evaluate with every sustain window ignored: one attempt per
+// check. It answers "is anything failing right now", which is what noticing a
+// fault needs. A sustained check on a broken app would otherwise keep retrying
+// until the caller's deadline, and the caller could not tell that apart from
+// its own timeout.
+func EvaluateOnce(ctx context.Context, env *Env, cs []scenario.Check) Verdict {
+	return evaluate(ctx, env, cs, Once)
+}
+
+func evaluate(ctx context.Context, env *Env, cs []scenario.Check, run func(context.Context, *Env, scenario.Check) Result) Verdict {
 	v := Verdict{Passed: true}
 	var total, got float64
 	for _, c := range cs {
-		r := Run(ctx, env, c)
+		r := run(ctx, env, c)
 		total += r.Weight
 		if r.Passed {
 			got += r.Weight
