@@ -31,7 +31,7 @@ func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
 // agent. The other modes need an agent runtime, which does not exist yet, and
 // are refused explicitly instead of being run without an agent.
 //
-// Exit codes: 0 the checks passed with the fault active; 1 they did not (an
+// Exit codes: 0 the configured checks passed at grading; 1 they did not (an
 // app result); 3 the run could not be scored (environment failure or a Korix
 // error); 2 usage.
 func runCmd(args []string, out, errw io.Writer) int {
@@ -105,7 +105,7 @@ func summarize(w io.Writer, r *runner.Result, path string, runErr error) {
 	case !r.Scored:
 		fmt.Fprintf(w, "NOT SCORED: %s/%s. This says nothing about the app.\n", r.Class, r.Reason)
 	case r.Passed:
-		fmt.Fprintln(w, "PASSED: checks passed with the fault active")
+		fmt.Fprintln(w, "PASSED: the configured checks passed at grading (this does not show the app stayed healthy throughout)")
 	default:
 		fmt.Fprintf(w, "FAILED: %s/%s\n", r.Class, r.Reason)
 	}
