@@ -46,4 +46,18 @@ func TestLiveBackendProcessKill(t *testing.T) {
 		resp.Body.Close()
 		t.Fatalf("app still answering after kill (status %d)", resp.StatusCode)
 	}
+	// Evidence capture: what does a real daemon do for `docker exec` against
+	// the now-stopped container? Logged, then the backend's classification is
+	// asserted: a dead app is an app-state result, not an infrastructure error.
+	_, rawErr := dockercli.OSExec(ctx, "exec", "korix-app-"+rid, "sh", "-c", "true")
+	if code, ok := dockercli.ExitCode(rawErr); ok {
+		t.Logf("raw docker exec on stopped container: exit=%d daemonError=%v err=%v", code, dockercli.IsDaemonError(rawErr), rawErr)
+	} else {
+		t.Logf("raw docker exec on stopped container: no exit code; err=%v", rawErr)
+	}
+	code, out, err := b.CheckEnv().Exec(ctx, "true")
+	t.Logf("backend exec check on stopped container: code=%d out=%q err=%v", code, out, err)
+	if err != nil || code == 0 {
+		t.Fatalf("a stopped app must fail its command check as an app result, not infra or pass: code=%d err=%v", code, err)
+	}
 }
