@@ -29,17 +29,58 @@ step() { # step <name> <command...>
   echo "FAIL  ${name}"; echo "$out" | sed 's/^/        /' | head -15; fail=1; return 1
 }
 
-cleanup() {
-  # Only resources labeled with this run's id. (No xargs -r: not on macOS.)
-  local id
-  for id in $(docker ps -aq --filter "label=${LABEL}" 2>/dev/null); do docker rm -f "$id" >/dev/null 2>&1; done
-  for id in $(docker network ls -q --filter "label=${LABEL}" 2>/dev/null); do docker network rm "$id" >/dev/null 2>&1; done
-  for id in $(docker image ls -q --filter "label=${LABEL}" 2>/dev/null); do docker image rm -f "$id" >/dev/null 2>&1; done
+# Removal errors are shown, never swallowed. Listing failures count as
+# "unknown", which fails the run: absence of output is not proof of cleanup.
+armed=0; torn=0; leftover_msg=""
+list_ids() { # list_ids <docker args...>; sets IDS, returns non-zero if docker failed
+  IDS="$("$@" 2>&1)" || { echo "WARN  cleanup: '$*' failed: $(echo "$IDS" | head -3)" >&2; return 1; }
 }
-trap cleanup EXIT
+remove_labeled() {
+  local id kind
+  for kind in container network image; do
+    case "${kind}" in
+      container) list_ids docker ps -aq --no-trunc --filter "label=${LABEL}" ;;
+      network)   list_ids docker network ls -q --no-trunc --filter "label=${LABEL}" ;;
+      image)     list_ids docker image ls -q --no-trunc --filter "label=${LABEL}" ;;
+    esac || { leftover_msg="could not list ${kind}s"; continue; }
+    for id in ${IDS}; do
+      case "${kind}" in
+        container) o="$(docker rm -f "${id}" 2>&1)" ;;
+        network)   o="$(docker network rm "${id}" 2>&1)" ;;
+        image)     o="$(docker image rm -f "${id}" 2>&1)" ;;
+      esac || echo "WARN  cleanup: remove ${kind} ${id} failed: $(echo "$o" | head -3)"
+    done
+  done
+}
+count_leftovers() { # prints a number, or "unknown" when docker could not be asked
+  local n=0 c
+  for c in "docker ps -aq --no-trunc" "docker network ls -q --no-trunc" "docker image ls -q --no-trunc"; do
+    list_ids ${c} --filter "label=${LABEL}" || { echo unknown; return; }
+    n=$((n + $(echo "${IDS}" | grep -c .)))
+  done
+  echo "${n}"
+}
+teardown() { # idempotent; only acts once docker is known reachable
+  [ "${armed}" = "1" ] && [ "${torn}" = "0" ] || return 0
+  torn=1
+  remove_labeled
+  local left; left="$(count_leftovers)"
+  if [ "${left}" = "0" ]; then echo "PASS  cleanup left 0 labeled resources"
+  else echo "FAIL  cleanup left ${left} labeled resources (run id ${RUN_ID}; remove by label ${LABEL})"; fail=1; fi
+}
+# On any exit path: clean up, verify, and keep the original failure code. A
+# clean exit with leftovers becomes a failure.
+on_exit() {
+  local rc=$?
+  teardown
+  if [ "${rc}" -eq 0 ] && [ "${fail}" -ne 0 ]; then rc=1; fi
+  exit "${rc}"
+}
+trap on_exit EXIT
 
 echo "run id: ${RUN_ID}"
 step "docker daemon reachable" docker info --format '{{.ServerVersion}}' || { echo "Docker is not available; nothing was created."; exit 2; }
+armed=1
 
 step "build fixture image" docker build --label "${LABEL}" --label korix.managed=true -t "${IMAGE}" "${DIR}" || exit 1
 step "create labeled network" docker network create --label "${LABEL}" --label korix.managed=true "${NET}" || exit 1
@@ -65,10 +106,8 @@ state="$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null)"
 [ "${state}" = "false" ] && echo "PASS  process kill observed (container stopped)" || { echo "FAIL  process kill observed (running=${state})"; fail=1; }
 step "health fails after the fault" sh -c "! curl -fsS --max-time 2 http://${ADDR}/ >/dev/null 2>&1"
 
-# Teardown must leave nothing with this run's label.
-cleanup
-left="$( { docker ps -aq --filter "label=${LABEL}"; docker network ls -q --filter "label=${LABEL}"; docker image ls -q --filter "label=${LABEL}"; } | wc -l | tr -d ' ')"
-[ "${left}" = "0" ] && echo "PASS  cleanup left 0 labeled resources" || { echo "FAIL  cleanup left ${left} labeled resources"; fail=1; }
+# Teardown must leave nothing with this run's label (also runs from the EXIT trap).
+teardown
 
 if [ "${fail}" = "0" ]; then echo "RESULT: PASS (Docker capability only; this is not a Korix backend test)"; else echo "RESULT: FAIL"; fi
 exit "${fail}"
