@@ -466,3 +466,7 @@ func keys[V any](m map[string]V) string {
 	sort.Strings(out)
 	return strings.Join(out, ", ")
 }
+
+// LooksSecretKey reports whether an environment variable name looks like it
+// holds a credential. It is a name heuristic only.
+func LooksSecretKey(k string) bool { return looksSecret(k) }
