@@ -31,6 +31,7 @@ type fake struct {
 	stopSig    string          // Config.StopSignal the fake image reports ("" = none)
 	stopFails  bool            // docker stop leaves the container running
 	env        []string        // Config.Env of the last `run`
+	logs       string          // output of `docker logs`
 	portDies   bool            // `port` fails and the container is stopped afterwards (exited mid-lookup)
 	portFails  bool            // `port` fails while the container keeps running
 	exitsOnRun bool            // a recreated container starts and exits at once
@@ -54,6 +55,8 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 			f.addr, f.addrs = f.addrs[0], f.addrs[1:]
 		}
 		return f.addr + "\n", nil
+	case args[0] == "logs":
+		return f.logs, nil
 	case args[0] == "rm":
 		f.running = false
 	case args[0] == "run":
@@ -111,12 +114,12 @@ func TestSetupIsLabeledLoopbackAndHealthy(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(f.calls, "\n")
-	for _, want := range []string{"korix.run=" + rid, "127.0.0.1::8080", "--read-only"} {
+	for _, want := range []string{"korix.run=" + rid, "127.0.0.1::8080"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in calls:\n%s", want, all)
 		}
 	}
-	for _, bad := range []string{"--privileged", "--network host", " -v ", "prune"} {
+	for _, bad := range []string{"--read-only", "--privileged", "--network host", " -v ", "prune"} {
 		if strings.Contains(all, bad) {
 			t.Errorf("unsafe %q in calls", bad)
 		}
@@ -362,5 +365,40 @@ func TestIsDaemonError(t *testing.T) {
 	}
 	if dockercli.IsDaemonError(&dockercli.ExitError{Code: 3, Stderr: "my app failed"}) || dockercli.IsDaemonError(errors.New("x")) {
 		t.Error("an ordinary command failure is not a daemon error")
+	}
+}
+
+func TestReadOnlyIsOptInNotDefault(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	b.ReadOnly = true
+	if err := b.Setup(context.Background(), scn("img")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(f.calls, "\n"), "--read-only") {
+		t.Fatal("ReadOnly=true must pass --read-only")
+	}
+}
+
+func TestSetupExplainsAnAppThatExitsAtStart(t *testing.T) {
+	f := &fake{portDies: true, logs: "nginx: [emerg] mkdir() \"/var/cache/nginx/client_temp\" failed (30: Read-only file system)"}
+	b, _ := setup(t, f)
+	err := b.Setup(context.Background(), scn("img"))
+	if err == nil {
+		t.Fatal("setup must fail")
+	}
+	for _, want := range []string{"exited right after start", "exit code 143", "Read-only file system"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
+		}
+	}
+}
+
+func TestSetupKeepsOriginalPortErrorWhenAppIsRunning(t *testing.T) {
+	f := &fake{portFails: true}
+	b, _ := setup(t, f)
+	err := b.Setup(context.Background(), scn("img"))
+	if err == nil || strings.Contains(err.Error(), "exited right after start") || !strings.Contains(err.Error(), "port:") {
+		t.Fatalf("%v", err)
 	}
 }
