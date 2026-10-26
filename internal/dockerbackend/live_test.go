@@ -61,3 +61,32 @@ func TestLiveBackendProcessKill(t *testing.T) {
 		t.Fatalf("a stopped app must fail its command check as an app result, not infra or pass: code=%d err=%v", code, err)
 	}
 }
+
+// Graceful mode against the fixture (its entrypoint traps TERM). Logs the
+// measured evidence; asserts only that the container is confirmed stopped.
+// It does not assert whether the app exited by itself or was force-killed.
+func TestLiveBackendGracefulStop(t *testing.T) {
+	rid := fmt.Sprintf("live-%d", time.Now().UnixNano())
+	b := &Backend{RunID: rid, ProjectDir: "../..", Exec: dockercli.OSExec}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := b.Teardown(ctx); err != nil {
+			t.Errorf("teardown: %v", err)
+		}
+	})
+	s := &scenario.Scenario{App: scenario.App{
+		Build:  &scenario.Build{Context: "test/docker-smoke/fixture", Port: 8080},
+		Health: scenario.Health{Path: "/", Within: scenario.Duration{Duration: 20 * time.Second}},
+	}}
+	if err := b.Setup(ctx, s); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("healthy: %v", err)
+	}
+	inj, err := b.Inject(ctx, scenario.Fault{ID: "g", Type: scenario.FaultProcessKill, Params: map[string]string{"mode": "graceful", "grace": "5s"}})
+	t.Logf("graceful evidence: %s", inj.Evidence)
+	if err != nil || !inj.Applied {
+		t.Fatalf("inject: %+v %v", inj, err)
+	}
+}
