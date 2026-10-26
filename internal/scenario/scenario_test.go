@@ -251,3 +251,18 @@ func TestCheckPathsSymlinkContainment(t *testing.T) {
 		t.Fatalf("missing file must be reported: %v", err)
 	}
 }
+
+func TestFaultsInOrderIsStableAndDoesNotMutate(t *testing.T) {
+	s := &Scenario{Faults: []Fault{
+		{ID: "late", At: Duration{Duration: 10}},
+		{ID: "a", At: Duration{Duration: 1}},
+		{ID: "b", At: Duration{Duration: 1}},
+	}}
+	got := s.FaultsInOrder()
+	if got[0].ID != "a" || got[1].ID != "b" || got[2].ID != "late" {
+		t.Fatalf("order = %v", got)
+	}
+	if s.Faults[0].ID != "late" {
+		t.Fatal("FaultsInOrder must not reorder the scenario")
+	}
+}
