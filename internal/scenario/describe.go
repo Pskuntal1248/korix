@@ -7,7 +7,8 @@ import "fmt"
 func (f Fault) Describe() string {
 	base := fmt.Sprintf("%s on %s (id %s)", f.Type, f.Target, f.ID)
 	if f.Type == FaultConfigFailure {
-		out := fmt.Sprintf("%s, set %s=%s in %s", base, f.Params["key"], f.Params["value"], f.ConfigSource())
+		// The value is never printed: config values can be credentials.
+		out := fmt.Sprintf("%s, set %s=<redacted> in %s", base, f.Params["key"], f.ConfigSource())
 		if f.Params["source"] == "" {
 			out += " (default)"
 		}
