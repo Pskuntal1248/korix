@@ -15,7 +15,7 @@ in the README.
 | `metadata` | Name (lowercase, digits, dashes). |
 | `mode` | `incident_library`, `custom_fault`, `benchmark` or `resilience`. |
 | `app` | Exactly one of `build`, `compose` or `image`; `health` probe; optional `data` (only when the app needs schema or fixtures). |
-| `faults` | Injection steps: `id`, `type`, `target` service, optional `at` delay, per-type `params`. |
+| `faults` | Injection steps: `id`, `type`, `target` service, optional `at` delay, optional `expect` (check IDs that must fail), per-type `params`. |
 | `incident` | Library reference; only in `incident_library` mode, which defines the faults. |
 | `agent` | Runtime, entrypoint, tool allowlist (must include `submit`). Absent in `resilience`. |
 | `benchmark` | Variants (at least 2), repeats, optional no-agent `control`. |
@@ -43,9 +43,11 @@ in the README.
   independent of the checks. An unconfirmed injection is an unscored
   environment failure in every mode, so a no-op injector can never look like a
   resilient app.
-- **manifest**: waits for at least one check to fail. This is a weak signal: it
-  proves the app changed, not that the intended symptom appeared. A per-fault
-  expected symptom would be stronger and is not implemented. In agent modes, no
+- **manifest**: waits until the fault shows. With `expect` on any fault, every
+  listed check must be failing (an unrelated failure does not count). Without
+  `expect`, any failing check counts, which is a weak signal: it proves the app
+  changed, not that the intended symptom appeared. `expect` names check IDs, so
+  it only describes symptoms the checks can see. In agent modes, no
   failing check ends the run unscored. In `resilience` mode it is recorded as
   `fault_manifested=false`, which is a valid finding because injection was
   confirmed.
