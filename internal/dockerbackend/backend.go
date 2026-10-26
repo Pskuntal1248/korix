@@ -182,53 +182,61 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 	}
 }
 
-// Inject applies a fault and confirms it independently by inspecting the
-// container. Only process_kill is implemented, in two explicit modes:
+// Inject applies a fault and confirms it by inspecting the container, never
+// by trusting the command's exit. Only process_kill is implemented:
 //
-//	crash:    `docker kill --signal KILL` from the host. The kernel forces
-//	          SIGKILL to a container's PID 1 when sent from outside its PID
-//	          namespace (pid_namespaces(7)), so this works for any image and
-//	          needs no shell or `kill` inside it.
-//	graceful: `docker kill --signal TERM`. PID 1 only receives a signal it has
-//	          installed a handler for, so an app that ignores TERM stays up.
-//	          That is reported as Applied=false with evidence, not hidden.
+//	crash (default): `docker kill --signal KILL` from the host. SIGKILL is
+//	  forced by the kernel when sent from outside the container's PID
+//	  namespace (pid_namespaces(7)), so it works for any image and needs
+//	  nothing inside it.
+//	graceful: `docker stop --time <grace>`. Docker sends the container's
+//	  configured stop signal (image STOPSIGNAL or --stop-signal; SIGTERM when
+//	  none), waits grace, then SIGKILLs it (docker stop reference). Korix does
+//	  not override the image's intent; it records the effective signal. The
+//	  evidence is measured facts only. Whether the app exited by itself or was
+//	  force-killed is NOT determined: exit 137 can also come from other kills,
+//	  and timing is only suggestive.
 func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injection, error) {
 	inj := runner.Injection{FaultID: f.ID}
 	if f.Type != scenario.FaultProcessKill {
 		return inj, fmt.Errorf("docker backend: fault type %q is not implemented", f.Type)
 	}
-	var sig string
-	switch f.Params["mode"] {
-	case "crash":
-		sig = "KILL"
-	case "graceful":
-		sig = "TERM"
-	default:
-		return inj, fmt.Errorf("docker backend: process_kill needs params.mode crash or graceful, got %q", f.Params["mode"])
-	}
 	if b.name == "" {
 		return inj, errors.New("docker backend: inject before setup")
 	}
-	// The command's own result is not trusted; only the inspected state counts.
-	_, _ = b.Exec(ctx, "kill", "--signal", sig, b.name)
+	mode, defaulted := f.Params["mode"], false
+	if mode == "" {
+		mode, defaulted = "crash", true
+	}
+	label := "mode=" + mode
+	if defaulted {
+		label += " (default)"
+	}
+	switch mode {
+	case "crash":
+		return b.injectCrash(ctx, inj, label)
+	case "graceful":
+		return b.injectGraceful(ctx, inj, label, f.Params["grace"])
+	}
+	return inj, fmt.Errorf("docker backend: process_kill mode %q is not supported", mode)
+}
+
+func (b *Backend) injectCrash(ctx context.Context, inj runner.Injection, label string) (runner.Injection, error) {
+	_, _ = b.Exec(ctx, "kill", "--signal", "KILL", b.name)
 	wait := b.confirmWait()
 	deadline := time.Now().Add(wait)
 	for {
-		out, err := b.Exec(ctx, "inspect", b.name)
+		st, err := b.state(ctx)
 		if err != nil {
 			return inj, fmt.Errorf("inspect after kill: %w", err)
 		}
-		st, err := dockercli.ParseInspectState(out)
-		if err != nil {
-			return inj, err
-		}
 		if !st.Running {
 			inj.Applied = true
-			inj.Evidence = fmt.Sprintf("mode=%s signal=%s: container %s status=%s exit=%d", f.Params["mode"], sig, b.name, st.Status, st.ExitCode)
+			inj.Evidence = fmt.Sprintf("%s signal=SIGKILL: container %s status=%s exit=%d", label, b.name, st.Status, st.ExitCode)
 			return inj, nil
 		}
 		if time.Now().After(deadline) {
-			inj.Evidence = fmt.Sprintf("mode=%s signal=%s: container still running %s after the signal", f.Params["mode"], sig, wait)
+			inj.Evidence = fmt.Sprintf("%s signal=SIGKILL: container still running %s after the signal", label, wait)
 			return inj, nil
 		}
 		select {
@@ -237,6 +245,48 @@ func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injectio
 		case <-time.After(b.poll()):
 		}
 	}
+}
+
+func (b *Backend) injectGraceful(ctx context.Context, inj runner.Injection, label, graceParam string) (runner.Injection, error) {
+	grace := scenario.DefaultGrace
+	if graceParam != "" {
+		d, err := time.ParseDuration(graceParam)
+		if err != nil || d < scenario.MinGrace || d > scenario.MaxGrace {
+			return inj, fmt.Errorf("docker backend: invalid grace %q", graceParam)
+		}
+		grace = d
+	}
+	out, err := b.Exec(ctx, "inspect", b.name)
+	if err != nil {
+		return inj, fmt.Errorf("inspect before stop: %w", err)
+	}
+	sig, configured, err := dockercli.ParseStopSignal(out)
+	if err != nil {
+		return inj, err
+	}
+	src := "docker default"
+	if configured {
+		src = "configured by the image or container"
+	}
+	secs := int(grace / time.Second)
+	// docker stop blocks for up to grace, so give the call that long plus slack.
+	sctx, cancel := context.WithTimeout(ctx, grace+30*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, _ = b.Exec(sctx, "stop", "--time", strconv.Itoa(secs), b.name)
+	elapsed := time.Since(start).Round(10 * time.Millisecond)
+	st, err := b.state(ctx)
+	if err != nil {
+		return inj, fmt.Errorf("inspect after stop: %w", err)
+	}
+	facts := fmt.Sprintf("%s stop_signal=%s (%s) grace=%ds elapsed=%s", label, sig, src, secs, elapsed)
+	if st.Running {
+		inj.Evidence = facts + ": container still running after docker stop"
+		return inj, nil
+	}
+	inj.Applied = true
+	inj.Evidence = fmt.Sprintf("%s: container %s status=%s exit=%d; whether it exited on its own or was force-killed after the grace period is not determined", facts, b.name, st.Status, st.ExitCode)
+	return inj, nil
 }
 
 func (b *Backend) confirmWait() time.Duration {
