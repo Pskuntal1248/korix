@@ -38,6 +38,22 @@ func ExitCode(err error) (code int, ok bool) {
 	return 0, false
 }
 
+// IsDaemonError reports whether err is docker's own refusal (an API error
+// printed by the CLI as "Error response from daemon: ...", or no daemon at
+// all) rather than a command's exit. Docker's documented 125/126/127 codes
+// belong to `docker run`; `docker exec` does not document an exit code for
+// these, so the text is the signal. It is a heuristic and is checked against
+// a real daemon only by the dockerlive tests.
+func IsDaemonError(err error) bool {
+	var ee *ExitError
+	if !errors.As(err, &ee) {
+		return false
+	}
+	return strings.Contains(ee.Stderr, "Error response from daemon") ||
+		strings.Contains(ee.Stderr, "Cannot connect to the Docker daemon") ||
+		strings.Contains(ee.Stderr, "error during connect")
+}
+
 // OSExec runs the real `docker` binary with no shell. It returns stdout; on a
 // non-zero exit the error is an *ExitError carrying stderr. Using it needs a
 // Docker daemon, and nothing in Korix's unit tests does.
