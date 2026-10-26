@@ -33,6 +33,18 @@ in the README.
   best-effort.
 - Command checks run inside the target service's sandbox, never on the host.
 
+## process_kill
+
+`params.mode` is required, with no default, because the two modes test different things:
+
+| mode | signal | meaning |
+| --- | --- | --- |
+| `crash` | SIGKILL | A hard crash. The Docker backend sends it from the host with `docker kill`, so it works for any image and needs no shell inside it. |
+| `graceful` | SIGTERM | A shutdown request. A container's PID 1 only receives signals it has a handler for (`pid_namespaces(7)`), so an app that ignores SIGTERM stays up. The backend then reports the fault as NOT applied, with evidence, and the run ends as an unscored `injection_not_applied` environment failure. |
+
+(This changed after a real-Docker run showed that `docker exec <c> kill 1`, the
+first recipe, is silently ignored by a PID 1 without a TERM handler.)
+
 ## Run phases
 
 `setup` -> `baseline` -> `inject` -> `manifest` -> `agent` (or observe) ->
