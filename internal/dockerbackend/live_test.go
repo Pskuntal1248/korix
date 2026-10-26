@@ -1,0 +1,49 @@
+//go:build dockerlive
+
+package dockerbackend
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+)
+
+// Live check: drives Backend against a REAL Docker daemon with the synthetic
+// fixture in test/docker-smoke/fixture. Excluded from `make check`; run with
+// `make docker-live` (see Makefile). This is a backend-vs-Docker check, not a
+// full `korix run` E2E: there is no agent and no scenario file in the loop.
+func TestLiveBackendProcessKill(t *testing.T) {
+	rid := fmt.Sprintf("live-%d", time.Now().UnixNano())
+	b := &Backend{RunID: rid, ProjectDir: "../..", Exec: dockercli.OSExec}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := b.Teardown(ctx); err != nil {
+			t.Errorf("teardown: %v", err)
+		}
+	})
+	s := &scenario.Scenario{App: scenario.App{
+		Build:  &scenario.Build{Context: "test/docker-smoke/fixture", Port: 8080},
+		Health: scenario.Health{Path: "/", Within: scenario.Duration{Duration: 20 * time.Second}},
+	}}
+	if err := b.Setup(ctx, s); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if err := b.WaitHealthy(ctx, s); err != nil {
+		t.Fatalf("healthy: %v", err)
+	}
+	inj, err := b.Inject(ctx, scenario.Fault{ID: "k", Type: scenario.FaultProcessKill})
+	if err != nil || !inj.Applied {
+		t.Fatalf("inject: %+v %v", inj, err)
+	}
+	t.Logf("injection evidence: %s", inj.Evidence)
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(b.CheckEnv().BaseURL + "/")
+	if err == nil {
+		resp.Body.Close()
+		t.Fatalf("app still answering after kill (status %d)", resp.StatusCode)
+	}
+}
