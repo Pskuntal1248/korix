@@ -31,6 +31,8 @@ type fake struct {
 	stopSig    string          // Config.StopSignal the fake image reports ("" = none)
 	stopFails  bool            // docker stop leaves the container running
 	env        []string        // Config.Env of the last `run`
+	portDies   bool            // `port` fails and the container is stopped afterwards (exited mid-lookup)
+	portFails  bool            // `port` fails while the container keeps running
 	exitsOnRun bool            // a recreated container starts and exits at once
 	addrs      []string        // successive published addresses for `port`
 }
@@ -42,6 +44,11 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 		return "", errFake
 	}
 	switch {
+	case args[0] == "port" && (f.portDies || f.portFails):
+		if f.portDies {
+			f.running = false
+		}
+		return "", errFake
 	case args[0] == "port":
 		if len(f.addrs) > 0 {
 			f.addr, f.addrs = f.addrs[0], f.addrs[1:]
