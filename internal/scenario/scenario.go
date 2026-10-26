@@ -63,6 +63,13 @@ type App struct {
 	// Port is the app port; required with image, ignored otherwise.
 	Port int `yaml:"port,omitempty"`
 
+	// WritablePaths are the only places the app may write when its root
+	// filesystem is read-only (Korix's default). Each becomes an empty,
+	// size-capped tmpfs: it hides whatever the image has at that path, is owned
+	// by root with mode 1777, and is lost on any container recreate. Image or
+	// build apps only.
+	WritablePaths []string `yaml:"writable_paths,omitempty"`
+
 	// Health is how Korix knows the app is up before and after the fault.
 	Health Health `yaml:"health"`
 	// Data is optional. Provide it only when the app needs schema or fixtures.
