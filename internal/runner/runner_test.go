@@ -560,3 +560,32 @@ func TestChecksFollowRefreshedBaseURL(t *testing.T) {
 		t.Fatal("baseline ran against the original address and should pass")
 	}
 }
+
+func TestSustainedCheckOnBrokenAppStillShowsFaultManifested(t *testing.T) {
+	y := strings.Replace(resilienceSustainYAML, "NAME", "sustain-manifest", 1)
+	f := newFake()
+	l, _ := led(t)
+	start := time.Now()
+	res, err := Run(context.Background(), scen(t, y), f, nil, l)
+	if err == nil && res == nil {
+		t.Fatal("no result")
+	}
+	if res.FaultManifested == nil || !*res.FaultManifested {
+		t.Fatalf("a dead app with a sustained check must show the fault manifested: %+v err=%v", res, err)
+	}
+	if time.Since(start) > 8*time.Second {
+		t.Fatalf("manifest should not wait out its deadline: %s", time.Since(start))
+	}
+}
+
+const resilienceSustainYAML = `apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: NAME}
+mode: resilience
+app: {image: img, port: 80, health: {path: /}}
+faults:
+  - {id: kill, type: process_kill, target: app}
+checks:
+  - {id: up, type: http, path: /, sustain: 300ms}
+limits: {setup: 2s, manifest: 5s, grade: 1s, teardown: 2s}
+`
