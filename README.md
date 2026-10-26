@@ -19,14 +19,32 @@ the validator does not mean the engine can run it yet.
 | `benchmark` | Several agent variants (models, settings) under identical conditions, optional no-agent control. |
 | `resilience` | Faults with no agent, to measure the app's own recovery. |
 
+## What exists
+
+| Piece | State |
+| --- | --- |
+| Scenario schema, parser, validator | Implemented, provisional (`docs/scenario-schema.md`) |
+| `korix plan` | Implemented |
+| Run lifecycle, failure classes, phase ledger | Implemented; tested only against a test double, not Docker |
+| HTTP and command checks, sustain, weighting | Implemented; command checks need a backend |
+| Docker/Compose backend | **Not built** |
+| Fault recipes (network block, config, source overlay...) | **Not built** (names are accepted by the validator only) |
+| Incident library | **Not built** (`incident_library` mode refuses to run) |
+| Python agent side | **Not built** |
+| Benchmark runs and comparison reports | **Not built** (plan expands runs; nothing executes them) |
+| SREGym baseline run | **Not run** (needs Docker + Kubernetes) |
+
 ## Try it
 
 ```
-go build -o korix ./cmd/korix
-./korix validate examples/custom-fault.yaml
-./korix plan examples/benchmark.yaml
-go test -race ./...
+make check                              # gofmt, vet, race tests, build
+./bin/korix validate examples/custom-fault.yaml
+./bin/korix plan examples/benchmark.yaml
 ```
+
+Layout: `cmd/korix` (CLI), `internal/scenario` (schema, validation),
+`internal/plan`, `internal/runner` (lifecycle, Backend/Agent interfaces),
+`internal/checks`, `internal/failure`, `internal/ledger`.
 
 ## Design points
 
@@ -37,8 +55,11 @@ go test -race ./...
   not scored.
 - Teardown runs on every normal return, timeout and cancel. It cannot run if the
   process or host dies, so a real backend must label what it creates.
-- After injecting a fault, agent modes wait for at least one check to fail. A
-  fault with no effect is an unscored environment problem, not an agent pass.
+- The backend must confirm each injection took hold; an unconfirmed injection is
+  an unscored environment failure. After that, agent modes wait for at least one
+  check to fail (a weak signal; see `docs/scenario-schema.md`). A fault with no
+  effect is an unscored environment problem, not an agent pass. Resilience mode
+  records it as a finding instead.
 - Scenario files reject YAML anchors/aliases, unknown fields and duplicate keys.
   `validate --project DIR` also resolves symlinks to keep referenced files inside
   the project. Credentials go in as `${NAME}` references; the literal-secret
