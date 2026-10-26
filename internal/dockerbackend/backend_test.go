@@ -245,3 +245,48 @@ func TestMemoryDefaultIsExplicit(t *testing.T) {
 		t.Fatal("configured memory not used")
 	}
 }
+
+func TestExecIntoStoppedContainerIsAppStateButRunningOrUnreachableIsInfra(t *testing.T) {
+	daemonErr := &dockercli.ExitError{Code: 1, Stderr: "Error response from daemon: container abc is not running"}
+	cases := []struct {
+		name     string
+		inspect  string // inspect output; "" means inspect fails
+		wantCode int
+		wantErr  bool
+	}{
+		{"stopped container", `[{"State":{"Running":false,"Status":"exited","ExitCode":137}}]`, 1, false},
+		{"running container: docker refused for another reason", `[{"State":{"Running":true,"Status":"running"}}]`, 0, true},
+		{"cannot inspect: docker unreachable", "", 0, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fake{}
+			b, _ := setup(t, f)
+			if err := b.Setup(context.Background(), scn("img")); err != nil {
+				t.Fatal(err)
+			}
+			b.Exec = func(_ context.Context, args ...string) (string, error) {
+				if args[0] == "inspect" {
+					if c.inspect == "" {
+						return "", errors.New("cannot connect")
+					}
+					return c.inspect, nil
+				}
+				return "", daemonErr
+			}
+			code, _, err := b.CheckEnv().Exec(context.Background(), "x")
+			if (err != nil) != c.wantErr || code != c.wantCode {
+				t.Fatalf("code=%d err=%v", code, err)
+			}
+		})
+	}
+}
+
+func TestIsDaemonError(t *testing.T) {
+	if !dockercli.IsDaemonError(&dockercli.ExitError{Code: 1, Stderr: "Cannot connect to the Docker daemon at unix:///x"}) {
+		t.Error("no daemon")
+	}
+	if dockercli.IsDaemonError(&dockercli.ExitError{Code: 3, Stderr: "my app failed"}) || dockercli.IsDaemonError(errors.New("x")) {
+		t.Error("an ordinary command failure is not a daemon error")
+	}
+}
