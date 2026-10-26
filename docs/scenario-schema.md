@@ -61,8 +61,13 @@ When `source` is omitted it is `file` if `file` is set, else `env`; the plan
 shows the effective source with "(default)".
 
 Status: the Docker backend implements `source: env` (recreate from the base
-spec, `Backend.Reset`) with fake-docker unit tests and a live test
-(`TestLiveBackendEnvFaultAndReset`) that has NOT been run on real Docker yet.
+spec, `Backend.Reset`) with fake-docker unit tests and a two live
+tests (`TestLiveConfigFaultBrokenThenRestored`, `TestLiveConfigFaultThatStopsTheApp`,
+using test/docker-smoke/configfixture) that have NOT been run on real Docker yet.
+They cover: healthy baseline, bad setting confirmed by a raw `docker inspect`,
+the app failing its checks as an app result (404 while running; stopped app
+reported as `app_not_running` from docker state), Reset, healthy on the
+current address.
 `source: file` is refused. Contract:
 
 - Applied means the requested change is proven, for env by `docker inspect`
@@ -74,6 +79,13 @@ spec, `Backend.Reset`) with fake-docker unit tests and a live test
   container from the base spec with one override. Restoring the base spec
   restores configuration only. It does not give fresh data or app state, and
   it is not benchmark isolation or a comparable fresh trial.
+- A stopped app has no address. `checks.Env.Stopped` asks docker for the
+  state before each check; stopped fails the check with reason
+  `app_not_running` (an app result), and a failed state lookup is an
+  infrastructure error. Residual race: the state can change right after the
+  answer, in which case the check fails as `unreachable` (still an app result).
+  If the app exits between the post-recreate inspect and the port lookup, the
+  state is re-read: stopped is an app state, still running is infrastructure.
 - A recreated container can get a new published port. The refreshed base URL
   must reach the checks and the agent context.
 - A teardown failure is recorded as `cleanup_error` next to the original
