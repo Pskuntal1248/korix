@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/checks"
@@ -131,6 +132,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return failure.New(failure.Environment, "app_never_healthy", err)
 		}
 		base = checks.Evaluate(c, b.CheckEnv(), s.Checks)
+		if ie := infraErr(base); ie != nil {
+			return ie
+		}
 		if !base.Passed {
 			return failure.New(failure.Environment, "baseline_check_failed", fmt.Errorf("%s", firstFailure(base)))
 		}
@@ -185,6 +189,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
 		for {
 			v := checks.Evaluate(c, b.CheckEnv(), s.Checks)
+			if ie := infraErr(v); ie != nil {
+				return ie
+			}
 			// A check that failed only because our own deadline expired is
 			// not evidence that the fault had an effect.
 			if c.Err() == nil && symptomShown(v, expected) {
@@ -202,7 +209,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 	})
 	if mErr != nil {
-		return fail(failure.Environment, "fault_not_manifested", mErr)
+		return fail(failure.Environment, reasonOf(mErr, "fault_not_manifested"), mErr)
 	}
 	res.FaultManifested = &manifested
 
@@ -229,9 +236,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	var verdict checks.Verdict
 	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, func(c context.Context) error {
 		verdict = checks.Evaluate(c, b.CheckEnv(), s.Checks)
-		return nil
+		return infraErr(verdict)
 	}); e != nil {
-		return fail(failure.Environment, "grade_timeout", e)
+		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
 	}
 	res.Verdict = &verdict
 	res.Passed = verdict.Passed
@@ -329,4 +336,13 @@ func missingSymptom(v checks.Verdict, expected []string) string {
 		}
 	}
 	return fmt.Sprintf("expected check(s) %v did not fail after fault injection (still passing: %v)", expected, still)
+}
+
+// infraErr turns a verdict that contains infrastructure errors into an
+// environment failure, so an outage is never graded as an app or agent result.
+func infraErr(v checks.Verdict) error {
+	if len(v.Infra) == 0 {
+		return nil
+	}
+	return failure.New(failure.Environment, "check_infrastructure_error", errors.New(strings.Join(v.Infra, "; ")))
 }
