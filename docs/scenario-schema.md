@@ -60,8 +60,10 @@ Changes one setting so the app misbehaves. Params: `key`, `value` (required),
 When `source` is omitted it is `file` if `file` is set, else `env`; the plan
 shows the effective source with "(default)".
 
-Contract (design; the Docker backend does not implement it yet and still
-refuses this fault):
+Status: the Docker backend implements `source: env` (recreate from the base
+spec, `Backend.Reset`) with fake-docker unit tests and a live test
+(`TestLiveBackendEnvFaultAndReset`) that has NOT been run on real Docker yet.
+`source: file` is refused. Contract:
 
 - Applied means the requested change is proven, for env by `docker inspect`
   showing exactly `key=value` in the app container's `Config.Env`. It does not
@@ -77,7 +79,22 @@ refuses this fault):
 - A teardown failure is recorded as `cleanup_error` next to the original
   failure and makes the run unscored.
 
-Pure-Go pieces that exist now: `dockercli.ParseEnv`, `dockercli.WithEnv`,
+- Sensitive output: config values can be credentials. The plan prints the key
+  and `<redacted>` for the value, and injection evidence must state only that
+  the key matched the requested value. The comparison itself is exact and
+  internal (`dockercli.EnvEquals`). The scenario file still holds the value in
+  plain text, so do not put real credentials in it.
+- The value is passed to `docker run -e`, so it is visible in the host process
+  list and in `docker inspect` of the container. Redaction covers Korix output
+  only; do not use real credentials as fault values.
+- `source: file` stays refused by the Docker backend until it is supported.
+  A valid schema value is not a capability.
+- Runner contract: `Backend.CheckEnv` is called for every evaluation and must
+  return the current address after an inject (tested with a fake that moves
+  the app). The agent context does not exist yet (`korix run` is not built), so
+  the refreshed URL reaching the agent is still open.
+
+Pure-Go pieces that exist now: `dockercli.ParseEnv`, `dockercli.WithEnv`, `dockercli.EnvEquals`,
 `Fault.ConfigSource`. All unit tested only.
 
 ## Run phases
