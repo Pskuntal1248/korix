@@ -7,12 +7,16 @@ import (
 	"strings"
 )
 
+// pathRef is a project-relative path the scenario names, and the field that
+// names it.
+type pathRef struct{ field, path string }
+
 // referencedPaths lists every project-relative path the scenario names.
-func (s *Scenario) referencedPaths() []Problem {
-	var out []Problem
+func (s *Scenario) referencedPaths() []pathRef {
+	var out []pathRef
 	add := func(field, p string) {
 		if p != "" {
-			out = append(out, Problem{field, p})
+			out = append(out, pathRef{field, p})
 		}
 	}
 	if b := s.App.Build; b != nil {
@@ -51,22 +55,22 @@ func (s *Scenario) CheckPaths(root string) error {
 	realRoot, _ = filepath.Abs(realRoot)
 	var ps []Problem
 	for _, r := range s.referencedPaths() {
-		if !safeRelPath(filepath.ToSlash(r.Msg)) {
+		if !safeRelPath(filepath.ToSlash(r.path)) {
 			continue // Validate already reports unsafe paths
 		}
-		full := filepath.Join(realRoot, filepath.FromSlash(r.Msg))
+		full := filepath.Join(realRoot, filepath.FromSlash(r.path))
 		resolved, err := filepath.EvalSymlinks(full)
 		if err != nil {
 			if os.IsNotExist(err) {
-				ps = append(ps, Problem{r.Field, fmt.Sprintf("%q does not exist", r.Msg)})
+				ps = append(ps, Problem{r.field, fmt.Sprintf("%q does not exist", r.path)})
 			} else {
-				ps = append(ps, Problem{r.Field, fmt.Sprintf("%q: %v", r.Msg, err)})
+				ps = append(ps, Problem{r.field, fmt.Sprintf("%q: %v", r.path, err)})
 			}
 			continue
 		}
 		rel, err := filepath.Rel(realRoot, resolved)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			ps = append(ps, Problem{r.Field, fmt.Sprintf("%q resolves outside the project through a symlink", r.Msg)})
+			ps = append(ps, Problem{r.field, fmt.Sprintf("%q resolves outside the project through a symlink", r.path)})
 		}
 	}
 	if len(ps) == 0 {
