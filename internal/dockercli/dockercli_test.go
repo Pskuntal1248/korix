@@ -204,3 +204,16 @@ func TestParseEnvAndWithEnv(t *testing.T) {
 		t.Fatal("nil base env")
 	}
 }
+
+func TestEnvEqualsIsExact(t *testing.T) {
+	out := `[{"Config":{"Env":["A=b=c","E="]}}]`
+	for _, c := range []struct {
+		k, v string
+		want bool
+	}{{"A", "b=c", true}, {"A", "b", false}, {"A", "b=c ", false}, {"E", "", true}, {"MISSING", "", false}} {
+		got, err := EnvEquals(out, c.k, c.v)
+		if err != nil || got != c.want {
+			t.Errorf("%s=%q got %v err %v", c.k, c.v, got, err)
+		}
+	}
+}
