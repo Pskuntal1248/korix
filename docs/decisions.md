@@ -111,23 +111,47 @@ does not copy kubectl, configmaps or probes.
   checks fail as an app result. Revision coverage: the user's live run covered b1a9484 (process_kill
   and exec classification); later commits are unit tested only.
 
-## App root filesystem is writable by default (correction after a real failure)
+## App filesystem: read-only root plus declared writable paths (after a real failure)
 
 The user's first real `korix run examples/resilience.yaml` ended `NOT SCORED:
 environment/setup_failed` with `docker port ...: No public port '80/tcp'
-published`. Cause, from the official nginx image docs
-(https://hub.docker.com/_/nginx, "Running nginx in read-only mode"): nginx needs
-write access to `/var/cache/nginx` and `/var/run`. Korix started every app with
-`--read-only` and no writable paths, so nginx exited at start, and an exited
-container has no published port. The earlier fixtures (busybox httpd) did not
-need writes, which is why nothing caught it. The docs are the evidence; the
-container's own logs from that run were not captured, so this cause is
-grounded but not observed.
+published`. LIKELY cause, not confirmed (the run's container logs were not
+captured): the official nginx image needs write access to `/var/cache/nginx`
+and `/var/run` (https://hub.docker.com/_/nginx, "Running nginx in read-only
+mode"), Korix started every app with `--read-only` and no writable paths, so
+nginx would have exited at start, and an exited container has no published
+port. The earlier fixtures (busybox httpd) did not need writes, which is why
+nothing caught it. If the new startup diagnostics show a different cause, this
+section is wrong and gets corrected.
 
-Changes: `--read-only` is now opt-in (`Backend.ReadOnly`, off by default); the
-app keeps a writable layer, with the memory cap, loopback-only publish, no host
-mounts and no extra capabilities unchanged. A failed port lookup on a stopped
-container now reports the exit code and the last log lines instead of the bare
-docker error. Still an environment failure at setup (the app never ran), not an
-app finding. New live test `TestLiveBackendStartsOfficialNginx` covers the
-shipped example's image; it has not run yet.
+A first fix made the whole root writable. That loosened isolation for every
+app to satisfy one image, so it was replaced (the interim version was pushed
+briefly; no run used it). Current policy:
+
+- The app root stays read-only (`--read-only`). `Backend.WritableRoot` exists
+  only as an explicit opt-in and is not wired to any scenario or flag.
+- A scenario declares the places the app may write: `app.writable_paths`
+  (image or build apps; max 8). Each becomes `--tmpfs <path>:rw,nosuid,nodev,
+  noexec,size=64m`. Korix adds NO default mounts, since a default would
+  silently change arbitrary apps. The plan prints the effective policy.
+- Semantics of a tmpfs mount, stated rather than hidden: it starts empty and
+  hides whatever the image has at that path; it is root-owned with mode 1777;
+  contents are lost on any container recreate (including a `set_env` recreate);
+  `noexec` stops running files written there; the 64 MB cap is a Korix default,
+  not a scenario setting. An image whose process needs other ownership or exec
+  on that path is not supported by this field yet.
+- Rejected at validation: relative or unclean paths, `/`, anything under
+  `/proc`, `/sys`, `/dev`, characters that could inject mount options, nested or
+  duplicate paths, and `/var/run` together with `/run` (they alias in common
+  images; this is a lexical alias rule, not read from the actual image).
+- A failed port lookup on a stopped container reports exit code and the last
+  log lines, capped at 800 bytes and passed through a BEST-EFFORT redactor
+  (common `KEY=value`, bearer tokens, URL credentials). The redactor cannot
+  recognise an arbitrary secret, so that tail is local CLI output only and must
+  never be passed to an agent. It is still an environment failure at setup (the
+  app never ran), not an app finding.
+- Live test `TestLiveBackendStartsShippedResilienceExample` loads the shipped
+  `examples/resilience.yaml` and builds its backend with `dockerbackend.NewOS`,
+  the constructor `korix run` uses, so it cannot pass on a looser setup than the
+  CLI. NOT YET RUN on real Docker. Whether `/var/run` as tmpfs works with this
+  nginx image is exactly what that test will show.
