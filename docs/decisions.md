@@ -56,23 +56,24 @@ The smoke script prints cleanup errors, verifies leftovers on every exit path
 change a non-zero exit code to zero. This is tested against a fake docker
 only; it is not a guarantee about real Docker.
 
-## process_kill: explicit mode, host-side signal
+## process_kill: host-side signal, crash by default
 
 Found by a real-Docker run, not by tests: the first recipe ran
 `docker exec <c> kill 1`. A signal sent from inside a PID namespace only
 reaches PID 1 if PID 1 installed a handler (pid_namespaces(7)); BusyBox httpd
 had none, so the "fault" did nothing. The fixture was patched with a trap
-entrypoint (commit 76d651e, kept). That patch made the fixture work, but the
-recipe was still wrong for real apps, and it needed `kill` inside the image.
+entrypoint (commit 76d651e, kept), but the recipe was still wrong for real
+apps and needed `kill` inside the image.
 
-Now `params.mode` is required (`crash` = SIGKILL, `graceful` = SIGTERM), and
-both are sent from the host with `docker kill --signal`, which needs nothing
-inside the image. SIGKILL is forced by the kernel when sent from an ancestor
-namespace; SIGTERM still needs a handler, so an app that ignores it is
-reported as not applied rather than as a surviving app. The scenario author
-chooses the mode; Korix does not.
+Now signals are sent from the host. `crash` (default) is `docker kill
+--signal KILL`. `graceful` is `docker stop --time <grace>`, which uses the
+image's own stop signal rather than forcing SIGTERM. I first made `mode`
+required; the user then delegated the choice, and the survey (Docker kill,
+Pumba, Chaos Mesh, Litmus, Gremlin, SREGym's grace_period_seconds=0) all point
+to a hard kill as the default, so required was friction. Loosening
+required to optional keeps every earlier scenario valid.
 
-Confirmed only against a fake docker. `make docker-live` exercises `crash`.
+Confirmed only against a fake docker. `make docker-live` exercises crash.
 
 ## Classifying `docker exec` failures (correction)
 
