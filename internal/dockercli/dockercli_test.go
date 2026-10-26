@@ -217,3 +217,19 @@ func TestEnvEqualsIsExact(t *testing.T) {
 		}
 	}
 }
+
+func TestRunArgsTmpfs(t *testing.T) {
+	a, err := RunArgs(RunSpec{Name: "a", Image: "i", Labels: Labels(rid, "app"), ReadOnly: true, Tmpfs: []string{"/var/cache/nginx"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := strings.Join(a, " ")
+	if !strings.Contains(j, "--tmpfs /var/cache/nginx:rw,nosuid,nodev,noexec,size=64m") {
+		t.Fatalf("got %s", j)
+	}
+	for _, bad := range []string{"", "rel", "/", "/a:rw,exec", "/a b", "/a,b"} {
+		if _, err := RunArgs(RunSpec{Name: "a", Image: "i", Labels: Labels(rid, "app"), Tmpfs: []string{bad}}); err == nil {
+			t.Errorf("tmpfs %q must be rejected", bad)
+		}
+	}
+}
