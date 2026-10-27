@@ -160,6 +160,8 @@ type Agent struct {
 
 // AgentLLM names the operator-chosen model endpoint for the llm tool.
 type AgentLLM struct {
+	ReasoningEffort string `yaml:"reasoningEffort,omitempty"` // empty: provider default; none: thinking off
+
 	Endpoint  string `yaml:"endpoint"` // https chat-completions URL
 	Model     string `yaml:"model"`
 	KeyEnv    string `yaml:"keyEnv"`              // env var NAME in the Korix process
