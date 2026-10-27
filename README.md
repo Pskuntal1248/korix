@@ -3,10 +3,15 @@
 Test whether an AI agent can fix your broken app, or how well your app survives
 faults on its own.
 
-Status: early. This repository holds the scenario contract, validator, planner,
-run lifecycle, check engine, a Docker backend and `korix run` for resilience
-mode (no agent). Agent modes cannot run yet. Real-Docker evidence is limited to
-what the table below states; the rest is unit tested with a fake docker.
+Status: early. Korix has the scenario validator/planner, shared lifecycle,
+Docker image/build backend, restricted agent channel and native-tool Python /
+LangGraph reference agent. Incident-library execution now compiles one authored,
+versioned configuration-failure pattern with explicit app binding. See
+[incident-library limits and evidence](docs/incident-library.md). New native
+model/incident wiring is fake-provider/backend tested, not real-model verified.
+Earlier scripted-container and Docker lifecycle checks were run on the user's
+machine; those are not proof of the new path or general application import.
+Compose, database setup, broad incident parity and benchmarking remain open.
 
 Schema fields and names are provisional. A mode or fault type being accepted by
 the validator does not mean the engine can run it yet.
@@ -15,7 +20,7 @@ the validator does not mean the engine can run it yet.
 
 | Mode | What it does |
 | --- | --- |
-| `incident_library` | Inject a fault from a postmortem-based library, let an agent repair, verify. Library not built yet. |
+| `incident_library` | Inject a fault from a postmortem-based library, let an agent repair, verify. One authored configuration pattern; explicit compatibility binding required. |
 | `custom_fault` | Your app plus faults you define in YAML. |
 | `benchmark` | Several agent variants (models, settings) under identical conditions, optional no-agent control. |
 | `resilience` | Faults with no agent, to measure the app's own recovery. |
@@ -33,9 +38,9 @@ the validator does not mean the engine can run it yet.
 | `internal/dockerbackend` process_kill (crash default via host-side `docker kill`, graceful via `docker stop`) and exec classification on a stopped container | **User-run on real Docker (Docker Desktop, macOS) at commit b1a9484: both live tests passed** (crash exit 137, graceful with the image's SIGTERM exit 143). Covers that fixture and those paths, not other images, not forced-escalation detection, not an agent |
 | `config_failure` with `source: env` (recreate from base spec), `Backend.Reset`, stopped-state checks (`app_not_running`) | Unit tested with a fake docker. Two live tests exist (`make docker-live`, config fixture) and have **not run on real Docker**. Reset restores configuration only, not fresh-state isolation. `source: file` is refused |
 | `korix run` resilience (no agent) | **User-run on real Docker (Docker Desktop, macOS), full CLI, nginx:1.27 example: baseline passed, crash applied (exit 137), fault manifested, FAILED app/checks_failed, exit 1** (the correct finding for an app with no restart policy). Covers that path at that revision only |
-| Agent control plane: `gateway.Server` (get_env, set_env, submit; default-deny env view), `Backend.Env/SetEnv` (current-config), `AgentRunArgs` (locked-down agent container), `agenthost.StreamHost` (stdin/stdout pipe, no network), `korix run` for `custom_fault` with a containerised agent | Unit/fake tested only, **never run on real Docker**. `test/agent-e2e` holds a scripted (no model) agent run meant as the first real check of plumbing and container flags, not of agent quality. Other tools (shell, files, restart_app) not built. See `docs/agent-runtime.md` |
+| Agent control plane: `gateway.Server` (get_env, set_env, submit; default-deny env view), `Backend.Env/SetEnv` (current-config), `AgentRunArgs` (locked-down agent container), `agenthost.StreamHost` (stdin/stdout pipe, no network), `korix run` for `custom_fault` with a containerised agent | Earlier scripted path checked on user Docker; current native-tool changes are fake tested only. `test/agent-e2e` holds a scripted (no model) agent run meant as the first real check of plumbing and container flags, not of agent quality. Other tools (shell, files, restart_app) not built. See `docs/agent-runtime.md` |
 | Other fault recipes (network block, source overlay, resource limit, dependency down) | **Not built** (names are accepted by the validator only). Compose is refused. App root is read-only; scenarios declare `app.writable_paths` as tmpfs (decisions.md). Unrun on real Docker for nginx |
-| Incident library | **Not built** (`incident_library` mode refuses to run) |
+| Incident library | One authored pattern, version/binding compiler and private provenance manifest. Fake-backed integration only; see `docs/incident-library.md`. |
 | Python agent SDK and agents that need network (model APIs) | **Not built**; needs an egress decision |
 | Benchmark runs and comparison reports | **Not built** (plan expands runs; nothing executes them) |
 | SREGym baseline run | **Not run** (needs Docker + Kubernetes) |
