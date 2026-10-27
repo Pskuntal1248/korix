@@ -232,6 +232,7 @@ const (
 
 // Check is a hidden verification. The agent never sees checks.
 type Check struct {
+	Target string    `yaml:"target,omitempty"` // empty: primary; explicit service resolved by runtime preflight
 	ID     string    `yaml:"id"`
 	Type   CheckType `yaml:"type"`
 	Weight float64   `yaml:"weight,omitempty"` // default 1
