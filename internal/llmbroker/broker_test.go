@@ -132,6 +132,27 @@ func TestMissingCostFailsClosedAndStopsLaterCalls(t *testing.T) {
 	}
 }
 
+func TestEveryRequestDeniesDataCollectionAndCarriesPriceCeiling(t *testing.T) {
+	t.Setenv("KORIX_TEST_KEY", "k")
+	hits, body := 0, ""
+	ts := costServer(t, `,"usage":{"cost":0.001}`, &hits, &body)
+	defer ts.Close()
+	c := cfg(ts.URL)
+	c.InPerM, c.OutPerM = 0.1, 0.4
+	b, _ := New(c)
+	if _, err := b.Complete(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"data_collection":"deny"`, `"max_price":{"prompt":"0.1","completion":"0.4"}`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %s: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `"order"`) || strings.Contains(body, "allow_fallbacks") {
+		t.Errorf("no provider was pinned but order/fallbacks were sent: %s", body)
+	}
+}
+
 func TestProviderIsPinnedWithNoFallbacks(t *testing.T) {
 	t.Setenv("KORIX_TEST_KEY", "k")
 	hits, body := 0, ""
