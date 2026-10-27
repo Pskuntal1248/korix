@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -36,6 +38,7 @@ func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
 func runCmd(args []string, out, errw io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(errw)
+	policyFile := fs.String("runtime-policy", "", "operator JSON resource/trust policy; required for restricted multi-service adapter")
 	project := fs.String("project", ".", "project directory (relative build contexts and files resolve here)")
 	envFile := fs.String("env-file", "", "optional literal env file for the model key only; exported environment wins")
 	outDir := fs.String("out", "", "directory for result.json and ledger.jsonl (default korix-results/<run id>)")
@@ -73,6 +76,52 @@ func runCmd(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(errw, "%s: %v\n", fs.Arg(0), err)
 		return 1
 	}
+	var runtimePolicy application.Policy
+	var preparedGraph *application.ComposePlan
+	if s.App.Compose != nil {
+		if *policyFile == "" {
+			fmt.Fprintln(errw, "Compose needs --runtime-policy: explicit operator resource/build trust policy")
+			return 3
+		}
+		f, e := os.Open(*policyFile)
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		dec := json.NewDecoder(io.LimitReader(f, 65537))
+		dec.DisallowUnknownFields()
+		e = dec.Decode(&runtimePolicy)
+		var extra any
+		if e == nil && dec.Decode(&extra) != io.EOF {
+			e = fmt.Errorf("one policy document required")
+		}
+		f.Close()
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		prepared, e := graphbackend.Prepare(*project, s.App.Compose.File, runtimePolicy)
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		preparedGraph = &prepared
+		// Include imported build contexts in private artifact exclusion BEFORE mkdir/key reads.
+		for _, svc := range prepared.Application.Services {
+			if svc.Build != nil {
+				tmp := *s
+				tmp.App = scenario.App{Build: &scenario.Build{Context: svc.Build.Context}}
+				dest := *outDir
+				if dest == "" {
+					dest = "korix-results"
+				}
+				if e = checkOutputIsolation(&tmp, *project, dest); e != nil {
+					fmt.Fprintln(errw, e)
+					return 3
+				}
+			}
+		}
+	}
 	runID := newRunID()
 	dir := *outDir
 	if dir == "" {
@@ -99,6 +148,11 @@ func runCmd(args []string, out, errw io.Writer) int {
 	var ag runner.Agent
 	if withAgent {
 		ab := newAgentBackend(runID, *project)
+		if s.App.Compose != nil {
+			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
+			graph.ExpectedInputDigest = preparedGraph.InputDigest
+			ab = graph
+		}
 		a, closer, err := newAgentWithEnv(s, ab, runID, dir, *envFile)
 		if err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
@@ -108,6 +162,11 @@ func runCmd(args []string, out, errw io.Writer) int {
 		be, ag = ab, a
 	} else {
 		be = newBackend(runID, *project)
+		if s.App.Compose != nil {
+			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
+			graph.ExpectedInputDigest = preparedGraph.InputDigest
+			be = graph
+		}
 	}
 	if _, recipe, err := s.ResolveIncident(); err == nil && recipe != nil {
 		manifest, _ := json.MarshalIndent(struct {
@@ -116,6 +175,17 @@ func runCmd(args []string, out, errw io.Writer) int {
 		}{recipe, s.Incident}, "", "  ")
 		if err := os.WriteFile(filepath.Join(dir, "incident-manifest.json"), append(manifest, '\n'), 0600); err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
+			return 3
+		}
+	}
+	if preparedGraph != nil {
+		data, e := json.MarshalIndent(preparedGraph, "", "  ")
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		if e = os.WriteFile(filepath.Join(dir, "application-plan.json"), append(data, '\n'), 0600); e != nil {
+			fmt.Fprintln(errw, e)
 			return 3
 		}
 	}
