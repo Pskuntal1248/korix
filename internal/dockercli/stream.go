@@ -15,6 +15,8 @@ type Proc interface {
 	// Wait returns when the docker process ends. A non-zero exit is not an
 	// error here; it is reported through ExitCode.
 	Wait() error
+	// Kill ends the docker client process. It does not remove the container.
+	Kill()
 	ExitCode() int
 	// Stderr is the last bytes the container wrote to stderr. Local
 	// diagnostics only: it can contain anything the agent printed.
@@ -81,6 +83,11 @@ func (p *osProc) Wait() error {
 		return nil
 	}
 	return err
+}
+func (p *osProc) Kill() {
+	if p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
 }
 func (p *osProc) ExitCode() int  { return p.cmd.ProcessState.ExitCode() }
 func (p *osProc) Stderr() string { return p.errt.String() }
