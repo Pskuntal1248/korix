@@ -122,3 +122,12 @@ phase checks, with explicit additional-work policy and bounded parsing. See
 its database replicas, backup archive integrity, acknowledged journal replay,
 git inventory or transaction workflows. HTTP projections are limited evidence,
 not a replacement for those application-specific oracles.
+
+## Dependency investigation/repair slice
+
+Owning `cart_service_failure.py` and `payment_service_unreachable.py` inspected:
+root cause/dependent operations and app-specific fault flags are explicit.
+Korix now offers scoped graph service state/restart tools and an authored
+nonprimary process-crash recipe, with independent final record checks. See
+[service tools](service-tools.md). This is NOT those flags, app workflows,
+Stratus Kubernetes breadth, transaction correctness or full incident coverage.
