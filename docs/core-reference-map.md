@@ -110,3 +110,15 @@ apps now reach symptom checks rather than being called infrastructure failures.
 This improves one causal family, not mode1 parity. Major gaps remain diagnosis
 scoring, rich app adapters, network/resource/storage faults, source/config
 repair, telemetry, transaction correctness and full pinned recovery/reset.
+
+## Structured data-oracle slice
+
+Consulted `conductor/oracles/apps/gitea/database_recovery.py`: its
+`compare_records` compares stable business identities/content and checks
+unintended duplicates while permitting fresh work. Korix now implements strict
+hidden JSON equality and identity-keyed record preservation, through the SAME
+phase checks, with explicit additional-work policy and bounded parsing. See
+[independent data checks](independent-data-checks.md). This does not implement
+its database replicas, backup archive integrity, acknowledged journal replay,
+git inventory or transaction workflows. HTTP projections are limited evidence,
+not a replacement for those application-specific oracles.
