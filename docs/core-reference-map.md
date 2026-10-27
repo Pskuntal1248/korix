@@ -90,3 +90,23 @@ Additional owning code inspected at the stated reference: `service/apps/gitea/re
 (application-level checkout beyond database liveness). Korix uses a separate
 read-only seed-time cell check and existing hidden HTTP preservation; it does
 not yet reproduce their PostgreSQL recovery workflows or Kubernetes lifecycle.
+
+
+## Mode1 crash/restart slice and reference drift
+
+Fetched upstream e382324e8a2ee6671a40dbcc06da95cc3c907c66 and compared it with
+53c03e: the four owning data/lifecycle files above are unchanged. The conductor
+adds an explicit pod-networking check before metrics setup. Korix still lacks
+that Kubernetes environment and does not claim an equivalent probe.
+
+Additional owning code inspected: `conductor/problems/kubelet_crash.py`,
+`conductor/oracles/kubelet_crash_mitigation.py`, and Stratus
+`tools/kubectl_tools.py`. Upstream distinguishes root cause from dependent
+service symptoms and grades live workloads/data/topology independently of
+restarting node daemons. Korix's new process-crash recipe explicitly does NOT
+model kubelet/node loss: it confirms one primary container stopped and permits
+scoped restart, then uses hidden serving/data checks. Config-induced stopped
+apps now reach symptom checks rather than being called infrastructure failures.
+This improves one causal family, not mode1 parity. Major gaps remain diagnosis
+scoring, rich app adapters, network/resource/storage faults, source/config
+repair, telemetry, transaction correctness and full pinned recovery/reset.
