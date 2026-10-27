@@ -114,6 +114,22 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		definitions[x.ID] = x
 	}
+
+	for _, f := range s.Faults {
+		if _, ok := definitions[f.Target]; !ok {
+			return errors.New("fault target missing from graph")
+		}
+		if f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env" {
+			return errors.New("graph supports only declared config-env faults")
+		}
+	}
+	for _, c := range s.Checks {
+		if c.Target != "" {
+			if _, ok := definitions[c.Target]; !ok {
+				return fmt.Errorf("hidden check target %s missing from graph", c.Target)
+			}
+		}
+	}
 	primary := s.App.Compose.Service
 	if _, ok := definitions[primary]; !ok {
 		return errors.New("primary service missing from graph")
@@ -233,7 +249,15 @@ func (b *Backend) CheckEnv() *checks.Env {
 	if b.primary == nil {
 		return nil
 	}
-	return b.primary.CheckEnv()
+	env := b.primary.CheckEnv()
+	env.Resolve = func(id string) (*checks.Env, error) {
+		service := b.services[id]
+		if service == nil {
+			return nil, errors.New("service outside prepared graph")
+		}
+		return service.CheckEnv(), nil
+	}
+	return env
 }
 func (b *Backend) Teardown(c context.Context) error {
 	be := &dockerbackend.Backend{RunID: b.RunID, Exec: b.Exec}
