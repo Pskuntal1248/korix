@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -173,5 +174,40 @@ func TestStoppedHookSkipsRequestAndSeparatesInfra(t *testing.T) {
 	env.Stopped = func(context.Context) (string, bool, error) { return "", false, nil }
 	if r := Once(context.Background(), env, c); !r.Passed || !hit {
 		t.Fatalf("running app is checked normally: %+v", r)
+	}
+}
+func TestHiddenCheckResolvesOnlyExplicitService(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer api.Close()
+	db := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("preserved")) }))
+	defer db.Close()
+	env := &Env{BaseURL: api.URL, Resolve: func(id string) (*Env, error) {
+		if id == "db" {
+			return &Env{BaseURL: db.URL}, nil
+		}
+		return nil, fmt.Errorf("missing")
+	}}
+	r := Once(context.Background(), env, scenario.Check{ID: "data", Target: "db", Type: scenario.CheckHTTP, Path: "/", Body: "preserved"})
+	if !r.Passed {
+		t.Fatal(r)
+	}
+	r = Once(context.Background(), env, scenario.Check{ID: "data", Target: "outside", Type: scenario.CheckHTTP, Path: "/"})
+	if r.Reason != ReasonInfra {
+		t.Fatal(r)
+	}
+	r = Once(context.Background(), env, scenario.Check{ID: "api", Type: scenario.CheckHTTP, Path: "/"})
+	if r.Passed {
+		t.Fatal("implicit primary changed")
+	}
+}
+func TestHiddenOracleDoesNotFollowExternalRedirect(t *testing.T) {
+	hits := 0
+	outside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; w.Write([]byte("secret")) }))
+	defer outside.Close()
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, outside.URL, 302) }))
+	defer app.Close()
+	r := Once(context.Background(), &Env{BaseURL: app.URL}, scenario.Check{ID: "hidden", Type: scenario.CheckHTTP, Path: "/"})
+	if r.Passed || hits != 0 {
+		t.Fatal(r, hits)
 	}
 }
