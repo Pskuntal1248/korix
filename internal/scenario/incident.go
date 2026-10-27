@@ -55,7 +55,7 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
 	}
-	if (s.App.Compose != nil && i.Version == "1") || s.App.Data != nil {
+	if (s.App.Compose != nil && i.Version == "1") || (s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Compose == nil)) {
 		return nil, nil, fmt.Errorf("incident %s supports only image/build apps without app.data; Compose/data adapters are not implemented", i.ID)
 	}
 	target := "app"
