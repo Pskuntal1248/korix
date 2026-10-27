@@ -85,3 +85,19 @@ func TestProcessCrashIncidentUsesSharedFaultAndRequiresScopedRepair(t *testing.T
 		t.Fatal("accepted without restart")
 	}
 }
+
+func TestDependencyRecipeBindsExplicitServiceScope(t *testing.T) {
+	s := incidentInput()
+	s.App = App{Compose: &Compose{File: "compose.yaml", Service: "api", Port: 8080}}
+	s.Incident = &Incident{ID: "dependency-process-crash", Version: "1", Target: "db", ExpectedCheck: "up"}
+	s.Agent.Tools = []string{"service_status", "restart_service", "submit"}
+	s.Agent.AllowedServices = []string{"db"}
+	out, r, e := s.ResolveIncident()
+	if e != nil || r.ID != "dependency-process-crash" || out.Faults[0].Target != "db" {
+		t.Fatal(out, r, e)
+	}
+	s.Agent.AllowedServices = nil
+	if _, _, e = s.ResolveIncident(); e == nil {
+		t.Fatal("implicit dependency grant")
+	}
+}
