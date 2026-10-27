@@ -59,13 +59,15 @@ type Server struct {
 	VisibleEnv      map[string]bool
 	AllowedServices map[string]bool
 	// Audit receives one ledger-safe line per call. Never a token or a value.
-	Record func(Action) error // value-free structured durable evidence; errors fail closed
+	Trace  func(TraceEvent) error // private local trajectory, never browser projection
+	Record func(Action) error     // value-free structured durable evidence; errors fail closed
 	Audit  func(line string)
 
 	mu        sync.Mutex // one call at a time: a set_env recreate must not interleave
 	submitted bool
 	closed    bool
 	calls     int
+	traceSeq  uint64
 	llmCalls  int
 	once      sync.Once
 	done      chan struct{}
@@ -146,6 +148,17 @@ func (s *Server) take() bool {
 	return s.calls <= s.Policy.Limits.MaxCalls
 }
 
+// TraceEvent preserves exact permitted requests/responses only in private local
+// evidence. It can contain app/model data and must not be treated as scrubbed.
+type TraceEvent struct {
+	Sequence uint64    `json:"sequence"`
+	Stage    string    `json:"stage"`
+	At       string    `json:"occurred_at"`
+	Request  *Request  `json:"request,omitempty"`
+	Status   int       `json:"status,omitempty"`
+	Response *Response `json:"response,omitempty"`
+}
+
 type Action struct {
 	Tool        string `json:"tool"`
 	Stage       string `json:"stage"`
@@ -200,6 +213,19 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	ctx, cancel := context.WithTimeout(ctx, s.Policy.Limits.CallTimeout)
 	defer cancel()
 	s.audit("call: %s", Audit(r))
+	if s.Trace != nil {
+		s.traceSeq++
+		seq := s.traceSeq
+		if e := s.Trace(TraceEvent{Sequence: seq, Stage: "started", At: time.Now().UTC().Format(time.RFC3339Nano), Request: &r}); e != nil {
+			return http.StatusInternalServerError, Response{Error: "private trajectory unavailable"}
+		}
+		defer func() {
+			if e := s.Trace(TraceEvent{Sequence: seq, Stage: "ended", At: time.Now().UTC().Format(time.RFC3339Nano), Status: status, Response: &response}); e != nil {
+				status = http.StatusInternalServerError
+				response = Response{Error: "private trajectory unavailable"}
+			}
+		}()
+	}
 
 	out, err := s.dispatch(ctx, r)
 	switch {
