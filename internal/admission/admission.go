@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"io"
@@ -19,6 +20,7 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
+	Data            *dataseed.Plan           `json:"data,omitempty"`
 	APIVersion      string                   `json:"api_version"`
 	Runtime         string                   `json:"runtime"`
 	Runnable        bool                     `json:"runnable"`
@@ -90,7 +92,7 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	if e = s.CheckPaths(root); e != nil {
 		return p, e
 	}
-	if s.App.Data != nil {
+	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Compose == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return p, errors.New("generic app.data schema/fixtures unsupported: explicit data adapter required")
 	}
 	ids := map[string]bool{"app": true}
@@ -126,6 +128,14 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, errors.New("graph primary missing")
 		}
 	}
+	if s.App.Data != nil {
+		d, e := dataseed.Prepare(root, *s.App.Data.Seed, *p.Graph)
+		if e != nil {
+			return p, e
+		}
+		p.Data = &d
+	}
+
 	for _, c := range s.Checks {
 		if c.Target != "" && !ids[c.Target] {
 			return p, errors.New("hidden check target missing from admitted app")
