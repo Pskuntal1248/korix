@@ -152,6 +152,8 @@ type Agent struct {
 	// hidden. Default-deny: a credential in an unexpected variable (a DB URL
 	// with a password) stays hidden unless the scenario author opts that name in.
 	VisibleEnv []string `yaml:"visibleEnv,omitempty"`
+	// AllowedServices authorizes only explicit graph-service observations/restarts.
+	AllowedServices []string `yaml:"allowedServices,omitempty"`
 	// Task is the symptom statement the agent receives, written by the
 	// scenario author. Korix never derives it from faults, checks or the
 	// baseline, so it cannot leak them on its own; the author must not put the
