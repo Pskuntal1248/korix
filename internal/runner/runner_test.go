@@ -598,3 +598,29 @@ func parseIncidentUnchecked(t *testing.T, y string) *scenario.Scenario {
 	}
 	return s
 }
+
+func TestEvidenceFailurePreventsSetupAndScore(t *testing.T) {
+	f := newFake()
+	l, _ := led(t)
+	if e := l.Close(); e != nil {
+		t.Fatal(e)
+	}
+	res, e := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { t.Fatal("agent executed without evidence"); return nil }), l)
+	if e == nil || res == nil || res.Scored || res.Passed || res.Reason != "evidence_write_failed" {
+		t.Fatalf("res=%+v err=%v", res, e)
+	}
+	if len(f.injected) > 0 || f.torndown.Load() != 1 {
+		t.Fatal("evidence error lost lifecycle safety")
+	}
+}
+func TestEvidenceFailureAfterAgentCannotPass(t *testing.T) {
+	f := newFake()
+	l, _ := led(t)
+	res, e := Run(context.Background(), scen(t, y), f, fnAgent(func(context.Context) error { f.healthy.Store(true); return l.Close() }), l)
+	if e == nil || res == nil || res.Scored || res.Passed {
+		t.Fatalf("false pass: %+v %v", res, e)
+	}
+	if f.torndown.Load() != 1 {
+		t.Fatal("teardown omitted")
+	}
+}
