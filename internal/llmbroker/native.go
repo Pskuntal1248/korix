@@ -53,6 +53,10 @@ func (b *Broker) nativeTools() []Tool {
 			props["key"] = map[string]any{"type": "string"}
 			props["value"] = map[string]any{"type": "string"}
 			required = []string{"key", "value"}
+		case "service_status", "restart_service":
+			desc = "Observe state or restart an explicitly allowed run-owned graph service. No host/container selection or baseline reset."
+			props["service"] = map[string]any{"type": "string"}
+			required = []string{"service"}
 		case "restart_app":
 			desc = "Start or restart this run app with its CURRENT configuration and volumes. Does not restore baseline config or rebuild."
 		case "submit":
@@ -88,7 +92,11 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "http_get" {
+	if c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
+		if len(a) != 1 || a["service"] == "" || len(a["service"]) > 63 {
+			return errors.New("llmbroker: invalid service arguments")
+		}
+	} else if c.Function.Name == "http_get" {
 		if len(a) != 1 || a["path"] == "" || len(a["path"]) > 2048 {
 			return errors.New("llmbroker: invalid http_get arguments")
 		}
