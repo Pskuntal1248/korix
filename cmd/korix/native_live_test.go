@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
@@ -80,7 +82,8 @@ func TestLiveNativeIncidentCLI(t *testing.T) {
 	dir := t.TempDir()
 	scenarioPath := filepath.Join(dir, "scenario.yaml")
 	os.WriteFile(scenarioPath, []byte(input), 0600)
-	outDir := filepath.Join(dir, "results")
+	outDir := filepath.Join(root, "korix-results", fmt.Sprintf("native-live-%d", time.Now().UnixNano()))
+	t.Logf("Evidence retained at %s", outDir)
 	code, stdout, stderr := do("run", "--project", root, "--out", outDir, scenarioPath)
 	if code != 0 {
 		t.Fatalf("CLI exit%d\n%s\n%s", code, stdout, stderr)
