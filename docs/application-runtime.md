@@ -113,3 +113,25 @@ single-container restrictions. Version 2 explicitly permits the primary service
 of a policy-prepared graph. Same source/fidelity caveat, not a new real incident.
 Primary-service tool/check scope is still mandatory; arbitrary graph targets
 are not silently enabled.
+
+### Internal-network observation correction
+
+Some daemons accept a host publication on an internal-only network but omit the
+actual mapping. Korix now keeps app/DB containers internal-only, with NO direct
+host publication. Controller-owned fixed-target TCP relays join a separate
+control network plus the internal app network and publish only to127.0.0.1 on
+random ports. There is one relay per declared endpoint. Each is nonroot,
+read-only, drops capabilities and has64MiB/0.25CPU/32PIDs limits. These observer
+limits are additional to the current APPLICATION resource total and must be
+included in host sizing. A unified observer/concurrency budget remains missing.
+The helper is trusted fixed code with a fixed service+port target, not CONNECT,
+SOCKS or arbitrary-origin forwarding. It has control-network egress; app/DB do
+not join that network. All relay/network resources carry the run label and are
+cleaned/checked with the same teardown. Docker build-network access is unchanged.
+This correction is regression-tested against the observed missing-mapping mode,
+not real-Docker verified until the native multi-service gate passes.
+
+Sources: https://docs.docker.com/engine/network/port-publishing/
+https://docs.docker.com/compose/how-tos/networking/
+https://github.com/moby/moby/discussions/53256 (matching reported daemon behavior,
+not proof of the target daemon version).
