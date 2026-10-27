@@ -119,7 +119,12 @@ var requiredParams = map[FaultType][]string{
 var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
+	"get_env": true, "set_env": true,
+	// restart_app is deliberately absent: design only until observed live.
 }
+
+// ValidTool reports whether the scenario validator accepts a tool name.
+func ValidTool(name string) bool { return allowedTools[name] }
 
 // Validate checks the scenario and returns a *ValidationError listing every
 // problem, or nil.
@@ -353,6 +358,31 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 		if len(a.Tools) > 0 && !hasSubmit {
 			add("agent.tools", "must include submit so the agent can end the run")
 		}
+		if b := a.Build; b != nil {
+			if !safeRelPath(b.Context) {
+				add("agent.build.context", "must be a relative path inside the project (got %q)", b.Context)
+			}
+			if b.Dockerfile != "" && !safeRelPath(b.Dockerfile) {
+				add("agent.build.dockerfile", "must be a relative path inside the build context (got %q)", b.Dockerfile)
+			}
+			if a.Runtime == "python" {
+				add("agent.build", "use runtime: command with a build; a python runtime means a file in the project")
+			}
+		}
+		if len(a.Task) > MaxTaskBytes || strings.ContainsRune(a.Task, 0) {
+			add("agent.task", "must be at most %d bytes of text", MaxTaskBytes)
+		}
+		for i, k := range a.VisibleEnv {
+			f := fmt.Sprintf("agent.visibleEnv[%d]", i)
+			switch {
+			case !envKeyRe.MatchString(k):
+				add(f, "must be an environment variable name like APP_MODE (got %q)", k)
+			case looksSecret(k):
+				add(f, "%q looks like a credential and cannot be shown to the agent", k)
+			case strings.HasPrefix(k, "KORIX_"):
+				add(f, "KORIX_ variables are reserved")
+			}
+		}
 		if a.MaxSteps < 0 {
 			add("agent.maxSteps", "must not be negative")
 		}
@@ -531,3 +561,5 @@ func (s *Scenario) validateWritablePaths(add func(string, string, ...any)) {
 		}
 	}
 }
+
+var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
