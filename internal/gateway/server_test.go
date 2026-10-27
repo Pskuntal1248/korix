@@ -317,3 +317,25 @@ func TestPrivateTrajectoryDoesNotRecordDeniedCalls(t *testing.T) {
 		t.Fatal("denied content retained", hits)
 	}
 }
+
+func (e *servicesFake) ServiceLogs(_ context.Context, id string) (string, error) {
+	e.calls = append(e.calls, "logs:"+id)
+	return `{"text":"dependency stopped","truncated":false}`, nil
+}
+func TestServiceLogsScopeNoCallerFlagsAndClosure(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolServiceLogs, ToolSubmit}, nil, Limits{})
+	e := &servicesFake{}
+	s := &Server{Policy: p, Exec: e, AllowedServices: map[string]bool{"db": true}}
+	for _, a := range []map[string]string{{"service": "other"}, {"service": "../db"}, {"service": "db", "tail": "all"}, {"service": "db", "follow": "true"}, {"service": "db", "container": "host"}} {
+		if code, _ := s.Do(context.Background(), Request{Tool: ToolServiceLogs, Args: a}); code != 403 || len(e.calls) != 0 {
+			t.Fatal(code, e.calls)
+		}
+	}
+	if code, r := s.Do(context.Background(), Request{Tool: ToolServiceLogs, Args: map[string]string{"service": "db"}}); code != 200 || !strings.Contains(r.Output, "dependency stopped") {
+		t.Fatal(code, r)
+	}
+	s.Close()
+	if code, _ := s.Do(context.Background(), Request{Tool: ToolServiceLogs, Args: map[string]string{"service": "db"}}); code != 410 || len(e.calls) != 1 {
+		t.Fatal(code, e.calls)
+	}
+}
