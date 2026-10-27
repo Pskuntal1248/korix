@@ -36,6 +36,9 @@ func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
 // app result); 3 the run could not be scored (environment failure or a Korix
 // error); 2 usage.
 func runCmd(args []string, out, errw io.Writer) int {
+	return runCommand(context.Background(), args, out, errw, "", nil)
+}
+func runCommand(parent context.Context, args []string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	policyFile := fs.String("runtime-policy", "", "operator JSON resource/trust policy; required for restricted multi-service adapter")
@@ -122,7 +125,10 @@ func runCmd(args []string, out, errw io.Writer) int {
 			}
 		}
 	}
-	runID := newRunID()
+	runID := fixedID
+	if runID == "" {
+		runID = newRunID()
+	}
 	dir := *outDir
 	if dir == "" {
 		dir = filepath.Join("korix-results", runID)
@@ -141,8 +147,9 @@ func runCmd(args []string, out, errw io.Writer) int {
 		return 3
 	}
 	defer l.Close()
+	l.Observe(observe)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
 	defer stop()
 	var be runner.Backend
 	var ag runner.Agent
