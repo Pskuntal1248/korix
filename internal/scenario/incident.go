@@ -27,7 +27,7 @@ func IncidentCatalog() []IncidentRecipe {
 	graph := recipes[0]
 	graph.Version = "2"
 	graph.Requirements = []string{"primary service of policy-prepared application graph or image/build app", "application consumes named non-secret environment variable", "independent baseline, intended symptom and preservation checks", "only primary service recreated; declared run volumes retained; no generic app.data adapter"}
-	return append(recipes, graph)
+	return append(recipes, graph, IncidentRecipe{ID: "service-process-crash", Version: "1", Title: "Serving application process abruptly stops", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored process-crash archetype, not a named production postmortem or SREGym incident reproduction. Stops one declared primary container; does not reproduce Kubernetes kubelet or node failures.", Requirements: []string{"primary HTTP service of graph or image/build app", "independent baseline, intended failure and data preservation checks", "restart_app scoped repair; no baseline config reset"}})
 }
 
 // ResolveIncident compiles a pinned, explicitly bound recipe to existing fault
@@ -54,6 +54,9 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "service-process-crash" {
+		return s.resolveProcessIncident(recipe)
 	}
 	if (s.App.Compose != nil && i.Version == "1") || (s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Compose == nil)) {
 		return nil, nil, fmt.Errorf("incident %s supports only image/build apps without app.data; Compose/data adapters are not implemented", i.ID)
@@ -104,5 +107,42 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	clone.Mode = ModeCustomFault
 	clone.Incident = nil
 	clone.Faults = []Fault{{ID: "incident-config", Type: FaultConfigFailure, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"source": "env", "key": i.Key, "value": i.Value}}}
+	return &clone, recipe, nil
+}
+
+// resolveProcessIncident shares runtime semantics with controller-authored
+// custom faults; there is no alternate lifecycle or special grading shortcut.
+func (s *Scenario) resolveProcessIncident(recipe *IncidentRecipe) (*Scenario, *IncidentRecipe, error) {
+	i := s.Incident
+	target := "app"
+	if s.App.Compose != nil {
+		target = s.App.Compose.Service
+	}
+	if i.Target != target || i.Key != "" || i.Value != "" {
+		return nil, nil, fmt.Errorf("process-crash recipe requires primary target and no config key/value")
+	}
+	found := false
+	for _, c := range s.Checks {
+		found = found || c.ID == i.ExpectedCheck
+	}
+	if !found {
+		return nil, nil, fmt.Errorf("incident.expectedCheck must name a hidden application check")
+	}
+	if s.Agent == nil {
+		return nil, nil, fmt.Errorf("incident mode requires an agent")
+	}
+	for _, need := range []string{"restart_app", "submit"} {
+		ok := false
+		for _, tool := range s.Agent.Tools {
+			ok = ok || tool == need
+		}
+		if !ok {
+			return nil, nil, fmt.Errorf("process-crash incident requires %s", need)
+		}
+	}
+	clone := *s
+	clone.Mode = ModeCustomFault
+	clone.Incident = nil
+	clone.Faults = []Fault{{ID: "incident-process-crash", Type: FaultProcessKill, Target: target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"mode": "crash"}}}
 	return &clone, recipe, nil
 }
