@@ -38,6 +38,10 @@ func Capabilities() application.Capabilities {
 }
 func Prepare(root, file string, p application.Policy) (application.ComposePlan, error) {
 	var empty application.ComposePlan
+	root, e := filepath.Abs(root)
+	if e != nil {
+		return empty, e
+	}
 	r, e := os.OpenRoot(root)
 	if e != nil {
 		return empty, e
