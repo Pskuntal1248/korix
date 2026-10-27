@@ -19,3 +19,16 @@ func TestPrepareIsNotRunnableImport(t *testing.T) {
 		t.Fatal("incomplete scan succeeded", code)
 	}
 }
+func TestGeneratedAPIContractMatchesSource(t *testing.T) {
+	code, out, err := do("api-contract")
+	if code != 0 {
+		t.Fatal(code, err)
+	}
+	b, e := os.ReadFile("../../docs/local-api-contract.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if string(b) != out {
+		t.Fatal("regenerate docs/local-api-contract.json using korix api-contract")
+	}
+}
