@@ -350,3 +350,19 @@ func TestIndependentGraphServiceOracle(t *testing.T) {
 		t.Fatal("unknown service reachable")
 	}
 }
+func TestPrepareRelativeProjectRootMatchesAbsolute(t *testing.T) {
+	abs, e := filepath.Abs("../..")
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := pol()
+	p.TrustedLocalBuild = true
+	a, e := Prepare("../..", "test/multiservice/compose.yaml", p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := Prepare(abs, "test/multiservice/compose.yaml", p)
+	if e != nil || a.Application.Fingerprint != b.Application.Fingerprint {
+		t.Fatal(a, b, e)
+	}
+}
