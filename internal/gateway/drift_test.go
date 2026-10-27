@@ -11,7 +11,7 @@ import (
 // validator), so this pins them: every tool the gateway knows must be accepted
 // by the validator, except the ones deliberately not offered yet.
 func TestValidatorAcceptsEveryToolTheGatewayServes(t *testing.T) {
-	notOffered := map[string]bool{ToolRestartApp: true}
+	notOffered := map[string]bool{}
 	for name := range known {
 		if notOffered[name] {
 			if scenario.ValidTool(name) {
