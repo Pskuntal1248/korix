@@ -29,6 +29,9 @@ func (s *Scenario) referencedPaths() []pathRef {
 		add("app.compose.file", c.File)
 	}
 	if d := s.App.Data; d != nil {
+		if d.Seed != nil {
+			add("app.data.seed.fixture", d.Seed.Fixture)
+		}
 		add("app.data.schema", d.Schema)
 		add("app.data.fixtures", d.Fixtures)
 	}
