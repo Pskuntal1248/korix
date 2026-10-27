@@ -69,12 +69,12 @@ func TestGetEnvIsDefaultDenyAndHidesCredentials(t *testing.T) {
 	if w.Code != 200 || !resp.OK {
 		t.Fatalf("%d %+v", w.Code, resp)
 	}
-	for _, want := range []string{"APP_MODE=broken", "API_KEY=<hidden>", "PLAIN=<hidden>", "DB_URL=<hidden: looks like it contains credentials>"} {
+	for _, want := range []string{"APP_MODE=broken", "DB_URL=<hidden: looks like it contains credentials>", "(2 other variables set; names and values hidden)"} {
 		if !strings.Contains(resp.Output, want) {
 			t.Errorf("missing %q in:\n%s", want, resp.Output)
 		}
 	}
-	for _, leak := range []string{"sk-secret", "pw@", "KORIX_X", "=x\n"} {
+	for _, leak := range []string{"sk-secret", "pw@", "KORIX_X", "API_KEY", "PLAIN"} {
 		if strings.Contains(resp.Output, leak) {
 			t.Errorf("leaked %q:\n%s", leak, resp.Output)
 		}
@@ -151,5 +151,53 @@ func TestExecutorFailureIsReportedWithoutSuccess(t *testing.T) {
 	w, resp := post(s.Handler(), tok, `{"tool":"get_env"}`)
 	if w.Code != http.StatusBadGateway || resp.OK {
 		t.Fatalf("%d %+v", w.Code, resp)
+	}
+}
+
+func TestCallBudgetBoundsAMutationLoop(t *testing.T) {
+	p, _ := NewPolicy([]string{"set_env", "submit"}, nil, Limits{MaxCalls: 3, CallTimeout: time.Second})
+	fe := &fakeExec{}
+	s := &Server{Policy: p, Token: tok, Exec: fe}
+	for i := 0; i < 3; i++ {
+		if w, _ := post(s.Handler(), tok, `{"tool":"set_env","args":{"key":"A","value":"b"}}`); w.Code != 200 {
+			t.Fatalf("call %d got %d", i, w.Code)
+		}
+	}
+	if w, _ := post(s.Handler(), tok, `{"tool":"set_env","args":{"key":"A","value":"b"}}`); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("over budget got %d", w.Code)
+	}
+	// Malformed and refused requests count too.
+	s2 := &Server{Policy: p, Token: tok, Exec: &fakeExec{}}
+	for i := 0; i < 3; i++ {
+		post(s2.Handler(), tok, `{"tool":"shell"}`)
+	}
+	if w, _ := post(s2.Handler(), tok, `{"tool":"set_env","args":{"key":"A","value":"b"}}`); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("refused calls must count, got %d", w.Code)
+	}
+}
+
+func TestToolFailureDoesNotLeakTheCauseToTheAgent(t *testing.T) {
+	s, fe, lines := newSrv(t, "get_env", "submit")
+	fe.err = errors.New("docker run: exit 1: /Users/parth/secret/path and DB_HOST=internal")
+	_, resp := post(s.Handler(), tok, `{"tool":"get_env"}`)
+	if strings.Contains(resp.Error, "/Users") || strings.Contains(resp.Error, "DB_HOST") {
+		t.Fatalf("cause leaked to the agent: %q", resp.Error)
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "/Users/parth") {
+		t.Error("the operator audit should keep the cause")
+	}
+}
+
+func TestStreamHonoursTheBudgetAndMalformedLines(t *testing.T) {
+	p, _ := NewPolicy([]string{"get_env", "submit"}, nil, Limits{MaxCalls: 2, CallTimeout: time.Second})
+	s := &Server{Policy: p, Exec: &fakeExec{env: map[string]string{}}}
+	in := strings.NewReader("garbage\n{\"tool\":\"get_env\"}\n{\"tool\":\"get_env\"}\n")
+	var out bytes.Buffer
+	if err := s.ServeStream(context.Background(), in, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "bad request line") || !strings.Contains(lines[2], "budget") {
+		t.Fatalf("%q", lines)
 	}
 }
