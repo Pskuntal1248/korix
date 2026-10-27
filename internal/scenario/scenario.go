@@ -165,6 +165,14 @@ type AgentLLM struct {
 	KeyEnv    string `yaml:"keyEnv"`              // env var NAME in the Korix process
 	MaxCalls  int    `yaml:"maxCalls,omitempty"`  // llm calls per run (default 20)
 	MaxTokens int    `yaml:"maxTokens,omitempty"` // reply cap per call (default 512)
+	// Cost guard, all required. Prices are USD per million tokens for this
+	// model and provider, copied from the provider's page by the operator;
+	// Korix cannot verify them. MaxCostUSD caps the whole run.
+	InPricePerM  float64 `yaml:"inPricePerM"`
+	OutPricePerM float64 `yaml:"outPricePerM"`
+	MaxCostUSD   float64 `yaml:"maxCostUSD"`
+	// Provider optionally pins routing to one provider slug (OpenRouter).
+	Provider string `yaml:"provider,omitempty"`
 }
 
 // AgentBuild is a docker build context for the agent image.
