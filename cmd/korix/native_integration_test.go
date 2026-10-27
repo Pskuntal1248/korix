@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/llmbroker"
+)
+
+// Opt-in integration runs the ACTUAL LangGraph agent process and HTTP broker
+// against a simulated app/backend and scripted native provider. It is NOT a
+// real Docker test and says nothing about model intelligence or billing.
+func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
+	python := os.Getenv("KORIX_NATIVE_PYTHON")
+	if python == "" {
+		t.Skip("set KORIX_NATIVE_PYTHON to a Python with pinned agent requirements")
+	}
+	t.Setenv("OPENROUTER_API_KEY", "fake-native-key")
+	hits := 0
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []llmbroker.Message `json:"messages"`
+			Tools    []llmbroker.Tool    `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if len(req.Tools) != 3 {
+			t.Error("controller schemas missing")
+		}
+		if hits > 0 && req.Messages[len(req.Messages)-1].ToolCallID != "step-"+string(rune('0'+hits-1)) {
+			t.Error("tool call ID lost")
+		}
+		names := []string{"get_env", "set_env", "submit"}
+		if hits >= len(names) {
+			t.Error("unexpected model call")
+			return
+		}
+		args := "{}"
+		if hits == 1 {
+			args = `{"key":"APP_MODE","value":"ok"}`
+		}
+		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: "step-" + string(rune('0'+hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
+		hits++
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": msg}}, "usage": map[string]any{"cost": 0.00001}})
+	}))
+	defer provider.Close()
+	project := t.TempDir()
+	for _, d := range []string{"app", "agent"} {
+		os.MkdirAll(filepath.Join(project, d), 0755)
+	}
+	yml := strings.Replace(agentYAML, "tools: [get_env, set_env, submit]", "tools: [get_env, set_env, llm, submit]", 1)
+	yml = strings.Replace(yml, "  visibleEnv: [APP_MODE]", "  visibleEnv: [APP_MODE]\n  task: App documentation says APP_MODE is ok in normal operation; fix it.\n  llm: {endpoint: 'https://placeholder.invalid', model: fake, keyEnv: OPENROUTER_API_KEY, maxTokens: 512, maxCalls: 4, inPricePerM: 1, outPricePerM: 1, maxCostUSD: 0.05, reasoningEffort: none}", 1)
+	yml = strings.Replace(yml, "mode: custom_fault", "mode: incident_library", 1)
+	start := strings.Index(yml, "faults:")
+	end := strings.Index(yml[start:], "agent:") + start
+	yml = yml[:start] + "incident: {id: config-propagation-invalid, version: '1', target: app, key: APP_MODE, value: broken, expectedCheck: up}\n" + yml[end:]
+	path := filepath.Join(project, "own-app.yaml")
+	os.WriteFile(path, []byte(yml), 0600)
+	fb := &fakeBackend{}
+	useFake(t, fb)
+	af := &agentFake{fakeBackend: fb, env: map[string]string{"APP_MODE": "ok"}}
+	oldB, oldS, oldE, oldBroker := newAgentBackend, agentStart, agentExec, newBroker
+	t.Cleanup(func() { newAgentBackend, agentStart, agentExec, newBroker = oldB, oldS, oldE, oldBroker })
+	newAgentBackend = func(string, string) agentBackend { return af }
+	newBroker = func(c llmbroker.Config) (gateway.Broker, error) {
+		c.Endpoint = provider.URL
+		c.AllowLoopbackHTTP = true
+		return llmbroker.New(c)
+	}
+	script, _ := filepath.Abs("../../test/agent-llm/agent/agent.py")
+	var proc *pipeProc
+	agentStart = func(ctx context.Context, args ...string) (dockercli.Proc, error) {
+		if !strings.Contains(strings.Join(args, " "), "--network none") {
+			t.Error("runtime isolation flags missing")
+		}
+		reqR, reqW := io.Pipe()
+		resR, resW := io.Pipe()
+		proc = &pipeProc{in: resW, out: reqR, agentIn: resR, agentW: reqW, done: make(chan struct{})}
+		cmd := exec.CommandContext(ctx, python, script)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "KORIX_TASK=App normal APP_MODE is ok"}
+		cmd.Stdin = resR
+		cmd.Stdout = reqW
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		go func() { _ = cmd.Wait(); proc.once.Do(func() { reqW.Close(); close(proc.done) }) }()
+		return proc, nil
+	}
+	agentExec = func(context.Context, ...string) (string, error) {
+		proc.once.Do(func() { proc.agentW.Close(); close(proc.done) })
+		return "", nil
+	}
+	output := filepath.Join(project, "result")
+	code, so, se := do("run", "--project", project, "--out", output, path)
+	if code != 0 {
+		t.Fatalf("run exit %d\n%s\n%s", code, so, se)
+	}
+	result, _ := os.ReadFile(filepath.Join(output, "result.json"))
+	if !strings.Contains(string(result), `"passed": true`) || !strings.Contains(string(result), `"fault_manifested": true`) {
+		t.Fatalf("independent grading failed: %s", result)
+	}
+	manifest, err := os.ReadFile(filepath.Join(output, "incident-manifest.json"))
+	if err != nil || !strings.Contains(string(manifest), "Inspired mechanism only") {
+		t.Fatalf("missing provenance: %s %v", manifest, err)
+	}
+	if !strings.Contains(string(result), `"mode": "incident_library"`) {
+		t.Fatalf("original mode lost: %s", result)
+	}
+	if !fb.tornDown.Load() {
+		t.Fatal("cleanup not run")
+	}
+	if hits != 3 {
+		t.Fatalf("expected3 native calls got%d", hits)
+	}
+}
