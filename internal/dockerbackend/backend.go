@@ -27,12 +27,18 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
-	RunID       string // unique, valid per dockercli.ValidRunID
-	ProjectDir  string // base for relative build contexts
-	Exec        dockercli.Exec
-	Poll        time.Duration // health poll gap; default 500ms
-	ConfirmWait time.Duration // how long to wait for a fault to show; default 5s
-	MemoryMB    int           // container memory cap; Korix default 256, NOT a scenario setting
+	RunID           string // unique, valid per dockercli.ValidRunID
+	ProjectDir      string // base for relative build contexts
+	Exec            dockercli.Exec
+	Poll            time.Duration // health poll gap; default 500ms
+	ConfirmWait     time.Duration // how long to wait for a fault to show; default 5s
+	NetworkOverride string        // controller-created network only; not imported verbatim
+	ServiceID       string
+	CPUQuota        string
+	PIDs            int64
+	TmpfsMiB        int64
+	Volumes         []dockercli.VolumeMount
+	MemoryMB        int // container memory cap; Korix default 256, NOT a scenario setting
 	// WritableRoot gives the app a writable root filesystem. Off by default:
 	// the app root is read-only and only the scenario's app.writable_paths are
 	// writable (empty tmpfs). Turn this on only deliberately, since it loosens
@@ -96,6 +102,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if a.Build != nil {
 		port = a.Build.Port
 		image = "korix-app:" + b.RunID
+		if b.ServiceID != "" {
+			image += "-" + b.ServiceID
+		}
 		ctxDir := a.Build.Context
 		if !filepath.IsAbs(ctxDir) {
 			ctxDir = filepath.Join(b.ProjectDir, ctxDir)
@@ -134,18 +143,27 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	net := "korix-net-" + b.RunID
 	b.name = "korix-app-" + b.RunID
+	if b.ServiceID != "" {
+		b.name += "-" + b.ServiceID
+	}
+	if b.NetworkOverride != "" {
+		net = b.NetworkOverride
+	}
 	nargs, err := dockercli.NetworkCreateArgs(b.RunID, net)
 	if err != nil {
 		return err
 	}
-	if _, err := b.Exec(ctx, nargs...); err != nil {
-		return fmt.Errorf("network: %w", err)
+	if b.NetworkOverride == "" {
+		if _, err := b.Exec(ctx, nargs...); err != nil {
+			return fmt.Errorf("network: %w", err)
+		}
 	}
 	b.port = port
 	b.base = dockercli.RunSpec{
 		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
 		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: !b.WritableRoot,
-		Tmpfs: append([]string(nil), a.WritablePaths...),
+		Tmpfs:        append([]string(nil), a.WritablePaths...),
+		NetworkAlias: b.ServiceID, CPUs: b.CPUQuota, PIDs: b.PIDs, TmpfsMiB: b.TmpfsMiB, Volumes: b.Volumes,
 	}
 	b.cur = b.base
 	if err := b.startApp(ctx, b.base); err != nil {
@@ -253,7 +271,7 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 	for {
 		url := b.CheckEnv().BaseURL + s.App.Health.Path
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+		resp, err := (&http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == want {
