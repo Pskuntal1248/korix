@@ -41,3 +41,20 @@ provider and fake app backend. The opt-in `dockerlive` test must pass on real
 Docker before that new path can be called verified. Even then the provider is
 scripted, not a model-quality evaluation. Hosted hostile-build isolation is a
 separate unsolved requirement. No production cluster/application is a test target.
+
+## Shared stage-boundary preservation contract
+
+The shared contract adds `preserve: [check-id]` to name hidden HTTP
+invariants that must not be the expected fault symptom. They are projections
+of the same phase verdict, not competing later probes: healthy baseline checks
+all declared invariants, fault manifestation must leave preserved checks valid,
+and independent grading must restore the intended behavior while preserving
+the rest. A fault that breaks the supposedly preserved behavior invalidates
+that scenario before the agent is scored. A repair that leaves such behavior
+broken fails the app verdict.
+
+This is stage-boundary evidence, not proof that behavior never failed during
+repair. Continuous traffic and allowed disruption windows need their own
+workload contract; polling while an allowed app recreation is in flight can
+misattribute transient downtime. Do not label periodic probes a load generator,
+or hidden HTTP checks proof of generic source-code correctness.
