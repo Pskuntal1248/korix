@@ -28,11 +28,12 @@ import (
 type Config struct {
 	Endpoint        string // full https URL of the chat-completions route
 	Model           string
-	KeyFile         string // optional literal env file; process environment takes precedence
-	ReasoningEffort string // empty keeps provider default; none disables thinking
-	KeyEnv          string // NAME of the env var in the Korix process holding the key
-	MaxTokens       int    // cap on the reply, sent to the provider
-	MaxReply        int    // bytes read back and returned (default 16 KiB)
+	KeyFile         string   // optional literal env file; process environment takes precedence
+	ToolNames       []string // fixed native tool allowlist
+	ReasoningEffort string   // empty keeps provider default; none disables thinking
+	KeyEnv          string   // NAME of the env var in the Korix process holding the key
+	MaxTokens       int      // cap on the reply, sent to the provider
+	MaxReply        int      // bytes read back and returned (default 16 KiB)
 	Timeout         time.Duration
 	// Cost guard. All three are required: with no price or cap Korix cannot
 	// bound spending, so New refuses (fail closed). Prices are USD per million
@@ -127,12 +128,15 @@ func isLoopback(h string) bool {
 }
 
 type chatReq struct {
-	Model     string     `json:"model"`
-	Messages  []message  `json:"messages"`
-	MaxTokens int        `json:"max_tokens"`
-	Stream    bool       `json:"stream"`
-	Provider  *provider  `json:"provider,omitempty"`
-	Reasoning *reasoning `json:"reasoning,omitempty"`
+	Model         string     `json:"model"`
+	Messages      []message  `json:"messages"`
+	MaxTokens     int        `json:"max_tokens"`
+	Stream        bool       `json:"stream"`
+	Provider      *provider  `json:"provider,omitempty"`
+	Reasoning     *reasoning `json:"reasoning,omitempty"`
+	Tools         []Tool     `json:"tools,omitempty"`
+	ToolChoice    string     `json:"tool_choice,omitempty"`
+	ParallelTools *bool      `json:"parallel_tool_calls,omitempty"`
 }
 
 // provider is OpenRouter's routing object. data_collection "deny" is always
@@ -156,13 +160,11 @@ type maxPrice struct {
 	Request    string `json:"request"` // "0": refuse endpoints that add a per-request fee
 }
 
-type message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
+type message = Message
 type chatResp struct {
 	Choices []struct {
-		Message message `json:"message"`
+		Message      Message `json:"message"`
+		FinishReason string  `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
 		Cost *float64 `json:"cost"`
@@ -173,15 +175,17 @@ var ErrCostCap = errors.New("llmbroker: next call could exceed the per-run dolla
 
 // Complete sends one user message and returns the first reply, bounded.
 func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
+	out, err := b.complete(ctx, []Message{{Role: "user", Content: prompt}}, false)
+	return out.Content, err
+}
+func (b *Broker) complete(ctx context.Context, messages []Message, native bool) (Message, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.broken {
-		return "", errors.New("llmbroker: stopped because a call's cost could not be read")
+		return Message{}, errors.New("llmbroker: stopped because a call's cost could not be read")
 	}
-	if b.spent+b.worstCase(prompt) > b.cfg.MaxRunUSD {
-		return "", ErrCostCap
-	}
-	cr0 := chatReq{Model: b.cfg.Model, Messages: []message{{"user", prompt}}, MaxTokens: b.cfg.MaxTokens}
+
+	cr0 := chatReq{Model: b.cfg.Model, Messages: messages, MaxTokens: b.cfg.MaxTokens}
 	if b.cfg.ReasoningEffort != "" {
 		cr0.Reasoning = &reasoning{Effort: b.cfg.ReasoningEffort}
 	}
@@ -200,38 +204,55 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 		no := false
 		cr0.Provider.Order, cr0.Provider.AllowFallbacks = []string{b.cfg.Provider}, &no
 	}
+	if native {
+		cr0.Tools = b.nativeTools()
+		cr0.ToolChoice = "auto"
+		no := false
+		cr0.ParallelTools = &no
+		cr0.Provider.RequireParameters = true
+	}
 	body, _ := json.Marshal(cr0)
+	// Reserve serialized history, tools and wrapper bytes, not just the last prompt.
+	if b.spent+(float64(len(body)+256)*b.cfg.InPerM+float64(b.cfg.MaxTokens)*b.cfg.OutPerM)/1e6 > b.cfg.MaxRunUSD {
+		return Message{}, ErrCostCap
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", errors.New("llmbroker: bad request")
+		return Message{}, errors.New("llmbroker: bad request")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+b.key)
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return "", errors.New("llmbroker: request failed (details withheld)")
+		b.broken = true // request may have reached provider; stop on unknown cost
+		return Message{}, errors.New("llmbroker: request failed (details withheld)")
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(b.cfg.MaxReply)*4+4096))
 	if err != nil {
-		return "", errors.New("llmbroker: reading reply failed")
+		return Message{}, errors.New("llmbroker: reading reply failed")
 	}
 	if resp.StatusCode != http.StatusOK {
 		// No retry: a 429 or error stops this call. The body is not echoed.
-		return "", fmt.Errorf("llmbroker: provider returned status %d", resp.StatusCode)
+		return Message{}, fmt.Errorf("llmbroker: provider returned status %d", resp.StatusCode)
 	}
 	var cr chatResp
 	if json.Unmarshal(raw, &cr) != nil || len(cr.Choices) == 0 {
-		return "", errors.New("llmbroker: unexpected reply shape")
+		b.broken = true
+		return Message{}, errors.New("llmbroker: unexpected reply shape")
 	}
 	if cr.Usage == nil || cr.Usage.Cost == nil || *cr.Usage.Cost < 0 {
 		b.broken = true // fail closed: we cannot account for this or later calls
-		return "", errors.New("llmbroker: reply carried no usable cost; stopping further calls")
+		return Message{}, errors.New("llmbroker: reply carried no usable cost; stopping further calls")
 	}
 	b.spent += *cr.Usage.Cost
-	out := cr.Choices[0].Message.Content
-	if len(out) > b.cfg.MaxReply {
-		out = out[:b.cfg.MaxReply]
+	out := cr.Choices[0].Message
+	if native {
+		if err := b.validateReply(out, cr.Choices[0].FinishReason); err != nil {
+			return Message{}, err
+		}
+	} else if len(out.Content) > b.cfg.MaxReply {
+		out.Content = out.Content[:b.cfg.MaxReply]
 	}
 	return out, nil
 }
