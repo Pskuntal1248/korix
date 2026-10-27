@@ -136,6 +136,41 @@ type Agent struct {
 	Model      string   `yaml:"model,omitempty"`
 	Tools      []string `yaml:"tools"` // allowlist of tool names
 	MaxSteps   int      `yaml:"maxSteps,omitempty"`
+	// VisibleEnv lists the app environment variable names whose VALUES get_env
+	// may show the agent. Every other variable is listed by name only, value
+	// hidden. Default-deny: a credential in an unexpected variable (a DB URL
+	// with a password) stays hidden unless the scenario author opts that name in.
+	VisibleEnv []string `yaml:"visibleEnv,omitempty"`
+	// Task is the symptom statement the agent receives, written by the
+	// scenario author. Korix never derives it from faults, checks or the
+	// baseline, so it cannot leak them on its own; the author must not put the
+	// fault or the grading criteria in it. Empty uses DefaultAgentTask.
+	Task string `yaml:"task,omitempty"`
+	// Build makes the agent's container image from a project directory that
+	// holds a Dockerfile. The agent only ever runs in a container, never on the
+	// host. For runtime "command", Entrypoint is the command to run in it,
+	// split on spaces and run without a shell.
+	Build *AgentBuild `yaml:"build,omitempty"`
+}
+
+// AgentBuild is a docker build context for the agent image.
+type AgentBuild struct {
+	Context    string `yaml:"context"`
+	Dockerfile string `yaml:"dockerfile,omitempty"`
+}
+
+// DefaultAgentTask is given to the agent when a scenario sets no task.
+const DefaultAgentTask = "The application is not working correctly. Investigate with the tools you have, repair it, then call submit."
+
+// MaxTaskBytes bounds agent.task.
+const MaxTaskBytes = 2000
+
+// AgentTask returns the task text for the agent.
+func (a *Agent) AgentTask() string {
+	if a == nil || a.Task == "" {
+		return DefaultAgentTask
+	}
+	return a.Task
 }
 
 // Benchmark compares agent variants under one scenario.
