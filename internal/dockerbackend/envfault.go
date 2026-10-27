@@ -166,6 +166,9 @@ func (b *Backend) recreate(ctx context.Context, spec dockercli.RunSpec) (bool, e
 }
 
 func (b *Backend) publishedAddr(ctx context.Context) (string, error) {
+	if b.PortResolver != nil {
+		return b.PortResolver(ctx)
+	}
 	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(b.port)+"/tcp")
 	if err != nil {
 		return "", err
