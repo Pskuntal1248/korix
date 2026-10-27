@@ -1,7 +1,12 @@
-# Agent runtime contract (design only, nothing implemented)
+# Agent runtime contract
 
-Status: a design. No code exists for it, no agent has been run, and none of it
-has touched Docker. `korix run` refuses every mode that needs an agent.
+Current implementation: restricted stdin/stdout gateway serving get_env,
+set_env, submit and llm; separate network-none container; controller-held model
+key; native JSON tools/messages/call IDs; actual Python/LangGraph reference.
+The new native path is fake-provider/backend tested. Earlier scripted Docker
+plumbing was verified on the user's machine, not the new native/model path.
+Shell/files/restart tools and diagnosis grading are not implemented. Remaining
+sections describe the design rationale; see [Mode1 limits](incident-library.md).
 
 ## What SREGym does (read from its code, MIT)
 
