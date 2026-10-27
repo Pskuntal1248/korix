@@ -97,6 +97,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	if l == nil {
 		return nil, errors.New("a ledger is required")
 	}
+	if err := l.Err(); err != nil {
+		return nil, failure.New(failure.Environment, "evidence_write_failed", err)
+	}
 	res = &Result{Scenario: s.Metadata.Name, Mode: string(requestedMode), Scored: true}
 	if s.Mode != scenario.ModeResilience && a == nil {
 		return nil, errors.New("this mode needs an agent")
@@ -131,6 +134,16 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return
 		}
 		end("ok", "", "")
+		if lerr := l.Err(); lerr != nil {
+			res.Passed = false
+			res.Scored = false
+			if res.Reason == "" {
+				res.Class, res.Reason = failure.Environment, "evidence_write_failed"
+			}
+			if err == nil {
+				err = failure.New(failure.Environment, "evidence_write_failed", lerr)
+			}
+		}
 	}()
 
 	fail := func(c failure.Class, reason string, cause error) (*Result, error) {
@@ -320,6 +333,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 // means no extra limit beyond ctx.
 func phase(ctx context.Context, l *ledger.Ledger, name string, limit time.Duration, fn func(context.Context) error) error {
 	end := l.Start(name)
+	if err := l.Err(); err != nil {
+		return failure.New(failure.Environment, "evidence_write_failed", err)
+	}
 	c := ctx
 	if limit > 0 {
 		var cancel context.CancelFunc
@@ -336,6 +352,9 @@ func phase(ctx context.Context, l *ledger.Ledger, name string, limit time.Durati
 		return err
 	}
 	end("ok", "", "")
+	if err := l.Err(); err != nil {
+		return failure.New(failure.Environment, "evidence_write_failed", err)
+	}
 	return nil
 }
 
