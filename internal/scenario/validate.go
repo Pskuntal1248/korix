@@ -362,6 +362,9 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			if !safeRelPath(b.Context) {
 				add("agent.build.context", "must be a relative path inside the project (got %q)", b.Context)
 			}
+			if path.Clean(b.Context) == "." {
+				add("agent.build.context", "must be a subdirectory, not the project root: the agent can read its own image, so the project's other files (such as .env) must not be copied into it")
+			}
 			if b.Dockerfile != "" && !safeRelPath(b.Dockerfile) {
 				add("agent.build.dockerfile", "must be a relative path inside the build context (got %q)", b.Dockerfile)
 			}
