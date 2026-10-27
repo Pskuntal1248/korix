@@ -67,6 +67,9 @@ type Result struct {
 	FaultManifested *bool `json:"fault_manifested,omitempty"`
 	// Baseline is the verdict before fault injection.
 	Baseline *checks.Verdict `json:"baseline,omitempty"`
+	// FaultVerdict captures the independent application checks after injection,
+	// before any agent action. It is not a diagnosis verdict.
+	FaultVerdict *checks.Verdict `json:"fault_verdict,omitempty"`
 	// CleanupError is the teardown error, recorded next to (never in place
 	// of) the original Class and Reason. A cleanup failure makes the run
 	// unscored and not passed, but cannot erase an earlier failure.
@@ -206,6 +209,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			// One attempt per check: a sustain window on a broken app would
 			// retry until this phase's own deadline and look like a timeout.
 			v := checks.EvaluateOnce(c, b.CheckEnv(), s.Checks)
+			res.FaultVerdict = &v
 			if ie := infraErr(v); ie != nil {
 				return ie
 			}
