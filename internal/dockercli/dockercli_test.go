@@ -233,3 +233,38 @@ func TestRunArgsTmpfs(t *testing.T) {
 		}
 	}
 }
+
+func TestRunOwnedVolumesAndBudgetFlags(t *testing.T) {
+	s := RunSpec{Name: "test", Image: "test", Labels: Labels(rid, "app"), PIDs: 90, CPUs: "0.5", TmpfsMiB: 32, Tmpfs: []string{"/tmp"}, Volumes: []VolumeMount{{Name: "korix-" + rid + "-data", Target: "/data"}}}
+	args, e := RunArgs(s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	text := strings.Join(args, " ")
+	for _, want := range []string{"--pids-limit 90", "--cpus 0.5", "size=32m", "--mount type=volume,src=korix-" + rid + "-data,dst=/data"} {
+		if !strings.Contains(text, want) {
+			t.Fatal(text)
+		}
+	}
+	s.Volumes[0].Name = "other-data"
+	if _, e = RunArgs(s); e == nil {
+		t.Fatal("cross-run mount accepted")
+	}
+}
+func TestCleanupIncludesRunOwnedVolumes(t *testing.T) {
+	var calls []string
+	x := fakeExec(&calls, map[string]string{"volume ls": "v1\n"}, "")
+	removed, e := Cleanup(context.Background(), x, rid)
+	if e != nil || len(removed) != 1 || removed[0] != "volume v1" {
+		t.Fatal(removed, e)
+	}
+	left, e := Leftovers(context.Background(), x, rid)
+	if e != nil || len(left) != 1 || left[0] != "volume v1" {
+		t.Fatal(left, e)
+	}
+	for _, c := range calls {
+		if strings.HasPrefix(c, "volume ls") && !strings.Contains(c, "label=korix.run="+rid) {
+			t.Fatal(c)
+		}
+	}
+}
