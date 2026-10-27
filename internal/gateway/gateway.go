@@ -23,6 +23,7 @@ import (
 // Tool names the gateway can serve. A scenario's agent.tools allowlist selects
 // among them; anything else is refused.
 const (
+	ToolServiceLogs    = "service_logs"
 	ToolServiceStatus  = "service_status"
 	ToolRestartService = "restart_service"
 	ToolShell          = "shell"
@@ -41,7 +42,7 @@ const (
 )
 
 var known = map[string]bool{
-	ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
+	ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
 
@@ -196,7 +197,7 @@ func (p *Policy) Check(r Request) error {
 			return deny("llm input missing or over size limit")
 		}
 
-	case ToolServiceStatus, ToolRestartService:
+	case ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		if len(r.Args) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) {
 			return deny("service tool requires one declared service ID")
 		}
@@ -267,7 +268,7 @@ func RedactEnv(env map[string]string) map[string]string {
 // contents are never included, only their presence and size.
 func Audit(r Request) string {
 	switch r.Tool {
-	case ToolServiceStatus, ToolRestartService:
+	case ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		return r.Tool + " (service identity redacted)"
 	case ToolHTTPGet:
 		return "http_get (app-relative path redacted)"
