@@ -156,3 +156,8 @@ orchestration remains unsupported, not enabled by adding this field.
 Optional `workload: {checks: [id], samples: 3, interval: 1s}` selects hidden
 HTTP checks for baseline and post-repair samples. See [semantics and bounds](workload.md).
 This is stage measurement, not continuous traffic or general code correctness.
+
+Hidden HTTP checks additionally accept `jsonEquals: '<JSON>'` or
+`jsonRecords: {keys: [id], expected: '<object-array JSON>', allowAdditional: true}`.
+Choose one of these or bodyContains. See [independent structured data checks](independent-data-checks.md)
+for strict identities, precision, duplicates and evidence bounds.
