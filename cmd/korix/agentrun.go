@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/agenthost"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -39,24 +40,7 @@ var (
 // implementedTools are the gateway tools this build serves. A scenario that
 // lists any other tool is refused up front rather than run with a tool that
 // answers "not implemented" mid-run.
-var implementedTools = map[string]bool{"get_env": true, "set_env": true, "submit": true, "llm": true, "http_get": true}
-
-// agentSupport explains why a scenario cannot run with an agent in this build.
-func agentSupport(s *scenario.Scenario) error {
-	a := s.Agent
-	switch {
-	case a == nil:
-		return fmt.Errorf("%s mode needs an agent block", s.Mode)
-	case a.Runtime != "command" || a.Build == nil:
-		return fmt.Errorf("agents run only in a container here: use agent.runtime: command with agent.build (the agent never runs on the host)")
-	}
-	for _, t := range a.Tools {
-		if !implementedTools[t] {
-			return fmt.Errorf("agent tool %q is not implemented in this build (implemented: get_env, set_env, http_get, llm, submit)", t)
-		}
-	}
-	return nil
-}
+func agentSupport(s *scenario.Scenario) error { return admission.AgentSupport(s) }
 
 // newAgent builds the runner.Agent for a run: the tool gateway plus the
 // locked-down agent container on a private stdin/stdout channel. The returned
