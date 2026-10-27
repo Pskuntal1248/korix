@@ -20,7 +20,9 @@ import (
 
 // Real Docker + real native Python graph + local scripted provider. No external
 // model, user key or paid requests. Must not be called a model-quality test.
-func TestLiveNativeIncidentCLI(t *testing.T) {
+func TestLiveNativeIncidentCLI(t *testing.T)     { liveNative(t, false) }
+func TestLiveNativeMultiServiceCLI(t *testing.T) { liveNative(t, true) }
+func liveNative(t *testing.T, multiservice bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
 	}
@@ -50,7 +52,11 @@ func TestLiveNativeIncidentCLI(t *testing.T) {
 		}
 		args := "{}"
 		if hits == 0 || hits == 3 {
-			args = `{"path":"/"}`
+			path := "/"
+			if multiservice {
+				path = "/records"
+			}
+			args = fmt.Sprintf(`{"path":%q}`, path)
 		}
 		if hits == 2 {
 			args = `{"key":"APP_MODE","value":"ok"}`
@@ -73,7 +79,11 @@ func TestLiveNativeIncidentCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(root, "test/incident-library/scenario.yaml"))
+	fixture := "test/incident-library/scenario.yaml"
+	if multiservice {
+		fixture = "test/multiservice/scenario.yaml"
+	}
+	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +94,12 @@ func TestLiveNativeIncidentCLI(t *testing.T) {
 	os.WriteFile(scenarioPath, []byte(input), 0600)
 	outDir := filepath.Join(root, "korix-results", fmt.Sprintf("native-live-%d", time.Now().UnixNano()))
 	t.Logf("Evidence retained at %s", outDir)
-	code, stdout, stderr := do("run", "--project", root, "--out", outDir, scenarioPath)
+	args := []string{"run", "--project", root, "--out", outDir}
+	if multiservice {
+		args = append(args, "--runtime-policy", filepath.Join(root, "test/multiservice/runtime-policy.json"))
+	}
+	args = append(args, scenarioPath)
+	code, stdout, stderr := do(args...)
 	if code != 0 {
 		t.Fatalf("CLI exit%d\n%s\n%s", code, stdout, stderr)
 	}
@@ -108,6 +123,24 @@ func TestLiveNativeIncidentCLI(t *testing.T) {
 	for _, tool := range []string{"http_get", "get_env", "set_env", "submit"} {
 		if !strings.Contains(string(audit), tool) {
 			t.Errorf("missing%s", tool)
+		}
+	}
+	if multiservice {
+		// Fresh second deployment reseeds a NEW volume, not a re-used dirty dataset.
+		hits = 0
+		second := outDir + "-repeat"
+		for i, v := range args {
+			if v == outDir {
+				args[i] = second
+			}
+		}
+		code, stdout, stderr = do(args...)
+		if code != 0 {
+			t.Fatalf("fresh repeat exit%d\n%s\n%s", code, stdout, stderr)
+		}
+		raw, e := os.ReadFile(filepath.Join(second, "result.json"))
+		if e != nil || !strings.Contains(string(raw), `"passed": true`) {
+			t.Fatal("repeat evidence", e, string(raw))
 		}
 	}
 	// runner already checks scoped leftovers and fails scoring on cleanup errors.
