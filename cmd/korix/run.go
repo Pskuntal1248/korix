@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
@@ -59,78 +59,17 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 	if !ok {
 		return 1
 	}
-	// Resolve before any model key read or Docker side effect.
-	if _, _, err := s.ResolveIncident(); err != nil {
-		fmt.Fprintf(errw, "error: %v\n", err)
-		return 3
-	}
-	withAgent := (s.Mode == scenario.ModeCustomFault || s.Mode == scenario.ModeIncidentLibrary) && s.Agent != nil
-	if s.Mode != scenario.ModeResilience && !withAgent {
-		fmt.Fprintf(errw, "error: %s mode cannot run yet. Runnable: resilience (no agent) and custom_fault with an agent in a container.\n", s.Mode)
-		return 3
-	}
-	if withAgent {
-		if err := agentSupport(s); err != nil {
-			fmt.Fprintf(errw, "error: %v\n", err)
-			return 3
-		}
-	}
-	if err := s.CheckPaths(*project); err != nil {
-		fmt.Fprintf(errw, "%s: %v\n", fs.Arg(0), err)
-		return 1
-	}
-	var runtimePolicy application.Policy
-	var preparedGraph *application.ComposePlan
-	if s.App.Compose != nil {
-		if *policyFile == "" {
-			fmt.Fprintln(errw, "Compose needs --runtime-policy: explicit operator resource/build trust policy")
-			return 3
-		}
-		f, e := os.Open(*policyFile)
-		if e != nil {
-			fmt.Fprintln(errw, e)
-			return 3
-		}
-		dec := json.NewDecoder(io.LimitReader(f, 65537))
-		dec.DisallowUnknownFields()
-		e = dec.Decode(&runtimePolicy)
-		var extra any
-		if e == nil && dec.Decode(&extra) != io.EOF {
-			e = fmt.Errorf("one policy document required")
-		}
-		f.Close()
-		if e != nil {
-			fmt.Fprintln(errw, e)
-			return 3
-		}
-		prepared, e := graphbackend.Prepare(*project, s.App.Compose.File, runtimePolicy)
-		if e != nil {
-			fmt.Fprintln(errw, e)
-			return 3
-		}
-		preparedGraph = &prepared
-		ids := map[string]bool{}
-		for _, svc := range prepared.Application.Services {
-			ids[svc.ID] = true
-		}
-		for _, c := range s.Checks {
-			if c.Target != "" && !ids[c.Target] {
-				fmt.Fprintln(errw, "hidden check target missing from graph")
-				return 3
-			}
-		}
-		resolved, _, e := s.ResolveIncident()
-		if e != nil {
-			fmt.Fprintln(errw, e)
-			return 3
-		}
-		for _, f := range resolved.Faults {
-			if !ids[f.Target] || f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env" {
-				fmt.Fprintln(errw, "graph fault target/type unsupported")
-				return 3
-			}
-		}
 
+	admitted, e := admission.Compile(s, *project, *policyFile)
+	if e != nil {
+		fmt.Fprintln(errw, e)
+		return 3
+	}
+	withAgent := s.Mode != scenario.ModeResilience
+	runtimePolicy := admitted.Policy
+	preparedGraph := admitted.Graph
+	if preparedGraph != nil {
+		prepared := *preparedGraph
 		// Include imported build contexts in private artifact exclusion BEFORE mkdir/key reads.
 		for _, svc := range prepared.Application.Services {
 			if svc.Build != nil {
