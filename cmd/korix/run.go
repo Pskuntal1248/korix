@@ -53,7 +53,12 @@ func runCmd(args []string, out, errw io.Writer) int {
 	if !ok {
 		return 1
 	}
-	withAgent := s.Mode == scenario.ModeCustomFault && s.Agent != nil
+	// Resolve before any model key read or Docker side effect.
+	if _, _, err := s.ResolveIncident(); err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return 3
+	}
+	withAgent := (s.Mode == scenario.ModeCustomFault || s.Mode == scenario.ModeIncidentLibrary) && s.Agent != nil
 	if s.Mode != scenario.ModeResilience && !withAgent {
 		fmt.Fprintf(errw, "error: %s mode cannot run yet. Runnable: resilience (no agent) and custom_fault with an agent in a container.\n", s.Mode)
 		return 3
@@ -73,7 +78,11 @@ func runCmd(args []string, out, errw io.Writer) int {
 	if dir == "" {
 		dir = filepath.Join("korix-results", runID)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := checkOutputIsolation(s, *project, dir); err != nil {
+		fmt.Fprintf(errw, "error: %v\n", err)
+		return 3
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(errw, "error: %v\n", err)
 		return 3
 	}
@@ -99,6 +108,16 @@ func runCmd(args []string, out, errw io.Writer) int {
 		be, ag = ab, a
 	} else {
 		be = newBackend(runID, *project)
+	}
+	if _, recipe, err := s.ResolveIncident(); err == nil && recipe != nil {
+		manifest, _ := json.MarshalIndent(struct {
+			Recipe  *scenario.IncidentRecipe `json:"recipe"`
+			Binding *scenario.Incident       `json:"binding"`
+		}{recipe, s.Incident}, "", "  ")
+		if err := os.WriteFile(filepath.Join(dir, "incident-manifest.json"), append(manifest, '\n'), 0600); err != nil {
+			fmt.Fprintf(errw, "error: %v\n", err)
+			return 3
+		}
 	}
 	res, runErr := runner.Run(ctx, s, be, ag, l)
 	if res == nil {
