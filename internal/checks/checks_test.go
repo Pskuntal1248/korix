@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -209,5 +210,39 @@ func TestHiddenOracleDoesNotFollowExternalRedirect(t *testing.T) {
 	r := Once(context.Background(), &Env{BaseURL: app.URL}, scenario.Check{ID: "hidden", Type: scenario.CheckHTTP, Path: "/"})
 	if r.Passed || hits != 0 {
 		t.Fatal(r, hits)
+	}
+}
+
+func TestIndependentJSONDataChecksCannotPassOnSubstringAlone(t *testing.T) {
+	body := `[{"id":1,"value":"seed-v1"},{"id":2,"value":"changed"}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+	defer srv.Close()
+	env := &Env{BaseURL: srv.URL}
+	expected := `[{"id":1,"value":"seed-v1"},{"id":2,"value":"second"}]`
+	c := scenario.Check{ID: "data", Type: scenario.CheckHTTP, Path: "/", JSONRecords: &scenario.JSONRecords{Keys: []string{"id"}, Expected: expected}}
+	if r := Once(context.Background(), env, c); r.Passed || r.Reason != "records_mismatch" || strings.Contains(r.Detail, "second") {
+		t.Fatal(r)
+	}
+	body = expected
+	if r := Once(context.Background(), env, c); !r.Passed {
+		t.Fatal(r)
+	}
+	c.JSONRecords = nil
+	c.JSONEquals = `{"count":2}`
+	body = `{"count":2.0}`
+	if r := Once(context.Background(), env, c); !r.Passed {
+		t.Fatal(r)
+	}
+	body = `{"count":2,"count":2}`
+	if r := Once(context.Background(), env, c); r.Passed {
+		t.Fatal(r)
+	}
+}
+func TestOversizedBodyNeverPassesTruncatedPrefix(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "seed"+strings.Repeat("x", 1<<20)) }))
+	defer srv.Close()
+	r := Once(context.Background(), &Env{BaseURL: srv.URL}, scenario.Check{ID: "data", Type: scenario.CheckHTTP, Path: "/", Body: "seed"})
+	if r.Passed || r.Reason != "body_oversized" {
+		t.Fatal(r)
 	}
 }
