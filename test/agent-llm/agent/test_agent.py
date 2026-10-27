@@ -46,4 +46,22 @@ class RestartGraphTests(unittest.TestCase):
         self.assertTrue(state["submitted"])
         self.assertEqual(seen,["llm","restart_app","llm","submit"])
 
+class DependencyGraphTests(unittest.TestCase):
+    def test_native_dependency_status_restart_without_config_reset(self):
+        seen = []
+        def fake(name, args=None):
+            seen.append((name,args))
+            if name == "llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                names=["service_status","restart_service","submit"]
+                return json.dumps({"role":"assistant","tool_calls":[{"id":str(n),"type":"function","function":{"name":names[n],"arguments":json.dumps({"service":"db"} if n<2 else {})}}]})
+            return "stopped" if name=="service_status" else "running"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="API operations fail; permitted service db")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual([x[0] for x in seen],["llm","service_status","llm","restart_service","llm","submit"])
+        self.assertEqual(seen[1][1],{"service":"db"})
+        self.assertEqual(seen[3][1],{"service":"db"})
+
 if __name__ == "__main__": unittest.main()
