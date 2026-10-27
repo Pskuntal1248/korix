@@ -473,3 +473,78 @@ func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphProcessFaultAndRestartUseSameServiceStateAndPreserveVolumes(t *testing.T) {
+	r, s := fixture(t, model)
+	running := true
+	events := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(_ context.Context, a ...string) (string, error) {
+		events = append(events, strings.Join(a, " "))
+		switch a[0] {
+		case "kill":
+			running = false
+		case "start":
+			running = true
+		case "inspect":
+			if strings.Contains(a[1], "-api") {
+				return fmt.Sprintf(`[{"State":{"Running":%v}}]`, running), nil
+			}
+			return `[{"State":{"Running":true}}]`, nil
+		case "port":
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	events = nil
+	inj, e := b.Inject(context.Background(), scenario.Fault{ID: "f", Target: "api", Type: scenario.FaultProcessKill, Params: map[string]string{"mode": "crash"}})
+	if e != nil || !inj.Applied || running {
+		t.Fatal(inj, e)
+	}
+	if _, e = b.RestartApp(context.Background()); e != nil || !running {
+		t.Fatal(e)
+	}
+	for _, line := range events {
+		if strings.HasPrefix(line, "rm ") || strings.HasPrefix(line, "volume ") || strings.Contains(line, "-db") {
+			t.Fatal("unrelated service/data mutation", line)
+		}
+	}
+}
+func TestStoppedConfigGraphManifestationNotInfrastructureError(t *testing.T) {
+	r, s := fixture(t, model)
+	running := true
+	fault := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(_ context.Context, a ...string) (string, error) {
+		line := strings.Join(a, " ")
+		if a[0] == "run" && strings.Contains(line, "APP_MODE=broken") {
+			fault = true
+			running = false
+		}
+		if a[0] == "port" {
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		if a[0] == "inspect" {
+			value := "ok"
+			if fault {
+				value = "broken"
+			}
+			return fmt.Sprintf(`[{"State":{"Running":%v},"Config":{"Env":[%q]}}]`, running, "APP_MODE="+value), nil
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	inj, e := b.Inject(context.Background(), scenario.Fault{ID: "f", Target: "api", Type: scenario.FaultConfigFailure, Params: map[string]string{"key": "APP_MODE", "value": "broken"}})
+	if e != nil || !inj.Applied || running {
+		t.Fatal(inj, e)
+	}
+}
