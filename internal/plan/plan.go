@@ -57,7 +57,11 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		s.App.Health.Path, len(s.Checks)), s.App.Health.Within.Duration)
 
 	if s.Mode == scenario.ModeIncidentLibrary {
-		add(PhaseInject, fmt.Sprintf("inject incident %q from the library", s.Incident.ID), 0)
+		resolved, recipe, err := s.ResolveIncident()
+		if err != nil {
+			return nil, err
+		}
+		add(PhaseInject, fmt.Sprintf("inject authored incident %q v%s: %s", recipe.ID, recipe.Version, resolved.Faults[0].Describe()), 0)
 	} else {
 		for _, f := range s.FaultsInOrder() {
 			add(PhaseInject, fmt.Sprintf("inject %s at +%s", f.Describe(), f.At.Duration), 0)
@@ -68,7 +72,11 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		add(PhaseManifest, "record whether any check fails after the confirmed injection (no effect is a valid finding)", ManifestLimit(s))
 	} else {
 		action := "confirm the fault had an effect: at least one check must fail before the agent starts"
-		if exp := s.ExpectedFailures(); len(exp) > 0 {
+		symptomScenario := s
+		if resolved, _, err := s.ResolveIncident(); err == nil {
+			symptomScenario = resolved
+		}
+		if exp := symptomScenario.ExpectedFailures(); len(exp) > 0 {
 			action = fmt.Sprintf("confirm the expected symptom: check(s) [%s] must fail before the agent starts", strings.Join(exp, ", "))
 		}
 		add(PhaseManifest, action, ManifestLimit(s))
