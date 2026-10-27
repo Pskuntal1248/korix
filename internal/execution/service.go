@@ -3,6 +3,7 @@
 package execution
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"os"
 	"path/filepath"
@@ -81,7 +84,7 @@ func (s *Service) Start(experiment, key string, fn Execute) (runstore.Record, er
 		return runstore.Record{}, e
 	}
 	id := "run-" + hex.EncodeToString(buf)
-	if e := s.Store.Create(runstore.Record{ID: id, Experiment: experiment, RequestKey: key, MissingEvidence: []string{"full source/image/dataset fingerprint", "complete tool-output capture", "provider cost evidence unless present in result"}}); e != nil {
+	if e := s.Store.Create(runstore.Record{ID: id, Experiment: experiment, RequestKey: key, MissingEvidence: []string{"full source/image/dataset fingerprint", "complete tool-output capture", "provider cost evidence absent for runs without model_usage; reported cost is not an invoice"}}); e != nil {
 		return runstore.Record{}, e
 	}
 	if _, e := s.Store.Append(id, "run.accepted", nil); e != nil {
@@ -246,5 +249,39 @@ func ResultFile(dir string) (json.RawMessage, error) {
 	if !json.Valid(b) {
 		return nil, fmt.Errorf("engine result is invalid JSON")
 	}
-	return b, nil
+	var result map[string]json.RawMessage
+	if e = json.Unmarshal(b, &result); e != nil || result == nil {
+		return nil, errors.New("engine result must be object")
+	}
+	if usage, e := os.ReadFile(filepath.Join(dir, "model-usage.json")); e == nil {
+		var u llmbroker.Usage
+		if e = json.Unmarshal(usage, &u); e != nil {
+			return nil, e
+		}
+		result["model_usage"], _ = json.Marshal(u)
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	if f, e := os.Open(filepath.Join(dir, "tool-actions.jsonl")); e == nil {
+		defer f.Close()
+		actions := []gateway.Action{}
+		scan := bufio.NewScanner(f)
+		for scan.Scan() {
+			var a gateway.Action
+			if e = json.Unmarshal(scan.Bytes(), &a); e != nil {
+				return nil, e
+			}
+			actions = append(actions, a)
+			if len(actions) > 10000 {
+				return nil, errors.New("action evidence exceeds limit")
+			}
+		}
+		if e = scan.Err(); e != nil {
+			return nil, e
+		}
+		result["tool_actions"], _ = json.Marshal(actions)
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	return json.Marshal(result)
 }
