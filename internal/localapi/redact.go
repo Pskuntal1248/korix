@@ -59,7 +59,7 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 				for i, r := range v.Results {
 					reason := r.Reason
 					switch reason {
-					case "", "http_status", "body_mismatch", "unreachable", "infra_error", "app_not_running", "command_failed", "sustain_failed", "unsupported_check":
+					case "", "bad_request", "wrong_status", "no_exec", "nonzero_exit", "unknown_check", "sustain_not_reached", "http_status", "body_mismatch", "unreachable", "infra_error", "app_not_running", "command_failed", "sustain_failed", "unsupported_check":
 					default:
 						reason = "withheld"
 					}
