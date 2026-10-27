@@ -1,0 +1,215 @@
+package llmbroker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+type FunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+type ToolCall struct {
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function FunctionCall `json:"function"`
+}
+type Message struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Refusal    string     `json:"refusal,omitempty"`
+}
+type Tool struct {
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+type ToolFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+func (b *Broker) nativeTools() []Tool {
+	var out []Tool
+	for _, n := range b.cfg.ToolNames {
+		props := map[string]any{}
+		required := []string{}
+		desc := ""
+		switch n {
+		case "get_env":
+			desc = "Read the app configuration fields visible to this agent."
+		case "set_env":
+			desc = "Change one app environment variable; recreates app and discards previous filesystem edits."
+			props["key"] = map[string]any{"type": "string"}
+			props["value"] = map[string]any{"type": "string"}
+			required = []string{"key", "value"}
+		case "submit":
+			desc = "End repair and request independent grading."
+		default:
+			continue
+		}
+		out = append(out, Tool{"function", ToolFunction{n, desc, map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}}})
+	}
+	return out
+}
+func (b *Broker) validCall(c ToolCall) error {
+	allowed := false
+	for _, t := range b.nativeTools() {
+		allowed = allowed || t.Function.Name == c.Function.Name
+	}
+	if !allowed || c.ID == "" || len(c.ID) > 128 || c.Type != "function" || len(c.Function.Arguments) > 8192 {
+		return errors.New("llmbroker: invalid native tool call")
+	}
+	var rawArgs map[string]json.RawMessage
+	if json.Unmarshal([]byte(c.Function.Arguments), &rawArgs) != nil {
+		return errors.New("llmbroker: invalid arguments")
+	}
+	for _, v := range rawArgs {
+		if string(v) == "null" {
+			return errors.New("llmbroker: null argument")
+		}
+	}
+	var a map[string]string
+	if err := strictJSON(c.Function.Arguments); err != nil {
+		return err
+	}
+	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
+		return errors.New("llmbroker: invalid native arguments")
+	}
+	if c.Function.Name == "set_env" {
+		if len(a) != 2 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
+			return errors.New("llmbroker: invalid set_env arguments")
+		}
+	} else if len(a) != 0 {
+		return errors.New("llmbroker: unexpected native arguments")
+	}
+	return nil
+}
+func (b *Broker) validateReply(m Message, finish string) error {
+	if m.Refusal != "" || finish != "tool_calls" || len(m.ToolCalls) != 1 {
+		return errors.New("llmbroker: expected one complete tool call; refusal, text, parallel or truncated reply refused")
+	}
+	return b.validCall(m.ToolCalls[0])
+}
+
+// CompleteNative carries bounded native chat history. Tools/model/endpoint are
+// controller-fixed; no agent-provided schemas or routing settings are accepted.
+func (b *Broker) CompleteNative(ctx context.Context, raw string) (string, error) {
+	if len(raw) > 32<<10 {
+		return "", errors.New("llmbroker: native history too large")
+	}
+	if err := strictJSON(raw); err != nil {
+		return "", err
+	}
+	var ms []Message
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&ms) != nil || len(ms) == 0 || len(ms) > 32 || ms[0].Role != "user" || len(b.nativeTools()) == 0 {
+		return "", errors.New("llmbroker: invalid native history")
+	}
+	pending := ""
+	seen := map[string]bool{}
+	for i, m := range ms {
+		if len(m.Content) > 16<<10 || m.Refusal != "" {
+			return "", errors.New("llmbroker: invalid native message")
+		}
+		switch m.Role {
+		case "user":
+			if i != 0 || len(m.ToolCalls) > 0 || m.ToolCallID != "" {
+				return "", errors.New("llmbroker: only initial task user message accepted")
+			}
+		case "assistant":
+			if i == 0 || ms[i-1].Role == "assistant" || pending != "" || len(m.ToolCalls) != 1 || m.ToolCallID != "" {
+				return "", errors.New("llmbroker: invalid assistant history")
+			}
+			c := m.ToolCalls[0]
+			if err := b.validCall(c); err != nil {
+				return "", err
+			}
+			if seen[c.ID] {
+				return "", errors.New("llmbroker: duplicate call ID")
+			}
+			seen[c.ID] = true
+			pending = c.ID
+		case "tool":
+			if pending == "" || m.ToolCallID != pending || len(m.ToolCalls) > 0 {
+				return "", errors.New("llmbroker: mismatched tool result")
+			}
+			pending = ""
+		default:
+			return "", errors.New("llmbroker: unsupported message role")
+		}
+	}
+	if pending != "" {
+		return "", errors.New("llmbroker: missing tool result")
+	}
+	out, err := b.complete(ctx, ms, true)
+	if err != nil {
+		return "", err
+	}
+	if seen[out.ToolCalls[0].ID] {
+		return "", errors.New("llmbroker: provider reused call ID")
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "", fmt.Errorf("llmbroker: encoding native reply failed")
+	}
+	return string(encoded), nil
+}
+
+// Reject duplicate object fields and trailing values before typed decoding.
+// null is valid for assistant content only, never for function arguments.
+func strictJSON(raw string) error {
+	d := json.NewDecoder(strings.NewReader(raw))
+	var walk func() error
+	walk = func() error {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if delim, ok := tok.(json.Delim); ok {
+			switch delim {
+			case '{':
+				seen := map[string]bool{}
+				for d.More() {
+					key, e := d.Token()
+					if e != nil {
+						return e
+					}
+					k, ok := key.(string)
+					if !ok || seen[k] {
+						return errors.New("llmbroker: duplicate JSON field")
+					}
+					seen[k] = true
+					if e = walk(); e != nil {
+						return e
+					}
+				}
+			case '[':
+				for d.More() {
+					if e := walk(); e != nil {
+						return e
+					}
+				}
+			default:
+				return errors.New("llmbroker: malformed JSON")
+			}
+			_, err = d.Token()
+			return err
+		}
+		return nil
+	}
+	if err := walk(); err != nil {
+		return errors.New("llmbroker: invalid JSON")
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("llmbroker: trailing JSON")
+	}
+	return nil
+}
