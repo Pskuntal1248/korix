@@ -63,6 +63,7 @@ type pipeProc struct {
 
 func (p *pipeProc) Stdin() io.WriteCloser { return p.in }
 func (p *pipeProc) Stdout() io.Reader     { return p.out }
+func (p *pipeProc) Kill()                 { p.once.Do(func() { p.agentW.Close(); close(p.done) }) }
 func (p *pipeProc) Wait() error           { <-p.done; return nil }
 func (p *pipeProc) ExitCode() int         { return 0 }
 func (p *pipeProc) Stderr() string        { return "" }
