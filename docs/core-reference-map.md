@@ -58,3 +58,18 @@ repair. Continuous traffic and allowed disruption windows need their own
 workload contract; polling while an allowed app recreation is in flight can
 misattribute transient downtime. Do not label periodic probes a load generator,
 or hidden HTTP checks proof of generic source-code correctness.
+
+## Bounded stage workload
+
+[Workload contract](workload.md) selects1..4 existing hidden HTTP checks and2..10 sequential
+samples with1..5s spacing (at most20s spacing total). It runs after baseline
+correctness and after final repair checks, inside those phase deadlines. Every
+sample must pass. Baseline workload failure is unscored environment/setup;
+post-repair failure is an app failure. Results retain bounded sample verdicts,
+counts, failures and elapsed time. The client refuses redirects and caller
+origins and refreshes the run app address every sample. Requests have2s bounds.
+No workload is concurrent with fault injection or agent mutations: allowed
+recreation downtime therefore cannot be called a preservation violation by
+this measurement. No continuous availability, stress/throughput, distributed
+telemetry or SREGym workload parity claim follows. GET endpoints must be safe
+and synthetic. Failed requests remain evidence, not a load-generator crash.
