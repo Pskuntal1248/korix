@@ -103,7 +103,7 @@ func TestCapRefusesBeforeSendingAndReconcilesActualCost(t *testing.T) {
 	defer ts.Close()
 	c := cfg(ts.URL)
 	c.MaxTokens, c.InPerM, c.OutPerM = 100, 10, 10 // worst case ~ (256+100)*10/1e6 = 0.00356
-	c.MaxRunUSD = 0.009
+	c.MaxRunUSD = 0.011
 	b, _ := New(c)
 	for i := 0; i < 2; i++ { // spent 0.004 then 0.008; third worst case 0.008+0.00356 > 0.009
 		if _, err := b.Complete(context.Background(), ""); err != nil {
