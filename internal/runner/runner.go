@@ -243,6 +243,12 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		if errors.Is(e, context.Canceled) {
 			return fail(failure.Environment, "run_cancelled", e)
 		}
+		// An agent host may attribute its own failures (for example a gateway
+		// that could not start is the environment, not the agent).
+		var fe *failure.Error
+		if errors.As(e, &fe) {
+			return fail(fe.Class, fe.Reason, e)
+		}
 		return fail(failure.Agent, "agent_error", e)
 	}
 
