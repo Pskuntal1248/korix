@@ -27,6 +27,7 @@ type Backend struct {
 	primary             *dockerbackend.Backend
 	services            map[string]*dockerbackend.Backend
 	order               []string
+	readiness           map[string]*scenario.Scenario
 }
 
 func NewOS(id, root string, p application.Policy) *Backend {
@@ -123,6 +124,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	// No mutation until whole-graph policy/path checks succeeded.
 	b.Prepared = &plan
 	b.services = map[string]*dockerbackend.Backend{}
+	b.readiness = map[string]*scenario.Scenario{}
 	b.order = nil
 	control := "korix-control-" + b.RunID
 	controlArgs, e := dockercli.NetworkCreateArgs(b.RunID, control)
@@ -184,6 +186,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		} else {
 			local.App.Health = s.App.Health
 		}
+		b.readiness[id] = &local
 		b.services[id] = be
 		b.order = append(b.order, id)
 		if id == primary {
@@ -215,7 +218,16 @@ func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection,
 	if be == nil {
 		return runner.Injection{}, errors.New("unknown service")
 	}
-	return be.Inject(c, f)
+	inj, e := be.Inject(c, f)
+	if e != nil {
+		return inj, e
+	}
+	if inj.Applied && f.Type == scenario.FaultConfigFailure {
+		if e = be.WaitHealthy(c, b.readiness[f.Target]); e != nil {
+			return inj, fmt.Errorf("service %s post-recreation readiness: %w", f.Target, e)
+		}
+	}
+	return inj, nil
 }
 func (b *Backend) CheckEnv() *checks.Env {
 	if b.primary == nil {
@@ -243,7 +255,19 @@ func (b *Backend) SetEnv(c context.Context, k, v string) (string, error) {
 	if b.primary == nil {
 		return "", errors.New("not set up")
 	}
-	return b.primary.SetEnv(c, k, v)
+	note, e := b.primary.SetEnv(c, k, v)
+	if e != nil {
+		return "", e
+	}
+	for id, be := range b.services {
+		if be == b.primary {
+			if e = be.WaitHealthy(c, b.readiness[id]); e != nil {
+				return "", fmt.Errorf("service %s post-repair readiness: %w", id, e)
+			}
+			break
+		}
+	}
+	return note, nil
 }
 func (b *Backend) HTTPGet(c context.Context, p string) (string, error) {
 	if b.primary == nil {
