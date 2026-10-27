@@ -194,6 +194,10 @@ func (p *Policy) Check(r Request) error {
 			return deny("llm input missing or over size limit")
 		}
 
+	case ToolGetEnv, ToolRestartApp, ToolSubmit:
+		if len(r.Args) != 0 {
+			return deny("tool accepts no arguments")
+		}
 	case ToolSetEnv:
 		k := r.Args["key"]
 		if k == "" || strings.ContainsAny(k, "=\x00") || strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
