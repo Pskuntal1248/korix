@@ -34,6 +34,7 @@ func newFakeProc() *fakeProc {
 }
 func (p *fakeProc) Stdin() io.WriteCloser { return p.ctlIn }
 func (p *fakeProc) Stdout() io.Reader     { return p.ctlOut }
+func (p *fakeProc) Kill()                 { p.kill() }
 func (p *fakeProc) Wait() error           { <-p.done; return nil }
 func (p *fakeProc) ExitCode() int         { return 0 }
 func (p *fakeProc) Stderr() string        { return p.stderr }
