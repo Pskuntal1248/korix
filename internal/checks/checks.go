@@ -45,6 +45,7 @@ type Verdict struct {
 
 // Env is what a check needs from the running app.
 type Env struct {
+	Resolve func(string) (*Env, error) // declared run-owned services only; never a URL or host
 	// BaseURL is the app's address as seen by the controller, not the agent.
 	BaseURL string
 	// Exec runs a command inside the target service. May be nil when no
@@ -66,7 +67,7 @@ func (e *Env) client() *http.Client {
 	if e.Client != nil {
 		return e.Client
 	}
-	return &http.Client{Timeout: 5 * time.Second}
+	return &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 func (e *Env) poll() time.Duration {
@@ -95,6 +96,21 @@ func weight(c scenario.Check) float64 {
 }
 
 func attempt(ctx context.Context, env *Env, c scenario.Check) (reason, detail string) {
+	if env == nil {
+		return ReasonInfra, "check environment missing"
+	}
+	if c.Target != "" {
+		if env.Resolve != nil {
+			selected, e := env.Resolve(c.Target)
+			if e != nil || selected == nil {
+				return ReasonInfra, "declared check target unavailable"
+			}
+			env = selected
+		} else if c.Target != "app" {
+			return ReasonInfra, "check target unsupported"
+		}
+	}
+
 	if env.Stopped != nil {
 		msg, stopped, err := env.Stopped(ctx)
 		if err != nil {
