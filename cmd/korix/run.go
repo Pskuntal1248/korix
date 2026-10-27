@@ -28,9 +28,9 @@ var newBackend = func(runID, projectDir string) runner.Backend {
 
 func newRunID() string { return fmt.Sprintf("run-%d", time.Now().UnixNano()) }
 
-// runCmd runs a scenario. Only resilience mode is available: it needs no
-// agent. The other modes need an agent runtime, which does not exist yet, and
-// are refused explicitly instead of being run without an agent.
+// runCmd runs supported resilience, custom fault or incident scenarios through
+// the shared engine. Comparison expands fresh cases via compareCmd; unsupported
+// runtime/fault/tool combinations are refused, never silently downgraded.
 //
 // Exit codes: 0 the configured checks passed at grading; 1 they did not (an
 // app result); 3 the run could not be scored (environment failure or a Korix
