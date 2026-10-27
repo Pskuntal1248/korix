@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/Pskuntal1248/korix/internal/localapi"
 	"github.com/Pskuntal1248/korix/internal/plan"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
@@ -27,6 +28,9 @@ Usage:
   korix plan [--json] <scenario.yaml>   show the steps a run would take
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix incidents                     list authored recipes and compatibility
+  korix api-contract                  actual local route contract and examples
+  korix serve --config FILE --history DIR --token-file FILE
+                                        owner-local API, no public hosting
   korix version
 
   korix run [--project DIR] [--out DIR] <scenario.yaml>
@@ -41,6 +45,15 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "serve":
+		return serveCmd(args[1:], out, errw)
+	case "api-contract":
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if e := enc.Encode(localapi.Contract()); e != nil {
+			return 3
+		}
+		return 0
 	case "prepare":
 		return prepareCmd(args[1:], out, errw)
 	case "incidents":
