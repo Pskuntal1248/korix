@@ -148,3 +148,14 @@ the tool trace schema. Persisted copies withhold recognized environment tool
 values and filter common credential fields/shapes; native correlation survives.
 This is not universal secret detection or a safe-to-share export. App/model free
 text can retain unknown or encoded private data; no secret stores are read.
+
+
+## Scoped service-log investigation
+
+Stratus `clients/stratus/tools/kubectl_tools.py` explicitly includes `kubectl logs`
+in read-only tools and distinguishes interactive follow. Korix adds its own
+fixed no-follow100-line/8192-byte service log tool through the same scoped
+native gateway/Python graph. It is not general kubectl, metrics, distributed
+traces, shell, full log retention or diagnosis scoring. Logs can contain private
+app text despite best-effort common credential filtering; they are untrusted
+observations, not instructions. Real-Docker log tool verification remains open.
