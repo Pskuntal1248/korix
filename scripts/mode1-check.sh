@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# One explicit check entry point. Never reads .env or a provider key.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+mode=${1:---local}
+if [[ "$mode" != --local && "$mode" != --docker ]]; then
+  echo 'Usage: bash scripts/mode1-check.sh [--local|--docker]' >&2
+  exit 2
+fi
+if [[ -z "${KORIX_NATIVE_PYTHON:-}" || ! -x "$KORIX_NATIVE_PYTHON" ]]; then
+  echo 'Set KORIX_NATIVE_PYTHON to your Python with test/agent-llm/agent/requirements.txt installed.' >&2
+  echo 'No packages are installed automatically by this script.' >&2
+  exit 2
+fi
+"$KORIX_NATIVE_PYTHON" -c 'import langgraph, langchain_core' || exit 2
+make check
+(
+  cd test/agent-llm/agent
+  "$KORIX_NATIVE_PYTHON" -m unittest -v
+)
+go test -race -count=1 -v ./cmd/korix -run '^TestNativeLangGraph.*FakeProviderAndBackend$'
+go test -tags dockerlive ./cmd/korix -run '^$'
+./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/seed-scenario.yaml
+./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/process-scenario.yaml
+./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/dependency-scenario.yaml
+if [[ "$mode" == --docker ]]; then
+  echo 'Real-Docker synthetic mode1 gates: builds public images/packages and creates labeled test resources.'
+  echo 'No external model/provider key is used. This is not a model-intelligence test.'
+  docker info >/dev/null
+  go test -tags dockerlive -count=1 -v ./cmd/korix -run '^TestLiveNative(Incident|MultiService|ExplicitSeed|ProcessDataPreservation|DependencyDataRecovery)CLI$'
+  echo 'PASS: the selected synthetic real-Docker mode1 gates completed.'
+else
+  echo 'PASS: local contracts/native Python/fake-backend checks completed; real Docker NOT executed.'
+fi
+printf '%s\n' 'Neither outcome establishes full SREGym parity, arbitrary app import, live model competence or complete data/transaction correctness.'
