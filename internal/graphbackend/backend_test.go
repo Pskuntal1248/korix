@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -298,5 +299,54 @@ func TestRecreationReadinessBarrierBeforePreservation(t *testing.T) {
 	}
 	if _, e = b.SetEnv(ctx, "APP_MODE", "ok"); e != nil || !ready.Load() {
 		t.Fatal("repair returned before readiness", e)
+	}
+}
+func TestUnknownHiddenCheckOrFaultTargetRejectedBeforeDocker(t *testing.T) {
+	for _, fault := range []bool{false, true} {
+		r, s := fixture(t, model)
+		s.Checks = []scenario.Check{{ID: "data", Type: scenario.CheckHTTP, Target: "outside", Path: "/"}}
+		if fault {
+			s.Checks = nil
+			s.Faults = []scenario.Fault{{ID: "f", Target: "outside", Type: scenario.FaultConfigFailure, Params: map[string]string{"key": "MODE", "value": "bad"}}}
+		}
+		calls := 0
+		b := NewOS("run-12345678", r, pol())
+		b.Exec = func(context.Context, ...string) (string, error) { calls++; return "", nil }
+		if e := b.Setup(context.Background(), s); e == nil || calls != 0 {
+			t.Fatal(e, calls)
+		}
+	}
+}
+func TestIndependentGraphServiceOracle(t *testing.T) {
+	r, s := fixture(t, model)
+	var dbHits int
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer api.Close()
+	db := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { dbHits++; w.Write([]byte("durable-seed")) }))
+	defer db.Close()
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if args[0] == "port" {
+			if strings.Contains(args[1], "-db") {
+				return strings.TrimPrefix(db.URL, "http://"), nil
+			}
+			return strings.TrimPrefix(api.URL, "http://"), nil
+		}
+		if args[0] == "inspect" {
+			return `[{"State":{"Running":true}}]`, nil
+		}
+		return "", nil
+	}
+	s.Checks = []scenario.Check{{ID: "data", Target: "db", Type: scenario.CheckHTTP, Path: "/preserved", Body: "durable-seed"}}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	before := dbHits
+	v := checks.Evaluate(context.Background(), b.CheckEnv(), s.Checks)
+	if !v.Passed || dbHits != before+1 {
+		t.Fatal(v, dbHits, before)
+	}
+	if _, e := b.CheckEnv().Resolve("outside"); e == nil {
+		t.Fatal("unknown service reachable")
 	}
 }
