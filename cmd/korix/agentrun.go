@@ -80,7 +80,11 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 	for _, k := range s.Agent.VisibleEnv {
 		visible[k] = true
 	}
-	srv := &gateway.Server{Record: func(a gateway.Action) error {
+	allowedServices := map[string]bool{}
+	for _, id := range s.Agent.AllowedServices {
+		allowedServices[id] = true
+	}
+	srv := &gateway.Server{AllowedServices: allowedServices, Record: func(a gateway.Action) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if evidenceErr != nil {
