@@ -48,7 +48,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
