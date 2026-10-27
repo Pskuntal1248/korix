@@ -48,6 +48,7 @@ type Server struct {
 	mu        sync.Mutex // one call at a time: a set_env recreate must not interleave
 	submitted bool
 	closed    bool
+	calls     int
 	once      sync.Once
 	done      chan struct{}
 }
@@ -117,10 +118,28 @@ func (s *Server) call(w http.ResponseWriter, req *http.Request) {
 	reply(w, code, resp)
 }
 
+// take counts one call against the run's budget. Every request counts, even a
+// refused or malformed one, so garbage cannot be sent forever and a loop of
+// set_env cannot recreate the app without bound.
+func (s *Server) take() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	return s.calls <= s.Policy.Limits.MaxCalls
+}
+
 // Do runs one already-authenticated call and returns an HTTP-style status
 // with the response. The HTTP handler and the stream transport both use it, so
 // policy, serialisation, deadlines and audit are the same on either path.
 func (s *Server) Do(ctx context.Context, r Request) (int, Response) {
+	if !s.take() {
+		s.audit("refused: call budget of %d used", s.Policy.Limits.MaxCalls)
+		return http.StatusTooManyRequests, Response{Error: "call budget for this run is used up"}
+	}
+	return s.do(ctx, r)
+}
+
+func (s *Server) do(ctx context.Context, r Request) (int, Response) {
 	if err := s.Policy.Check(r); err != nil {
 		s.audit("refused: %s", Audit(r))
 		return http.StatusForbidden, Response{Error: err.Error()}
@@ -139,8 +158,14 @@ func (s *Server) Do(ctx context.Context, r Request) (int, Response) {
 	case errors.Is(err, errNotBuilt):
 		return http.StatusNotImplemented, Response{Error: err.Error()}
 	case err != nil:
-		s.audit("failed: %s: %v", r.Tool, err)
-		return http.StatusBadGateway, Response{Error: "the tool failed: " + s.Policy.Truncate(err.Error())}
+		// The cause can carry docker output, host paths or config details, so
+		// the agent gets only that it failed; the audit keeps a bounded copy.
+		e := err.Error()
+		if len(e) > 300 {
+			e = e[:300] + "..."
+		}
+		s.audit("failed: %s: %s", r.Tool, e)
+		return http.StatusBadGateway, Response{Error: "the tool failed; the cause is recorded for the run's operator only"}
 	}
 	return http.StatusOK, Response{OK: true, Output: s.Policy.Truncate(out)}
 }
@@ -162,10 +187,15 @@ func (s *Server) ServeStream(ctx context.Context, in io.Reader, out io.Writer) e
 		dec := json.NewDecoder(strings.NewReader(sc.Text()))
 		dec.DisallowUnknownFields()
 		var resp Response
-		if err := dec.Decode(&r); err != nil {
-			resp = Response{Error: "bad request line"}
-		} else {
-			_, resp = s.Do(ctx, r)
+		switch {
+		case !s.take():
+			resp = Response{Error: "call budget for this run is used up"}
+		default:
+			if err := dec.Decode(&r); err != nil {
+				resp = Response{Error: "bad request line"}
+			} else {
+				_, resp = s.do(ctx, r)
+			}
 		}
 		if err := enc.Encode(resp); err != nil {
 			return err
@@ -212,29 +242,34 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 	return "", errNotBuilt
 }
 
-// renderEnv lists every variable name, with the value only for names the
-// scenario opted in. Korix's own variables are never listed. A value is also
-// masked when it carries URL credentials, even for an opted-in name.
+// renderEnv shows only the variables the scenario author opted in
+// (VisibleEnv), name and value. Every other variable is counted but neither
+// named nor valued, because a name can itself be information (a fault key, a
+// service name). Korix's own variables are not counted. The "@" rule below is
+// a cheap guard against a URL with credentials, NOT credential protection: a
+// secret in any other shape under an opted-in name is shown, so only opt in
+// names whose values are safe for the agent to read.
 func (s *Server) renderEnv(env map[string]string) string {
-	keys := make([]string, 0, len(env))
+	var shown []string
+	hidden := 0
 	for k := range env {
-		if !strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
-			keys = append(keys, k)
+		switch {
+		case strings.HasPrefix(strings.ToUpper(k), "KORIX_"):
+		case s.VisibleEnv[k]:
+			shown = append(shown, k)
+		default:
+			hidden++
 		}
 	}
-	sort.Strings(keys)
+	sort.Strings(shown)
 	var b strings.Builder
-	for _, k := range keys {
-		v := "<hidden>"
-		if s.VisibleEnv[k] && !strings.Contains(env[k], "@") {
-			v = env[k]
-		} else if s.VisibleEnv[k] {
+	for _, k := range shown {
+		v := env[k]
+		if strings.Contains(v, "@") {
 			v = "<hidden: looks like it contains credentials>"
 		}
 		fmt.Fprintf(&b, "%s=%s\n", k, v)
 	}
-	if b.Len() == 0 {
-		return "(no environment variables)"
-	}
+	fmt.Fprintf(&b, "(%d other variables set; names and values hidden)\n", hidden)
 	return b.String()
 }
