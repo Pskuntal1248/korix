@@ -26,12 +26,14 @@ import (
 
 // Config is fixed by the operator before the run.
 type Config struct {
-	Endpoint  string // full https URL of the chat-completions route
-	Model     string
-	KeyEnv    string // NAME of the env var in the Korix process holding the key
-	MaxTokens int    // cap on the reply, sent to the provider
-	MaxReply  int    // bytes read back and returned (default 16 KiB)
-	Timeout   time.Duration
+	Endpoint        string // full https URL of the chat-completions route
+	Model           string
+	KeyFile         string // optional literal env file; process environment takes precedence
+	ReasoningEffort string // empty keeps provider default; none disables thinking
+	KeyEnv          string // NAME of the env var in the Korix process holding the key
+	MaxTokens       int    // cap on the reply, sent to the provider
+	MaxReply        int    // bytes read back and returned (default 16 KiB)
+	Timeout         time.Duration
 	// Cost guard. All three are required: with no price or cap Korix cannot
 	// bound spending, so New refuses (fail closed). Prices are USD per million
 	// tokens, copied by the operator from the provider's page for THIS model
@@ -85,7 +87,17 @@ func New(c Config) (*Broker, error) {
 	if strings.TrimSpace(c.Model) == "" || c.KeyEnv == "" {
 		return nil, errors.New("llmbroker: model and key env name are required")
 	}
+	if c.ReasoningEffort != "" && c.ReasoningEffort != "none" {
+		return nil, errors.New("llmbroker: reasoning effort must be empty or none")
+	}
 	key := os.Getenv(c.KeyEnv)
+	if key == "" && c.KeyFile != "" {
+		var err error
+		key, err = ReadKeyFile(c.KeyFile, c.KeyEnv)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if key == "" {
 		return nil, fmt.Errorf("llmbroker: environment variable %s is empty", c.KeyEnv)
 	}
@@ -115,22 +127,28 @@ func isLoopback(h string) bool {
 }
 
 type chatReq struct {
-	Model     string    `json:"model"`
-	Messages  []message `json:"messages"`
-	MaxTokens int       `json:"max_tokens"`
-	Stream    bool      `json:"stream"`
-	Provider  *provider `json:"provider,omitempty"`
+	Model     string     `json:"model"`
+	Messages  []message  `json:"messages"`
+	MaxTokens int        `json:"max_tokens"`
+	Stream    bool       `json:"stream"`
+	Provider  *provider  `json:"provider,omitempty"`
+	Reasoning *reasoning `json:"reasoning,omitempty"`
 }
 
 // provider is OpenRouter's routing object. data_collection "deny" is always
 // sent (no opt-out here). max_price makes the provider enforce the operator's
 // per-million-token prices as a ceiling. order and allow_fallbacks are sent
 // only when the operator pins a provider slug.
+type reasoning struct {
+	Effort string `json:"effort"`
+}
+
 type provider struct {
-	Order          []string  `json:"order,omitempty"`
-	AllowFallbacks *bool     `json:"allow_fallbacks,omitempty"`
-	DataCollection string    `json:"data_collection"`
-	MaxPrice       *maxPrice `json:"max_price,omitempty"`
+	Order             []string  `json:"order,omitempty"`
+	AllowFallbacks    *bool     `json:"allow_fallbacks,omitempty"`
+	DataCollection    string    `json:"data_collection"`
+	RequireParameters bool      `json:"require_parameters,omitempty"`
+	MaxPrice          *maxPrice `json:"max_price,omitempty"`
 }
 type maxPrice struct {
 	Prompt     string `json:"prompt"`
@@ -164,6 +182,9 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 		return "", ErrCostCap
 	}
 	cr0 := chatReq{Model: b.cfg.Model, Messages: []message{{"user", prompt}}, MaxTokens: b.cfg.MaxTokens}
+	if b.cfg.ReasoningEffort != "" {
+		cr0.Reasoning = &reasoning{Effort: b.cfg.ReasoningEffort}
+	}
 	cr0.Provider = &provider{
 		DataCollection: "deny",
 		MaxPrice: &maxPrice{
@@ -171,6 +192,9 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 			Completion: strconv.FormatFloat(b.cfg.OutPerM, 'f', -1, 64),
 			Request:    "0",
 		},
+	}
+	if b.cfg.ReasoningEffort != "" {
+		cr0.Provider.RequireParameters = true
 	}
 	if b.cfg.Provider != "" {
 		no := false
