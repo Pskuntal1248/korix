@@ -1,0 +1,43 @@
+# Shared core: reference mechanisms and current gaps
+
+Korix rebuilds capabilities; it does not embed SREGym. Four workflows remain
+in scope. This map is an implementation audit, not a parity or completion claim.
+Reference checked at SREGym commit
+`53c03e673fbddc97cd285755f9b37957f9ae6d94` (October27,2026).
+The following source links track upstream main and can change.
+
+| Mechanism in reference | Korix now | Still missing |
+| --- | --- | --- |
+| `sregym/service/apps/base.py`, `app_registry.py`: explicit Application metadata/deploy/workload and app factories | Explicit project+Dockerfile/image+port+health contract; no stack guessing | Compose/multiservice implementation; database migrations/seed data; general app adapter catalog |
+| `conductor.py` deploy and baseline; problem `baseline_duration_s`; mitigation baseline capture | App readiness and all declared hidden checks must pass before mutation; independent baseline verdict | Steady-state generated traffic, telemetry baseline, structural/resource invariants and app-specific workload protocols |
+| Problem.inject_fault and `mark_fault_injected`; problem-specific recovery | Docker mutation confirmed independently using inspect/stopped state; typed authored incident compiles binding to fault | Wider fault engines, app-specific adapters, K8s/host faults; no automatic postmortem execution |
+| Problem `propagation_duration_s`; conductor propagation wait | Polling expected hidden check failure under manifest deadline; fault verdict captured before agent | Telemetry convergence semantics and sustained/controlled workload faults |
+| DiagnosisOracle / LLMAsAJudgeOracle and mitigation oracle are distinct | Native agent submits to independent functional checks | Independent root-cause/diagnosis scoring; stage-specific submission contract. A repair pass does not prove correct diagnosis |
+| MitigationOracle captures original resource/replica expectations; custom oracles test problem semantics | Hidden functional checks, optional command assertions and sustained pass window, all checked before and after fault | Domain-specific data/invariant/resource-preservation checks, formal forbidden-fix policies; only configured checks can detect a shortcut |
+| Stratus tools: read-only/mutating K8s, rollback, Prometheus/Jaeger, wait, submit | Native get_env/set_env/submit, now app-only bounded http_get; controller schemas and restricted transport | Scoped source/config edit/rebuild/restart, logs/metrics/traces adapters and reversible action journal. No arbitrary host shell/socket exposure |
+| Conductor recovery and cluster-baseline reconciliation | Bounded teardown with cleanup failure unscored; config Reset recreates container | Persistent data snapshots, complete recover-with-oracle validation, reset guarantees and equivalent trials |
+| RunArtifacts + repeated attempts/resume/report | Result, phase ledger, redacted audit, recipe manifest, baseline/fault/repair verdicts | Source/image/agent fingerprints, complete token/cost summary, experiment resumption and repeated comparison statistics |
+
+Sources actually inspected:
+- https://github.com/SREGym/SREGym
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/service/apps/base.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/service/apps/app_registry.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/problems/base.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/conductor.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/oracles/env_variable_shadowing_mitigation.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/tests/integration/validate_problem.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/clients/stratus/stratus_utils/str_to_tool.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/clients/stratus/stratus_agent/base_agent.py
+
+Other authoritative mechanics checked:
+- https://pkg.go.dev/net/http - controller HTTP requests, redirect policy,
+  request context; Korix refuses agent-selected origins and redirects.
+- https://docs.langchain.com/oss/python/langgraph/workflows-agents - graph and
+  tool-loop composition; controller remains the authority for allowed tools.
+
+Research establishes design support, not runtime verification. The default
+suite uses fake Docker. The actual Python graph integration uses a scripted
+provider and fake app backend. The opt-in `dockerlive` test must pass on real
+Docker before that new path can be called verified. Even then the provider is
+scripted, not a model-quality evaluation. Hosted hostile-build isolation is a
+separate unsolved requirement. No production cluster/application is a test target.
