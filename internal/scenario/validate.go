@@ -315,7 +315,15 @@ func (s *Scenario) validateApp(add func(string, string, ...any)) {
 		if d.Fixtures != "" && !safeRelPath(d.Fixtures) {
 			add("app.data.fixtures", "must be a relative path inside the project")
 		}
-		if d.Schema == "" && d.Fixtures == "" {
+		if d.Seed != nil {
+			if s.App.Compose == nil || d.Schema != "" || d.Fixtures != "" {
+				add("app.data.seed", "only explicit graph seed without legacy schema/fixtures is supported")
+			}
+			if !safeRelPath(d.Seed.Fixture) {
+				add("app.data.seed.fixture", "must be project relative")
+			}
+		}
+		if d.Seed == nil && d.Schema == "" && d.Fixtures == "" {
 			add("app.data", "remove it or set schema or fixtures; data is only needed when the app needs it")
 		}
 	}
