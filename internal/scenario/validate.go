@@ -274,6 +274,9 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 		if len(s.Faults) > 0 {
 			add("faults", "not allowed in incident_library mode; the incident defines the faults")
 		}
+		if _, _, err := s.ResolveIncident(); err != nil {
+			add("incident", "%v", err)
+		}
 		return
 	case ModeCustomFault, ModeBenchmark, ModeResilience:
 		if s.Incident != nil {
