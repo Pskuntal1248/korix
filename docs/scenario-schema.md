@@ -135,3 +135,18 @@ Pure-Go pieces that exist now: `dockercli.ParseEnv`, `dockercli.WithEnv`, `docke
 `environment` (not scored), `agent`, `app`, `unknown`. Reason codes such as
 `agent_timeout`, `baseline_check_failed`, `injection_not_applied` and
 `fault_not_manifested` are stable and safe to aggregate on.
+
+## Hidden preservation invariants
+
+Optional top-level `preserve: [check-id]` selects hidden HTTP checks that must
+already pass at baseline, remain valid in the fault-stage verdict, and pass
+at repair grading. They must be disjoint from `faults[].expect` or
+`incident.expectedCheck`. Unknown/duplicate IDs and command checks are rejected.
+A declared preserved invariant broken by the fault makes the scenario unscored
+before agent execution. A repair that breaks it fails even if the symptom
+endpoint recovers. Results include `preservation` alongside baseline,
+fault_verdict and final verdict, selected from the same phase observations.
+This is stage-boundary evidence, not continuous load or proof of no transient
+outages during repair; an allowed container recreation may interrupt service.
+The shared runner applies this contract across all runnable modes. Benchmark
+orchestration remains unsupported, not enabled by adding this field.
