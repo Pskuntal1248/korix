@@ -43,6 +43,13 @@ func TestReasoningNoneRequest(t *testing.T) {
 			if effort == "" && body["reasoning"] != nil {
 				t.Error("default must omit reasoning")
 			}
+			var providerBody struct {
+				Require bool `json:"require_parameters"`
+			}
+			_ = json.Unmarshal(body["provider"], &providerBody)
+			if providerBody.Require != (effort == "none") {
+				t.Error("reasoning must require parameter support")
+			}
 			if effort == "none" && string(body["reasoning"]) != `{"effort":"none"}` {
 				t.Error("thinking-off request missing")
 			}
