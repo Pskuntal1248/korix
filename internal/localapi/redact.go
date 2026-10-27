@@ -2,7 +2,11 @@ package localapi
 
 import (
 	"encoding/json"
+	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runstore"
+	"time"
 )
 
 // The private engine artifact may contain untrusted bodies/logs/config values.
@@ -19,20 +23,53 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			out[k] = b
 		}
 	}
+	if b := source["model_usage"]; len(b) > 0 {
+		var u llmbroker.Usage
+		if json.Unmarshal(b, &u) == nil {
+			out["model_usage"], _ = json.Marshal(u)
+		}
+	}
+	if b := source["tool_actions"]; len(b) > 0 {
+		var rows []gateway.Action
+		if json.Unmarshal(b, &rows) == nil {
+			safe := []gateway.Action{}
+			for _, a := range rows {
+				switch a.Tool {
+				case "http", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "metrics", "exec", "read", "write", "unknown":
+				default:
+					a.Tool = "unknown"
+				}
+				if a.Stage != "started" && a.Stage != "ended" {
+					a.Stage = "unknown"
+				}
+				if _, e := time.Parse(time.RFC3339Nano, a.At); e != nil {
+					a.At = ""
+				}
+				safe = append(safe, a)
+			}
+			out["tool_actions"], _ = json.Marshal(safe)
+		}
+	}
+
 	for _, k := range []string{"baseline", "fault_verdict", "verdict", "preservation"} {
 		if b := source[k]; len(b) > 0 {
-			var v map[string]json.RawMessage
+			var v checks.Verdict
 			if json.Unmarshal(b, &v) == nil {
-				small := map[string]json.RawMessage{}
-				for _, field := range []string{"passed", "score", "max_score"} {
-					if v[field] != nil {
-						small[field] = v[field]
+				rows := []map[string]any{}
+				for i, r := range v.Results {
+					reason := r.Reason
+					switch reason {
+					case "", "http_status", "body_mismatch", "unreachable", "infra_error", "app_not_running", "command_failed", "sustain_failed", "unsupported_check":
+					default:
+						reason = "withheld"
 					}
+					rows = append(rows, map[string]any{"index": i, "passed": r.Passed, "reason": reason, "weight": r.Weight, "elapsed": r.Elapsed})
 				}
-				out[k], _ = json.Marshal(small)
+				out[k], _ = json.Marshal(map[string]any{"passed": v.Passed, "score": v.Score, "results": rows, "infrastructure_errors": len(v.Infra)})
 			}
 		}
 	}
+
 	out["detail_redacted"] = json.RawMessage("true")
 	b, _ := json.Marshal(out)
 	return b
