@@ -124,7 +124,7 @@ var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"restart_app": true, // admitted runtime capability; not a live-proof claim
+	"service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -482,6 +482,18 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 		}
 		if len(a.Task) > MaxTaskBytes || strings.ContainsRune(a.Task, 0) {
 			add("agent.task", "must be at most %d bytes of text", MaxTaskBytes)
+		}
+		services := map[string]bool{}
+		for i, id := range a.AllowedServices {
+			if !idRe.MatchString(id) || services[id] {
+				add(fmt.Sprintf("agent.allowedServices[%d]", i), "must be unique service IDs")
+			}
+			services[id] = true
+		}
+		for _, tool := range a.Tools {
+			if (tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+				add("agent.allowedServices", "graph service tools need explicit allowedServices")
+			}
 		}
 		for i, k := range a.VisibleEnv {
 			f := fmt.Sprintf("agent.visibleEnv[%d]", i)
