@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -175,6 +176,12 @@ func (p *Policy) Check(r Request) error {
 		if n := len(r.Args["content"]); n > l.MaxWrite {
 			return deny("content is %d bytes, limit %d", n, l.MaxWrite)
 		}
+	case ToolHTTPGet:
+		p := r.Args["path"]
+		u, err := url.Parse(p)
+		if len(r.Args) != 1 || err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || u.Fragment != "" || len(p) > 2048 || strings.ContainsAny(p, "\r\n\x00") {
+			return deny("http_get needs one bounded app-relative path, no host or redirect")
+		}
 	case ToolLLM:
 		if len(r.Args) != 1 {
 			return deny("llm needs exactly one of prompt or messages")
@@ -250,6 +257,8 @@ func RedactEnv(env map[string]string) map[string]string {
 // contents are never included, only their presence and size.
 func Audit(r Request) string {
 	switch r.Tool {
+	case ToolHTTPGet:
+		return "http_get (app-relative path redacted)"
 	case ToolSetEnv:
 		return fmt.Sprintf("set_env %s=<redacted>", r.Args["key"])
 	case ToolWriteFile:
