@@ -356,7 +356,7 @@ func TestModeGuards(t *testing.T) {
 	}
 	inc := strings.Replace(y, "mode: custom_fault", "mode: incident_library", 1)
 	inc = strings.Replace(inc, "faults:\n  - {id: f1, type: process_kill, target: app, params: {mode: crash}}\n", "incident: {id: some-incident}\n", 1)
-	if _, err := Run(context.Background(), scen(t, inc), newFake(), fnAgent(func(context.Context) error { return nil }), l); err == nil || !strings.Contains(err.Error(), "not implemented") {
+	if _, err := Run(context.Background(), parseIncidentUnchecked(t, inc), newFake(), fnAgent(func(context.Context) error { return nil }), l); err == nil || !strings.Contains(err.Error(), "unknown incident") {
 		t.Fatalf("incident mode must refuse to run: %v", err)
 	}
 	bad := strings.Replace(y, "mode: custom_fault", "mode: nope", 1)
@@ -589,3 +589,12 @@ checks:
   - {id: up, type: http, path: /, sustain: 300ms}
 limits: {setup: 2s, manifest: 5s, grade: 1s, teardown: 2s}
 `
+
+func parseIncidentUnchecked(t *testing.T, y string) *scenario.Scenario {
+	t.Helper()
+	s, err := scenario.Parse(strings.NewReader(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
