@@ -25,12 +25,12 @@ Usage:
                                         check a scenario file; with --project, also
                                         check that referenced files exist inside DIR
   korix plan [--json] <scenario.yaml>   show the steps a run would take
+  korix incidents                     list authored recipes and compatibility
   korix version
 
   korix run [--project DIR] [--out DIR] <scenario.yaml>
-                                        run a scenario against Docker. Only resilience
-                                        mode works (no agent); other modes need an agent
-                                        runtime that does not exist yet
+                                        run a scenario against Docker. resilience, custom_fault or incident_library
+                                        with an explicitly configured container agent
 `)
 }
 
@@ -40,6 +40,11 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "incidents":
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(scenario.IncidentCatalog())
+		return 0
 	case "version":
 		fmt.Fprintln(out, "korix", version)
 		return 0
