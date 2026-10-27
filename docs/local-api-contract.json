@@ -1,0 +1,229 @@
+{
+  "api_version": "korix/local-api-v1alpha1",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/experiments",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{id}",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{id}/cancel",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{id}/events",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{id}/result",
+      "implemented": true
+    }
+  ],
+  "schemas": {
+    "error": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "type": "object"
+    },
+    "event": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "payload": {
+          "description": "structured JSON; raw private engine evidence withheld by browser projection"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_version",
+        "run_id",
+        "seq",
+        "type",
+        "occurred_at"
+      ],
+      "type": "object"
+    },
+    "experiment": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "mode",
+        "available"
+      ],
+      "type": "object"
+    },
+    "run": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "type": "string"
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "cleanup": {
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "experiment_id": {
+          "type": "string"
+        },
+        "missing_evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "description": "structured JSON; raw private engine evidence withheld by browser projection"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_version",
+        "run_id",
+        "experiment_id",
+        "state",
+        "created_at",
+        "updated_at",
+        "cancel_requested",
+        "cleanup",
+        "missing_evidence"
+      ],
+      "type": "object"
+    },
+    "start_request": {
+      "additionalProperties": false,
+      "properties": {
+        "experiment_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "experiment_id"
+      ],
+      "type": "object"
+    }
+  },
+  "examples": {
+    "error": {
+      "code": "runtime_busy",
+      "message": "another run is active",
+      "retryable": false
+    },
+    "event_payload": {
+      "phase": "baseline",
+      "event": "end",
+      "status": "ok"
+    },
+    "start_request": {
+      "experiment_id": "configured-experiment"
+    }
+  },
+  "states": [
+    "accepted",
+    "running",
+    "cancelling",
+    "passed",
+    "failed",
+    "unscored",
+    "cancelled",
+    "interrupted"
+  ],
+  "caveats": [
+    "owner-local allowlisted experiments only; no project upload/automatic runnable import",
+    "history/result/phase event replay implemented; full tool outputs/logs not exposed",
+    "API model execution disabled until explicit per-experiment approval contract exists",
+    "benchmark unsupported; source/image/dataset fingerprints incomplete",
+    "Authorization: Bearer required; exact Host and configured Origin checks; token never in URL",
+    "SSE uses fetch streaming with Authorization, reconnect Last-Event-ID or after_seq",
+    "cancel requested is not cleanup confirmation; interrupted history records unknown cleanup",
+    "one active run per service, exclusive history-root lock; global daemon-wide concurrency not implemented",
+    "idempotency keys persisted hashed; repeated key returns same run after restart",
+    "responses202accepted,400invalid input,401auth,403host/origin,404missing run,409busy/cursor/result,422unavailable experiment",
+    "source-generated JSON schemas, not an existing frontend or full OpenAPI document"
+  ]
+}
