@@ -27,11 +27,12 @@ func (b *Backend) injectEnv(ctx context.Context, inj runner.Injection, f scenari
 		return inj, errors.New("docker backend: inject before setup")
 	}
 	key, value := f.Params["key"], f.Params["value"]
-	spec := dockercli.WithEnv(b.base, key, value)
+	spec := dockercli.WithEnv(b.cur, key, value)
 	running, err := b.recreate(ctx, spec)
 	if err != nil {
 		return inj, err
 	}
+	b.cur = spec
 	out, err := b.Exec(ctx, "inspect", b.name)
 	if err != nil {
 		return inj, fmt.Errorf("inspect after recreate: %w", err)
@@ -60,8 +61,66 @@ func (b *Backend) Reset(ctx context.Context) error {
 	if b.name == "" {
 		return errors.New("docker backend: reset before setup")
 	}
-	_, err := b.recreate(ctx, b.base)
-	return err
+	if _, err := b.recreate(ctx, b.base); err != nil {
+		return err
+	}
+	b.cur = b.base
+	return nil
+}
+
+// Env returns the environment variables Korix itself set on the live app
+// container: the base spec plus any applied config change. It is Korix's own
+// record, not `docker inspect`, so it never includes values baked into the
+// image or inherited from the host, and it is what an agent-facing view may be
+// built from. It cannot show a variable the image defines. The caller decides
+// what to reveal; these are real values, possibly credentials.
+func (b *Backend) Env(ctx context.Context) (map[string]string, error) {
+	if b.name == "" {
+		return nil, errors.New("docker backend: env before setup")
+	}
+	out := make(map[string]string, len(b.cur.Env))
+	for k, v := range b.cur.Env {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// SetEnv changes one variable on the CURRENT app configuration. Because a
+// container's environment is fixed at creation, the app container is removed
+// and recreated from the current spec (base plus every change so far, so an
+// injected fault is kept unless this very call overrides that variable).
+// Everything in the container's writable layer or tmpfs is lost; the returned
+// note says so. The value is never returned. There is deliberately no
+// agent-facing reset: restoring the base is the controller's Reset.
+func (b *Backend) SetEnv(ctx context.Context, key, value string) (string, error) {
+	if b.name == "" {
+		return "", errors.New("docker backend: set_env before setup")
+	}
+	if key == "" {
+		return "", errors.New("docker backend: empty variable name")
+	}
+	spec := dockercli.WithEnv(b.cur, key, value)
+	running, err := b.recreate(ctx, spec)
+	if err != nil {
+		return "", err
+	}
+	b.cur = spec
+	out, err := b.Exec(ctx, "inspect", b.name)
+	if err != nil {
+		return "", fmt.Errorf("inspect after recreate: %w", err)
+	}
+	ok, err := dockercli.EnvEquals(out, key, value)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("variable %s was not found with the requested value after recreating the app", key)
+	}
+	state := "running"
+	if !running {
+		state = "not running"
+	}
+	return fmt.Sprintf("The app container was recreated and is %s. Files changed inside the app container since it started are gone.", state), nil
 }
 
 // recreate removes the app container, starts it from spec and swaps the
