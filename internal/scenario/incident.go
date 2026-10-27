@@ -17,13 +17,17 @@ type IncidentRecipe struct {
 }
 
 func IncidentCatalog() []IncidentRecipe {
-	return []IncidentRecipe{{
+	recipes := []IncidentRecipe{{
 		ID: "config-propagation-invalid", Version: "1",
 		Title:        "Invalid configuration propagated to a serving application",
 		SourceURL:    "https://blog.cloudflare.com/18-november-2025-outage/",
 		Fidelity:     "Inspired mechanism only: invalid configuration makes a serving app fail; this env-variable recipe does not reproduce Cloudflare's ClickHouse permissions, feature-file growth, global distribution or proxy implementation.",
 		Requirements: []string{"single image or Dockerfile app", "application consumes the named non-secret environment variable", "operator selects a value that breaks the expected application check", "fresh-container repair is valid; no persistent data or Compose"},
 	}}
+	graph := recipes[0]
+	graph.Version = "2"
+	graph.Requirements = []string{"primary service of policy-prepared application graph or image/build app", "application consumes named non-secret environment variable", "independent baseline, intended symptom and preservation checks", "only primary service recreated; declared run volumes retained; no generic app.data adapter"}
+	return append(recipes, graph)
 }
 
 // ResolveIncident compiles a pinned, explicitly bound recipe to existing fault
@@ -40,22 +44,26 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	i := s.Incident
 	var recipe *IncidentRecipe
 	for _, r := range IncidentCatalog() {
-		if r.ID == i.ID {
+		if r.ID == i.ID && r.Version == i.Version {
 			rr := r
 			recipe = &rr
 		}
 	}
 	if recipe == nil {
-		return nil, nil, fmt.Errorf("unknown incident %q; inspect korix incidents", i.ID)
+		return nil, nil, fmt.Errorf("unknown incident/version %q/%q; inspect korix incidents", i.ID, i.Version)
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
 	}
-	if s.App.Compose != nil || s.App.Data != nil {
+	if (s.App.Compose != nil && i.Version == "1") || s.App.Data != nil {
 		return nil, nil, fmt.Errorf("incident %s supports only image/build apps without app.data; Compose/data adapters are not implemented", i.ID)
 	}
-	if i.Target != "app" {
-		return nil, nil, fmt.Errorf("incident.target must be app for this single-container recipe")
+	target := "app"
+	if s.App.Compose != nil {
+		target = s.App.Compose.Service
+	}
+	if target == "" || i.Target != target {
+		return nil, nil, fmt.Errorf("incident.target must name the primary service for this recipe")
 	}
 	if !envNameRe.MatchString(i.Key) || strings.TrimSpace(i.Value) == "" {
 		return nil, nil, fmt.Errorf("incident.key must name an environment variable and incident.value must be a nonempty invalid configuration")
