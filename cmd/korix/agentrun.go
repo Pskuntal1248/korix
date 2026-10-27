@@ -81,7 +81,7 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 		actions.Close()
 		return nil, nil, e
 	}
-	contextBytes, e := json.Marshal(map[string]any{"api_version": "korix/agent-context-v1alpha1", "task": s.Agent.AgentTask(), "tools": s.Agent.Tools, "allowed_services": s.Agent.AllowedServices, "visible_env_names": s.Agent.VisibleEnv})
+	contextBytes, e := json.Marshal(map[string]any{"api_version": "korix/agent-context-v1alpha1", "task": gateway.RetentionText(s.Agent.AgentTask()), "tools": s.Agent.Tools, "allowed_services": s.Agent.AllowedServices, "visible_env_names": s.Agent.VisibleEnv})
 	if e == nil {
 		e = durableEvidence(filepath.Join(outDir, "agent-context-private.json"), append(contextBytes, '\n'))
 	}
@@ -108,7 +108,7 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 		if evidenceErr != nil {
 			return evidenceErr
 		}
-		b, e := json.Marshal(row)
+		b, e := json.Marshal(gateway.RetainedTrace(row))
 		if e == nil && trajectoryBytes+len(b)+1 > 16<<20 {
 			e = errors.New("private trajectory exceeds16MiB")
 		}
@@ -170,7 +170,7 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 		// The agent's own stderr, for local diagnostics only: untrusted, never
 		// fed back to an agent, kept out of result.json.
 		if tail := host.LastStderr(); tail != "" {
-			_ = os.WriteFile(filepath.Join(outDir, "agent-stderr.log"), []byte(tail), 0o644)
+			_ = os.WriteFile(filepath.Join(outDir, "agent-stderr.log"), []byte(gateway.RetentionText(tail)), 0o600)
 		}
 		return err
 	}), evidenceCloser{audit, actions, trajectory}, nil
