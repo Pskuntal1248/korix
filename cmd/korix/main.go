@@ -35,6 +35,8 @@ Usage:
   korix api-contract                  actual local route contract and examples
   korix serve --config FILE --history DIR --token-file FILE
                                         owner-local API, no public hosting
+  korix inspect-run --out DIR [--private-trajectory]
+                                        reopen local evidence without Docker/model calls
   korix version
 
   korix run [--project DIR] [--out DIR] <scenario.yaml>
@@ -49,6 +51,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "inspect-run":
+		return inspectCmd(args[1:], out, errw)
 	case "admit":
 		return admitCmd(args[1:], out, errw)
 	case "compare":
