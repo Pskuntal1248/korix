@@ -46,7 +46,10 @@ type Scenario struct {
 	Agent     *Agent     `yaml:"agent,omitempty"`
 	Benchmark *Benchmark `yaml:"benchmark,omitempty"`
 	Checks    []Check    `yaml:"checks"`
-	Limits    Limits     `yaml:"limits"`
+	// Preserve names hidden HTTP checks that must continue to pass after the
+	// fault and at grading. These cannot be the incident's intended symptom.
+	Preserve []string `yaml:"preserve,omitempty"`
+	Limits   Limits   `yaml:"limits"`
 }
 
 type Metadata struct {
