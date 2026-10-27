@@ -148,10 +148,12 @@ func (s *Server) take() bool {
 	return s.calls <= s.Policy.Limits.MaxCalls
 }
 
-// TraceEvent preserves exact permitted requests/responses only in private local
+// TraceEvent carries permitted requests/responses to the controller retention filter.
+// It is private local
 // evidence. It can contain app/model data and must not be treated as scrubbed.
 type TraceEvent struct {
 	Sequence uint64    `json:"sequence"`
+	Tool     string    `json:"tool"`
 	Stage    string    `json:"stage"`
 	At       string    `json:"occurred_at"`
 	Request  *Request  `json:"request,omitempty"`
@@ -216,11 +218,11 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if s.Trace != nil {
 		s.traceSeq++
 		seq := s.traceSeq
-		if e := s.Trace(TraceEvent{Sequence: seq, Stage: "started", At: time.Now().UTC().Format(time.RFC3339Nano), Request: &r}); e != nil {
+		if e := s.Trace(TraceEvent{Sequence: seq, Tool: r.Tool, Stage: "started", At: time.Now().UTC().Format(time.RFC3339Nano), Request: &r}); e != nil {
 			return http.StatusInternalServerError, Response{Error: "private trajectory unavailable"}
 		}
 		defer func() {
-			if e := s.Trace(TraceEvent{Sequence: seq, Stage: "ended", At: time.Now().UTC().Format(time.RFC3339Nano), Status: status, Response: &response}); e != nil {
+			if e := s.Trace(TraceEvent{Sequence: seq, Tool: r.Tool, Stage: "ended", At: time.Now().UTC().Format(time.RFC3339Nano), Status: status, Response: &response}); e != nil {
 				status = http.StatusInternalServerError
 				response = Response{Error: "private trajectory unavailable"}
 			}
