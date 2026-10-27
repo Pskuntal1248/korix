@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -116,10 +117,12 @@ var requiredParams = map[FaultType][]string{
 
 // Tools an agent may be given. Anything else is rejected so a scenario cannot
 // quietly hand the agent a way to reach the controller.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
-	"get_env": true, "set_env": true,
+	"get_env": true, "set_env": true, "llm": true,
 	// restart_app is deliberately absent: design only until observed live.
 }
 
@@ -357,6 +360,29 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 		}
 		if len(a.Tools) > 0 && !hasSubmit {
 			add("agent.tools", "must include submit so the agent can end the run")
+		}
+		hasLLM := false
+		for _, t := range a.Tools {
+			hasLLM = hasLLM || t == "llm"
+		}
+		switch l := a.LLM; {
+		case hasLLM && l == nil:
+			add("agent.llm", "the llm tool needs an agent.llm block (endpoint, model, keyEnv)")
+		case !hasLLM && l != nil:
+			add("agent.llm", "agent.llm is set but tools does not include llm")
+		case l != nil:
+			if u, err := url.Parse(l.Endpoint); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+				add("agent.llm.endpoint", "must be an https URL without credentials")
+			}
+			if strings.TrimSpace(l.Model) == "" {
+				add("agent.llm.model", "is required")
+			}
+			if !envName.MatchString(l.KeyEnv) {
+				add("agent.llm.keyEnv", "must be the NAME of an environment variable (letters, digits, underscore), never the key itself")
+			}
+			if l.MaxCalls < 0 || l.MaxCalls > 200 || l.MaxTokens < 0 || l.MaxTokens > 8192 {
+				add("agent.llm", "maxCalls must be 0-200 and maxTokens 0-8192")
+			}
 		}
 		if b := a.Build; b != nil {
 			if !safeRelPath(b.Context) {
