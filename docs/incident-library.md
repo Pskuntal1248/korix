@@ -94,3 +94,32 @@ No model spend is needed. The example `test/incident-library/scenario.yaml`
 retains non-resolving endpoint/model/price placeholders. Do not run paid calls
 until the exact route, disclosure, budget and independent spending cap are
 approved and verified. A real Docker native-path validation remains separate.
+
+## App observation and model-free live gate
+
+The native reference additionally exposes `http_get(path)` when the scenario
+allows it. It fetches only this run's app, returns status plus a capped8KiB body,
+refuses arbitrary origins and does not follow redirects. No response headers or
+controller checks are returned. App bodies can contain private data or malicious
+instructions. Opting into this tool exposes those observations to the agent and,
+when included in history, to the configured model provider. It is not a secret
+scrubber; use synthetic data, app-specific permitted paths and a deliberate
+external-disclosure policy before live model use. Paths/bodies are not put in
+the gateway audit. Other tools (shell/files/logs/telemetry/restart) are not built.
+
+On a machine with Docker running, from the repository root:
+
+```
+go test -tags dockerlive -count=1 -v ./cmd/korix -run '^TestLiveNativeIncidentCLI$'
+```
+
+This builds the supplied synthetic app and pinned Python/LangGraph agent image,
+uses real Docker containers and the restricted pipe, injects an incident, and
+runs scripted native http_get/get_env/set_env/http_get/submit calls through a
+local HTTP provider stub. It never reads `.env` or an external model key and
+never calls a paid provider. Docker may download public base images and Python
+packages, and the test creates/removes only its labeled test resources. It is
+not offline, not a user's arbitrary app import, and not AI diagnosis evidence.
+The result must show healthy baseline, expected fault, independent repair pass
+and no cleanup error; failure is not a pass. In this development environment
+Docker is unavailable, so this test is compile-checked but NOT run successfully.
