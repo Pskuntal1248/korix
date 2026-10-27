@@ -151,6 +151,20 @@ type Agent struct {
 	// host. For runtime "command", Entrypoint is the command to run in it,
 	// split on spaces and run without a shell.
 	Build *AgentBuild `yaml:"build,omitempty"`
+	// LLM configures the model the agent may reach through the llm tool. The
+	// agent container has no network: Korix calls the endpoint on its behalf,
+	// so the agent can neither see the key nor choose another endpoint. Only
+	// the NAME of the key's environment variable is stored here.
+	LLM *AgentLLM `yaml:"llm,omitempty"`
+}
+
+// AgentLLM names the operator-chosen model endpoint for the llm tool.
+type AgentLLM struct {
+	Endpoint  string `yaml:"endpoint"` // https chat-completions URL
+	Model     string `yaml:"model"`
+	KeyEnv    string `yaml:"keyEnv"`              // env var NAME in the Korix process
+	MaxCalls  int    `yaml:"maxCalls,omitempty"`  // llm calls per run (default 20)
+	MaxTokens int    `yaml:"maxTokens,omitempty"` // reply cap per call (default 512)
 }
 
 // AgentBuild is a docker build context for the agent image.
