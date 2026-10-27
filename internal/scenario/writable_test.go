@@ -75,3 +75,20 @@ func TestVisibleEnvValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAgentBuildContextMustNotBeTheProjectRoot(t *testing.T) {
+	for _, ctx := range []string{".", "./", "a/.."} {
+		s := parse(t, base)
+		s.Agent.Runtime, s.Agent.Entrypoint = "command", "python a.py"
+		s.Agent.Build = &AgentBuild{Context: ctx}
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "subdirectory") {
+			t.Errorf("%q: got %v", ctx, err)
+		}
+	}
+	s := parse(t, base)
+	s.Agent.Runtime, s.Agent.Entrypoint = "command", "python a.py"
+	s.Agent.Build = &AgentBuild{Context: "agent"}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
