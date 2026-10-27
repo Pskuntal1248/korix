@@ -52,9 +52,16 @@ func runCmd(args []string, out, errw io.Writer) int {
 	if !ok {
 		return 1
 	}
-	if s.Mode != scenario.ModeResilience {
-		fmt.Fprintf(errw, "error: %s mode needs an agent runtime, which is not implemented yet. Only resilience mode can run (no agent).\n", s.Mode)
+	withAgent := s.Mode == scenario.ModeCustomFault && s.Agent != nil
+	if s.Mode != scenario.ModeResilience && !withAgent {
+		fmt.Fprintf(errw, "error: %s mode cannot run yet. Runnable: resilience (no agent) and custom_fault with an agent in a container.\n", s.Mode)
 		return 3
+	}
+	if withAgent {
+		if err := agentSupport(s); err != nil {
+			fmt.Fprintf(errw, "error: %v\n", err)
+			return 3
+		}
 	}
 	if err := s.CheckPaths(*project); err != nil {
 		fmt.Fprintf(errw, "%s: %v\n", fs.Arg(0), err)
@@ -78,7 +85,21 @@ func runCmd(args []string, out, errw io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	res, runErr := runner.Run(ctx, s, newBackend(runID, *project), nil, l)
+	var be runner.Backend
+	var ag runner.Agent
+	if withAgent {
+		ab := newAgentBackend(runID, *project)
+		a, closer, err := newAgent(s, ab, runID, dir)
+		if err != nil {
+			fmt.Fprintf(errw, "error: %v\n", err)
+			return 3
+		}
+		defer closer.Close()
+		be, ag = ab, a
+	} else {
+		be = newBackend(runID, *project)
+	}
+	res, runErr := runner.Run(ctx, s, be, ag, l)
 	if res == nil {
 		fmt.Fprintf(errw, "error: %v\n", runErr)
 		return 3
