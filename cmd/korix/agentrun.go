@@ -64,7 +64,8 @@ func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runn
 	var broker gateway.Broker
 	if l := s.Agent.LLM; l != nil {
 		lim.MaxLLMCalls = l.MaxCalls
-		b, err := newBroker(llmbroker.Config{Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, MaxTokens: l.MaxTokens})
+		b, err := newBroker(llmbroker.Config{Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, MaxTokens: l.MaxTokens,
+			InPerM: l.InPricePerM, OutPerM: l.OutPricePerM, MaxRunUSD: l.MaxCostUSD, Provider: l.Provider})
 		if err != nil {
 			return nil, nil, err
 		}
