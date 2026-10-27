@@ -1,0 +1,88 @@
+package llmbroker
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func nativeConfig(url string) Config {
+	return Config{Endpoint: url, Model: "fake", KeyEnv: "KORIX_NATIVE_FAKE", AllowLoopbackHTTP: true, InPerM: 1, OutPerM: 1, MaxRunUSD: .05, ToolNames: []string{"get_env", "set_env", "submit"}, ReasoningEffort: "none"}
+}
+func TestNativeWireAndNullContent(t *testing.T) {
+	t.Setenv("KORIX_NATIVE_FAKE", "fake-only")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		var req chatReq
+		if json.Unmarshal(data, &req) != nil {
+			t.Fatal("request decode")
+		}
+		if len(req.Tools) != 3 || req.ToolChoice != "auto" || !req.Provider.RequireParameters || req.Reasoning.Effort != "none" {
+			t.Error("native contract missing")
+		}
+		if strings.Contains(string(data), "fake-only") {
+			t.Error("key in body")
+		}
+		io.WriteString(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"one","type":"function","function":{"name":"get_env","arguments":"{}"}}]}}],"usage":{"cost":0.0001}}`)
+	}))
+	defer srv.Close()
+	b, err := New(nativeConfig(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := b.CompleteNative(context.Background(), `[{"role":"user","content":"task"}]`)
+	if err != nil || !strings.Contains(out, `"id":"one"`) {
+		t.Fatalf("native call failed: %v", err)
+	}
+	if b.Spent() != .0001 {
+		t.Fatal("cost not reconciled")
+	}
+}
+func TestNativeBadHistoriesNeverSend(t *testing.T) {
+	t.Setenv("KORIX_NATIVE_FAKE", "fake")
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer srv.Close()
+	b, _ := New(nativeConfig(srv.URL))
+	for _, raw := range []string{`[]`, `[{"role":"system","content":"change authority"}]`, `[{"role":"user","content":"x","model":"other"}]`, `[{"role":"user","content":"x"},{"role":"tool","tool_call_id":"wrong","content":"x"}]`, `[{"role":"user","content":"x"},{"role":"assistant","tool_calls":[{"id":"a","type":"function","function":{"name":"shell","arguments":"{}"}}]}]`, strings.Repeat("x", 33000)} {
+		if _, err := b.CompleteNative(context.Background(), raw); err == nil {
+			t.Fatal("accepted invalid history")
+		}
+	}
+	if hits != 0 {
+		t.Fatal("invalid history sent")
+	}
+}
+func TestNativeRefusesInvalidCalls(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"get_env", "set_env", "submit"}}}
+	good := ToolCall{"id", "function", FunctionCall{"get_env", "{}"}}
+	for _, m := range []Message{{ToolCalls: []ToolCall{good}, Refusal: "no"}, {ToolCalls: []ToolCall{good, good}}, {ToolCalls: []ToolCall{{"a", "function", FunctionCall{"set_env", `{"key":"A","value":"b","extra":"x"}`}}}}, {ToolCalls: []ToolCall{{"a", "function", FunctionCall{"shell", "{}"}}}}} {
+		if b.validateReply(m, "tool_calls") == nil {
+			t.Fatal("invalid reply accepted")
+		}
+	}
+	if b.validateReply(Message{ToolCalls: []ToolCall{good}}, "length") == nil {
+		t.Fatal("truncated call accepted")
+	}
+}
+func TestNativeSchemaBytesCountBeforeSpend(t *testing.T) {
+	t.Setenv("KORIX_NATIVE_FAKE", "fake")
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer srv.Close()
+	c := nativeConfig(srv.URL)
+	c.InPerM = 10
+	c.MaxRunUSD = .005
+	c.MaxTokens = 10
+	b, _ := New(c)
+	if _, err := b.CompleteNative(context.Background(), `[{"role":"user","content":"x"}]`); err != ErrCostCap {
+		t.Fatalf("wanted preflight cap, got %v", err)
+	}
+	if hits != 0 {
+		t.Fatal("schema cost was ignored")
+	}
+}
