@@ -247,3 +247,26 @@ repair logic (every action comes from the model's reply) and a scenario whose
 endpoint is a placeholder that cannot resolve. The task text there states the
 documented normal value of the setting, because without that a model could not
 know what "fixed" means; that makes this a narrow demo, not a benchmark.
+
+### Cost and privacy guard (fake-tested only)
+
+`agent.llm` requires `inPricePerM`, `outPricePerM` and `maxCostUSD`; without
+them Korix refuses to start (cost cannot be bounded). Before each call the
+broker reserves a conservative worst case (prompt bytes as tokens, the full
+`maxTokens`, at the configured prices) and refuses the call if the spent total
+plus that would pass `maxCostUSD`. Calls run one at a time. A reply with no
+`usage.cost` stops all further calls; actual provider-reported cost is summed.
+
+Each request also carries `provider.data_collection: "deny"` (no opt-out) and
+`provider.max_price` set to the configured prices, so the provider is asked to
+refuse endpoints that cost more or collect data. OpenRouter documents that a
+request with no eligible provider returns an error
+(https://openrouter.ai/docs/agent-sdk/typescript/models/providerpreferences).
+`agent.llm.provider` optionally pins one provider slug with no fallbacks.
+
+What this does not guarantee: the prices are copied by the operator and not
+checked; per-request fees, reasoning tokens billed beyond `max_tokens` and
+price changes are not covered; OpenRouter's data policy tags are "not a
+definitive source". The cap is an application limit, not a hard guarantee. A
+key-level credit limit set in the provider account is a separate defense and
+has not been set or read.
