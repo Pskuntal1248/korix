@@ -2,6 +2,7 @@ package llmbroker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,7 +10,7 @@ import (
 )
 
 func cfg(u string) Config {
-	return Config{Endpoint: u, Model: "m", KeyEnv: "KORIX_TEST_KEY", AllowLoopbackHTTP: true}
+	return Config{Endpoint: u, Model: "m", KeyEnv: "KORIX_TEST_KEY", AllowLoopbackHTTP: true, InPerM: 1, OutPerM: 1, MaxRunUSD: 1}
 }
 
 func TestCompleteSendsPinnedModelAndKeyAndBoundsReply(t *testing.T) {
@@ -17,10 +18,10 @@ func TestCompleteSendsPinnedModelAndKeyAndBoundsReply(t *testing.T) {
 	var auth, body string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth = r.Header.Get("Authorization")
-		b := make([]byte, 400)
+		b := make([]byte, 1000)
 		n, _ := r.Body.Read(b)
 		body = string(b[:n])
-		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"` + strings.Repeat("a", 100) + `"}}]}`))
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"` + strings.Repeat("a", 100) + `"}}],"usage":{"cost":0.001}}`))
 	}))
 	defer ts.Close()
 	c := cfg(ts.URL)
@@ -71,14 +72,80 @@ func TestProviderErrorBodyIsNotEchoed(t *testing.T) {
 func TestNewRefusesUnsafeConfig(t *testing.T) {
 	t.Setenv("KORIX_TEST_KEY", "k")
 	for name, c := range map[string]Config{
-		"http remote":  {Endpoint: "http://example.com/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY"},
-		"http no flag": {Endpoint: "http://127.0.0.1:1/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY"},
-		"creds in url": {Endpoint: "https://u:p@example.com/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY"},
-		"no model":     {Endpoint: "https://example.com/v1", KeyEnv: "KORIX_TEST_KEY"},
-		"empty key":    {Endpoint: "https://example.com/v1", Model: "m", KeyEnv: "KORIX_UNSET_X"},
+		"http remote":  {Endpoint: "http://example.com/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY", InPerM: 1, OutPerM: 1, MaxRunUSD: 1},
+		"http no flag": {Endpoint: "http://127.0.0.1:1/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY", InPerM: 1, OutPerM: 1, MaxRunUSD: 1},
+		"creds in url": {Endpoint: "https://u:p@example.com/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY", InPerM: 1, OutPerM: 1, MaxRunUSD: 1},
+		"no model":     {Endpoint: "https://example.com/v1", KeyEnv: "KORIX_TEST_KEY", InPerM: 1, OutPerM: 1, MaxRunUSD: 1},
+		"empty key":    {Endpoint: "https://example.com/v1", Model: "m", KeyEnv: "KORIX_UNSET_X", InPerM: 1, OutPerM: 1, MaxRunUSD: 1},
+		"no prices":    {Endpoint: "https://example.com/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY", MaxRunUSD: 1},
+		"no cap":       {Endpoint: "https://example.com/v1", Model: "m", KeyEnv: "KORIX_TEST_KEY", InPerM: 1, OutPerM: 1},
 	} {
 		if _, err := New(c); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func costServer(t *testing.T, usage string, hits *int, body *string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*hits++
+		b := make([]byte, 2000)
+		n, _ := r.Body.Read(b)
+		*body = string(b[:n])
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]` + usage + `}`))
+	}))
+}
+
+func TestCapRefusesBeforeSendingAndReconcilesActualCost(t *testing.T) {
+	t.Setenv("KORIX_TEST_KEY", "k")
+	hits, body := 0, ""
+	ts := costServer(t, `,"usage":{"cost":0.004}`, &hits, &body)
+	defer ts.Close()
+	c := cfg(ts.URL)
+	c.MaxTokens, c.InPerM, c.OutPerM = 100, 10, 10 // worst case ~ (256+100)*10/1e6 = 0.00356
+	c.MaxRunUSD = 0.009
+	b, _ := New(c)
+	for i := 0; i < 2; i++ { // spent 0.004 then 0.008; third worst case 0.008+0.00356 > 0.009
+		if _, err := b.Complete(context.Background(), ""); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if _, err := b.Complete(context.Background(), ""); !errors.Is(err, ErrCostCap) || hits != 2 {
+		t.Fatalf("err %v hits %d (the capped call must not be sent)", err, hits)
+	}
+	if got := b.Spent(); got < 0.0079 || got > 0.0081 {
+		t.Fatalf("spent %v", got)
+	}
+}
+
+func TestMissingCostFailsClosedAndStopsLaterCalls(t *testing.T) {
+	t.Setenv("KORIX_TEST_KEY", "k")
+	hits, body := 0, ""
+	ts := costServer(t, ``, &hits, &body)
+	defer ts.Close()
+	b, _ := New(cfg(ts.URL))
+	if _, err := b.Complete(context.Background(), "hi"); err == nil {
+		t.Fatal("a reply with no cost was accepted")
+	}
+	if _, err := b.Complete(context.Background(), "hi"); err == nil || hits != 1 {
+		t.Fatalf("later call went out: err %v hits %d", err, hits)
+	}
+}
+
+func TestProviderIsPinnedWithNoFallbacks(t *testing.T) {
+	t.Setenv("KORIX_TEST_KEY", "k")
+	hits, body := 0, ""
+	ts := costServer(t, `,"usage":{"cost":0.001}`, &hits, &body)
+	defer ts.Close()
+	c := cfg(ts.URL)
+	c.Provider = "deepinfra"
+	b, _ := New(c)
+	if _, err := b.Complete(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"order":["deepinfra"]`, `"allow_fallbacks":false`, `"data_collection":"deny"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %s: %s", want, body)
 		}
 	}
 }
