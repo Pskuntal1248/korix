@@ -32,6 +32,7 @@ type Ledger struct {
 	run   string
 	start time.Time
 	now   func() time.Time
+	err   error
 }
 
 // Open creates or appends to the ledger at path.
@@ -46,9 +47,20 @@ func Open(path, run string) (*Ledger, error) {
 // Close closes the file.
 func (l *Ledger) Close() error { return l.f.Close() }
 
-func (l *Ledger) write(r Record) error {
+// Err reports the first persistence failure; evidence loss cannot become a pass.
+func (l *Ledger) Err() error { l.mu.Lock(); defer l.mu.Unlock(); return l.err }
+
+func (l *Ledger) write(r Record) (err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	defer func() {
+		if err != nil && l.err == nil {
+			l.err = err
+		}
+	}()
+	if l.err != nil {
+		return l.err
+	}
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
