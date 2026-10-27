@@ -141,3 +141,55 @@ the app, and a tool call that claims success proves nothing.
 
 Nothing here is implemented or tested. The Docker flags above are a plan, not
 verified behavior.
+
+
+## Status of the control plane (after the first implementation batch)
+
+Built and unit/fake tested (NOT yet run on real Docker; nothing here is a
+claim about isolation until that gate runs):
+
+- `dockercli.AgentRunArgs`: the agent container shape. Read-only root, one
+  64 MB noexec tmpfs at /work, `--cap-drop ALL`, `no-new-privileges`, pids and
+  memory limits, non-root numeric uid, `--network none` unless a user-defined
+  network is named, no mounts, no devices, no Docker socket. There is no field
+  to loosen any of these. A credential goes in by environment NAME only
+  (`-e NAME`, value from the docker CLI's own environment) so it is not in
+  argv; it is still visible to `docker inspect`.
+- Transport decision: a PRIVATE STDIN/STDOUT PIPE (`docker run -i`), one JSON
+  line per call, no token because the pipe belongs to this run's agent alone.
+  Why not a host listener: Docker's Desktop docs name `host.docker.internal`
+  for container-to-host traffic but do not say whether a listener bound to
+  127.0.0.1 is reachable or whether the container could then also reach other
+  loopback services on the host; that is unverified, and binding 0.0.0.0 would
+  expose the gateway to the LAN. The pipe avoids the question. Cost: an agent
+  that needs the network (a model API) cannot run this way yet, and that
+  needs its own egress decision (not built, not decided).
+- `gateway.Server`: serves `get_env`, `set_env`, `submit` (other tools answer
+  501, and the CLI refuses a scenario listing them). Same policy, per-call
+  deadline, size bounds, serialisation and audit over HTTP (token) and stream.
+  `get_env` is default-deny: every variable NAME is listed, a VALUE is shown
+  only for names in `agent.visibleEnv` (and never when it contains `@`).
+  Listing the names is fault-key discovery by design (as `env` would be); the
+  fault's params, the checks and the baseline are never sent.
+- `Backend.Env` / `Backend.SetEnv`: built from Korix's own record of the
+  container's current config (base plus every applied change), NOT from
+  `docker inspect`, so image- or host-inherited values are never pulled into
+  the agent view, and an injected fault is kept unless that exact variable is
+  overridden. There is no agent-facing reset; Reset is controller-only.
+- `agenthost.StreamHost` (a `runner.Agent`): starts the container, serves the
+  pipe, ends on submit, agent exit, or the phase deadline, always removes the
+  container and ends access. Agent exit without submit is an agent failure; a
+  gateway or launch failure is an environment failure (unscored).
+- `korix run` runs `custom_fault` with an agent only when `agent.runtime:
+  command` plus `agent.build` (the agent never runs on the host). The agent's
+  stderr goes to `agent-stderr.log` in the output dir: untrusted local
+  diagnostics, not in result.json. The gateway audit goes to
+  `gateway-audit.log` (names and sizes, never values).
+- `test/agent-e2e`: a scripted agent (no model) that repairs an env fault
+  through the gateway and prints isolation probes to stderr. It tests plumbing
+  and container flags, not agent intelligence.
+
+Still unverified until a real run: that every container flag takes effect, that
+the stdin/stdout channel behaves under a real `docker run -i`, that the app
+recreate keeps the agent's view and the controller's checks consistent, and
+what the container can and cannot reach.
