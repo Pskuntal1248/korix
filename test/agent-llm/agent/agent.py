@@ -55,7 +55,19 @@ def restart_app() -> str:
     return call("restart_app")
 
 
-TOOLS = [get_env, set_env, http_get, restart_app, submit]
+@tool
+def service_status(service: str) -> str:
+    """Observe one explicitly permitted graph service's running state."""
+    return call("service_status", {"service": service})
+
+
+@tool
+def restart_service(service: str) -> str:
+    """Restart one explicitly permitted graph service, retaining current state."""
+    return call("restart_service", {"service": service})
+
+
+TOOLS = [get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
