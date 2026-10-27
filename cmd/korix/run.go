@@ -37,6 +37,7 @@ func runCmd(args []string, out, errw io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	project := fs.String("project", ".", "project directory (relative build contexts and files resolve here)")
+	envFile := fs.String("env-file", "", "optional literal env file for the model key only; exported environment wins")
 	outDir := fs.String("out", "", "directory for result.json and ledger.jsonl (default korix-results/<run id>)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -89,7 +90,7 @@ func runCmd(args []string, out, errw io.Writer) int {
 	var ag runner.Agent
 	if withAgent {
 		ab := newAgentBackend(runID, *project)
-		a, closer, err := newAgent(s, ab, runID, dir)
+		a, closer, err := newAgentWithEnv(s, ab, runID, dir, *envFile)
 		if err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
 			return 3
