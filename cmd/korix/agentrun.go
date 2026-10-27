@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -79,16 +81,37 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 	if err != nil {
 		return nil, nil, err
 	}
-	audit, err := os.OpenFile(filepath.Join(outDir, "gateway-audit.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	actions, err := os.OpenFile(filepath.Join(outDir, "tool-actions.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, nil, err
 	}
+	audit, err := os.OpenFile(filepath.Join(outDir, "gateway-audit.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		actions.Close()
+		return nil, nil, err
+	}
+	var evidenceErr error
 	var mu sync.Mutex
 	visible := map[string]bool{}
 	for _, k := range s.Agent.VisibleEnv {
 		visible[k] = true
 	}
-	srv := &gateway.Server{Policy: pol, Exec: be, Broker: broker, VisibleEnv: visible, Audit: func(line string) {
+	srv := &gateway.Server{Record: func(a gateway.Action) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if evidenceErr != nil {
+			return evidenceErr
+		}
+		b, e := json.Marshal(a)
+		if e == nil {
+			_, e = actions.Write(append(b, '\n'))
+		}
+		if e == nil {
+			e = actions.Sync()
+		}
+		evidenceErr = e
+		return e
+	}, Policy: pol, Exec: be, Broker: broker, VisibleEnv: visible, Audit: func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
 		fmt.Fprintln(audit, line) // lines never carry values or a token
@@ -104,15 +127,34 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 	return agentFunc(func(ctx context.Context) error {
 		host.Spec.Image = be.AgentImage() // built during setup
 		err := host.Run(ctx)
+		if measured, ok := broker.(interface{ Usage() llmbroker.Usage }); ok {
+			b, e := json.MarshalIndent(measured.Usage(), "", "  ")
+			if e == nil {
+				e = os.WriteFile(filepath.Join(outDir, "model-usage.json"), append(b, '\n'), 0600)
+			}
+			if e != nil {
+				return errors.Join(err, e)
+			}
+		}
+		mu.Lock()
+		ee := evidenceErr
+		mu.Unlock()
+		if ee != nil {
+			return errors.Join(err, ee)
+		}
 		// The agent's own stderr, for local diagnostics only: untrusted, never
 		// fed back to an agent, kept out of result.json.
 		if tail := host.LastStderr(); tail != "" {
 			_ = os.WriteFile(filepath.Join(outDir, "agent-stderr.log"), []byte(tail), 0o644)
 		}
 		return err
-	}), audit, nil
+	}), evidenceCloser{audit, actions}, nil
 }
 
 type agentFunc func(context.Context) error
 
 func (f agentFunc) Run(ctx context.Context) error { return f(ctx) }
+
+type evidenceCloser struct{ a, b io.Closer }
+
+func (c evidenceCloser) Close() error { return errors.Join(c.a.Close(), c.b.Close()) }
