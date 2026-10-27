@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +39,9 @@ type Config struct {
 	InPerM, OutPerM float64
 	MaxRunUSD       float64
 	// Provider, if set, pins routing to that one provider slug with no
-	// fallbacks and data_collection "deny" (OpenRouter's provider object).
+	// fallbacks. Every request also carries data_collection "deny" and the
+	// prices above as max_price (OpenRouter's provider object); a provider that
+	// does not honour them is outside what Korix can enforce.
 	Provider string
 	// AllowLoopbackHTTP lets tests use a local http server. Never set by the CLI.
 	AllowLoopbackHTTP bool
@@ -118,11 +121,22 @@ type chatReq struct {
 	Stream    bool      `json:"stream"`
 	Provider  *provider `json:"provider,omitempty"`
 }
+
+// provider is OpenRouter's routing object. data_collection "deny" is always
+// sent (no opt-out here). max_price makes the provider enforce the operator's
+// per-million-token prices as a ceiling. order and allow_fallbacks are sent
+// only when the operator pins a provider slug.
 type provider struct {
-	Order          []string `json:"order"`
-	AllowFallbacks bool     `json:"allow_fallbacks"`
-	DataCollection string   `json:"data_collection"`
+	Order          []string  `json:"order,omitempty"`
+	AllowFallbacks *bool     `json:"allow_fallbacks,omitempty"`
+	DataCollection string    `json:"data_collection"`
+	MaxPrice       *maxPrice `json:"max_price,omitempty"`
 }
+type maxPrice struct {
+	Prompt     string `json:"prompt"`
+	Completion string `json:"completion"`
+}
+
 type message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -149,8 +163,16 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 		return "", ErrCostCap
 	}
 	cr0 := chatReq{Model: b.cfg.Model, Messages: []message{{"user", prompt}}, MaxTokens: b.cfg.MaxTokens}
+	cr0.Provider = &provider{
+		DataCollection: "deny",
+		MaxPrice: &maxPrice{
+			Prompt:     strconv.FormatFloat(b.cfg.InPerM, 'f', -1, 64),
+			Completion: strconv.FormatFloat(b.cfg.OutPerM, 'f', -1, 64),
+		},
+	}
 	if b.cfg.Provider != "" {
-		cr0.Provider = &provider{Order: []string{b.cfg.Provider}, DataCollection: "deny"}
+		no := false
+		cr0.Provider.Order, cr0.Provider.AllowFallbacks = []string{b.cfg.Provider}, &no
 	}
 	body, _ := json.Marshal(cr0)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.Endpoint, bytes.NewReader(body))
