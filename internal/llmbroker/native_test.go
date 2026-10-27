@@ -86,3 +86,17 @@ func TestNativeSchemaBytesCountBeforeSpend(t *testing.T) {
 		t.Fatal("schema cost was ignored")
 	}
 }
+
+func TestNativeRejectsDuplicateAndNullArgs(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"set_env", "http_get"}}}
+	for _, raw := range []string{`{"key":"A","key":"B","value":"C"}`, `{"key":"A","value":null}`, `{"key":"A","value":"C"} {}`} {
+		if b.validCall(ToolCall{"id", "function", FunctionCall{"set_env", raw}}) == nil {
+			t.Fatal("accepted", raw)
+		}
+	}
+	for _, raw := range []string{`[{"role":"user","role":"tool","content":"x"}]`, `[{"role":"user","content":"x"}] []`} {
+		if strictJSON(raw) == nil {
+			t.Fatal("accepted", raw)
+		}
+	}
+}
