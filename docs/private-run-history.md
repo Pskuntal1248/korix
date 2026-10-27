@@ -1,17 +1,28 @@
 # Reopenable private run history
 
 Each native agent run now retains `trajectory-private.jsonl`, mode0600, outside
-app/agent build contexts. Controller records exact allowed tool requests and
-responses with sequence/time and started/ended stages. It writes+fsyncs the
+app/agent build contexts. Controller records allowed tool requests and
+responses after its evidence-retention filter with sequence/time and started/ended stages. It writes+fsyncs the
 start BEFORE an effect and the end BEFORE the reply. A persistence failure
 prevents further effects/replies from being treated as successful; the agent
 phase becomes unscored. The file is bounded to16MiB. It records permitted model
-history/replies and tool observations, not provider credentials or auth tokens.
+history/replies and tool observations. Provider HTTP headers, the gateway bearer
+token and broker process/key environment are never fields in this trace schema.
+This is a data-flow boundary, not a claim that arbitrary model/app text is safe.
 `agent-context-private.json` separately retains the authored task, tool list,
 permitted services and visible-env NAMES, not hidden grading or environment data.
 
-These files can contain private app/model content. They are NOT redacted, NOT
-safe to share, NOT browser API output and NOT agent-writable mounts. Only use
+Environment tool values are withheld, including innocuous values. Native
+set_env arguments and get_env results are also withheld when they reappear in
+structured model messages. Other JSON credential-named fields, obvious bearer/
+basic strings, credential URLs and key=value forms get best-effort filtering.
+The controller task and stderr copies use the same text filter. No secret values
+are loaded or collected to build this filter. Stderr is private mode0600.
+
+These files still contain private app/model content. Filtering is NOT universal
+credential stripping: arbitrary unlabeled free text, fragmented/encoded secrets,
+unknown field names and copied environment values outside recognized tool shapes
+can remain. They are NOT safe to share, NOT browser API output and NOT agent-writable mounts. Only use
 synthetic/approved app data with external models. Gateway value-free audit and
 browser summaries remain separate. Denied request bodies are not put in the
 private trajectory. No raw history is added to result.json or the browser.
@@ -23,7 +34,7 @@ korix inspect-run --out korix-results/RUN --private-trajectory
 
 The default reopens recorded result/provenance/data/usage/plan/phase/action
 evidence and reports private trajectory row count, not its contents. The flag
-explicitly includes raw private trajectory and agent context in local output.
+explicitly includes retention-filtered private trajectory and agent context in local output.
 It starts no Docker, agent or model calls. Missing result/cleanup evidence stays
 missing; a phase start without end is not a pass. Inputs must be a real output
 directory and bounded regular evidence files; artifact symlinks are refused.
@@ -47,4 +58,8 @@ Automated tests prove failed start recording prevents mutation, failed end
 recording prevents successful reply, private permissions, default withholding,
 explicit reopen, failed/incomplete run handling and symlink refusal. Both actual
 Python/native CLI flows produce and reopen these files with fake provider and
-backend. New real-Docker history evidence remains unverified here.
+backend. Credential fixture tests cover authorization/cookie/API-key JSON, nested native
+arguments, environment result correlation, credential URLs, ordinary preserved
+app data, residual unlabeled text and nesting limits. Execution inputs are not
+changed by persistence filtering. New real-Docker history evidence remains
+unverified here.
