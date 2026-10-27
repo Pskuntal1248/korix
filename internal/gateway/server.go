@@ -204,7 +204,7 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 		s.audit("refused: %s", Audit(r))
 		return http.StatusForbidden, Response{Error: err.Error()}
 	}
-	if (r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
+	if (r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
 		return http.StatusForbidden, Response{Error: "service outside this agent scope"}
 	}
 	s.mu.Lock()
@@ -302,6 +302,14 @@ var errNotBuilt = errors.New("this tool is allowed by the scenario but not imple
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 	switch r.Tool {
+	case ToolServiceLogs:
+		logs, ok := s.Exec.(interface {
+			ServiceLogs(context.Context, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return logs.ServiceLogs(ctx, r.Args["service"])
 	case ToolServiceStatus, ToolRestartService:
 		services, ok := s.Exec.(interface {
 			ServiceStatus(context.Context, string) (string, error)
