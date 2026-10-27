@@ -48,7 +48,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true}
+var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -148,7 +148,7 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "env" {
 			continue
 		}
-		if p.Graph == nil && f.Type == scenario.FaultProcessKill {
+		if f.Type == scenario.FaultProcessKill {
 			continue
 		}
 		return p, fmt.Errorf("fault %s/source %s unsupported by selected runtime", f.Type, f.ConfigSource())
