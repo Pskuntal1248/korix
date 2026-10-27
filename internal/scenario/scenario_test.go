@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func parse(t *testing.T, y string) *Scenario {
@@ -308,6 +309,15 @@ func TestProcessKillParams(t *testing.T) {
 	for name, p := range bad {
 		if err := parse(t, mk(p)).Validate(); err == nil {
 			t.Errorf("%s: expected a validation error", name)
+		}
+	}
+}
+
+func TestJSONOracleSchemaConstraints(t *testing.T) {
+	for _, check := range []Check{{ID: "x", Type: CheckHTTP, Path: "/", JSONEquals: `{"id":1,"id":1}`}, {ID: "x", Type: CheckHTTP, Path: "/", Body: "x", JSONEquals: `{}`}, {ID: "x", Type: CheckHTTP, Path: "/", JSONRecords: &JSONRecords{Expected: `[{"id":1},{"id":1}]`, Keys: []string{"id"}}}, {ID: "x", Type: CheckCommand, Run: "true", JSONEquals: `{}`}} {
+		s := &Scenario{APIVersion: APIVersion, Kind: Kind, Mode: ModeResilience, Metadata: Metadata{Name: "json-oracle"}, App: App{Image: "test", Port: 80, Health: Health{Path: "/"}}, Faults: []Fault{{ID: "kill", Type: FaultProcessKill, Target: "app"}}, Checks: []Check{check}, Limits: Limits{Setup: Duration{time.Second}, Grade: Duration{time.Second}}}
+		if e := s.Validate(); e == nil {
+			t.Fatal(check)
 		}
 	}
 }
