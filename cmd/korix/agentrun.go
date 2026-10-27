@@ -130,7 +130,7 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 		if measured, ok := broker.(interface{ Usage() llmbroker.Usage }); ok {
 			b, e := json.MarshalIndent(measured.Usage(), "", "  ")
 			if e == nil {
-				e = os.WriteFile(filepath.Join(outDir, "model-usage.json"), append(b, '\n'), 0600)
+				e = durableEvidence(filepath.Join(outDir, "model-usage.json"), append(b, '\n'))
 			}
 			if e != nil {
 				return errors.Join(err, e)
@@ -158,3 +158,33 @@ func (f agentFunc) Run(ctx context.Context) error { return f(ctx) }
 type evidenceCloser struct{ a, b io.Closer }
 
 func (c evidenceCloser) Close() error { return errors.Join(c.a.Close(), c.b.Close()) }
+
+func durableEvidence(path string, b []byte) error {
+	f, e := os.CreateTemp(filepath.Dir(path), ".evidence-")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	if e = f.Chmod(0600); e == nil {
+		_, e = f.Write(b)
+	}
+	if e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	if ce != nil {
+		return ce
+	}
+	if e = os.Rename(f.Name(), path); e != nil {
+		return e
+	}
+	d, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	return d.Sync()
+}
