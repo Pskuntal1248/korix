@@ -147,3 +147,17 @@ path need a liveness/readiness endpoint that remains meaningful under the chosen
 fault; a fault that prevents declared readiness is unscored as an incompatible
 scenario/environment, not a successful repair. General disruption-window policy
 and continuous availability grading remain unimplemented.
+
+## Explicit hidden check targets
+
+Hidden HTTP/command checks may set `target: service-id` for a compiled graph
+service; omitted target remains primary. This resolves to that run's controlled
+service backend/relay, never a browser-supplied URL. Unknown targets fail before
+Docker setup; runtime resolution also fails closed. Fault targets now accept
+explicit graph IDs but must exist and use supported config-env injection.
+Checks against a DB service can verify preserved behavior independently from an
+API that proxies it. This adapter still needs HTTP-fronted readiness per service;
+this is NOT a generic SQL/protocol adapter. No generic data migration/reset added.
+Default hidden-check HTTP client refuses redirects, preventing a graph service
+from redirecting its evaluator onto an unrelated host. Agent-target tools remain
+primary-only until their own explicit capability/allowlist contract is implemented.
