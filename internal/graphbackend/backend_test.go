@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func pol() application.Policy {
@@ -218,5 +220,83 @@ func TestInternalNetworkUsesControlRelayNotAppPublishing(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatal("missing", want)
 		}
+	}
+}
+
+// Recreate returns 'running' before the service listens. The graph must wait
+// for declared readiness, not sample hidden preservation during startup.
+func TestRecreationReadinessBarrierBeforePreservation(t *testing.T) {
+	r, s := fixture(t, model)
+	var ready atomic.Bool
+	ready.Store(true)
+	var fault atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ready.Load() {
+			hj := w.(http.Hijacker)
+			conn, _, _ := hj.Hijack()
+			conn.Close()
+			return
+		}
+		if r.URL.Path == "/health" {
+			return
+		}
+		if r.URL.Path == "/records" && fault.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		fmt.Fprint(w, "seed-v1")
+	}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	recreates := 0
+	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if args[0] == "port" {
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		if args[0] == "inspect" {
+			value := "ok"
+			if fault.Load() {
+				value = "broken"
+			}
+			return fmt.Sprintf(`[{"State":{"Running":true},"Config":{"Env":[%q]}}]`, "APP_MODE="+value), nil
+		}
+		if args[0] == "run" {
+			line := strings.Join(args, " ")
+			if strings.Contains(line, "--name korix-app-") && strings.Contains(line, "-api ") {
+				recreates++
+				if recreates > 1 {
+					fault.Store(strings.Contains(line, "APP_MODE=broken"))
+					ready.Store(false)
+					wg.Add(1)
+					go func() { defer wg.Done(); time.Sleep(100 * time.Millisecond); ready.Store(true) }()
+				}
+			}
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	for _, be := range b.services {
+		be.Poll = 5 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	inj, e := b.Inject(ctx, scenario.Fault{Type: scenario.FaultConfigFailure, Target: "api", Params: map[string]string{"source": "env", "key": "APP_MODE", "value": "broken"}})
+	if e != nil || !inj.Applied || !ready.Load() {
+		t.Fatal(inj, e)
+	}
+	resp, e := http.Get(srv.URL + "/preserved")
+	if e != nil {
+		t.Fatal("preservation hit startup gap", e)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	if _, e = b.SetEnv(ctx, "APP_MODE", "ok"); e != nil || !ready.Load() {
+		t.Fatal("repair returned before readiness", e)
 	}
 }
