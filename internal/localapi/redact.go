@@ -35,7 +35,7 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			safe := []gateway.Action{}
 			for _, a := range rows {
 				switch a.Tool {
-				case "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
+				case "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
 				default:
 					a.Tool = "unknown"
 				}
@@ -59,7 +59,7 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 				for i, r := range v.Results {
 					reason := r.Reason
 					switch reason {
-					case "", "bad_request", "wrong_status", "no_exec", "nonzero_exit", "unknown_check", "sustain_not_reached", "http_status", "body_mismatch", "unreachable", "infra_error", "app_not_running", "command_failed", "sustain_failed", "unsupported_check":
+					case "", "json_mismatch", "records_mismatch", "body_oversized", "body_unreadable", "bad_request", "wrong_status", "no_exec", "nonzero_exit", "unknown_check", "sustain_not_reached", "http_status", "body_mismatch", "unreachable", "infra_error", "app_not_running", "command_failed", "sustain_failed", "unsupported_check":
 					default:
 						reason = "withheld"
 					}
