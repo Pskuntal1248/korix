@@ -42,6 +42,10 @@ func (b *Broker) nativeTools() []Tool {
 		required := []string{}
 		desc := ""
 		switch n {
+		case "http_get":
+			desc = "Observe status and bounded body from this run's app at a relative path. No redirects."
+			props["path"] = map[string]any{"type": "string"}
+			required = []string{"path"}
 		case "get_env":
 			desc = "Read the app configuration fields visible to this agent."
 		case "set_env":
@@ -82,7 +86,11 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "set_env" {
+	if c.Function.Name == "http_get" {
+		if len(a) != 1 || a["path"] == "" || len(a["path"]) > 2048 {
+			return errors.New("llmbroker: invalid http_get arguments")
+		}
+	} else if c.Function.Name == "set_env" {
 		if len(a) != 2 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
 			return errors.New("llmbroker: invalid set_env arguments")
 		}
