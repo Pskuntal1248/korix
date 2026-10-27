@@ -119,6 +119,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		if s.App.Compose != nil {
 			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
+			if admitted.Data != nil {
+				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
+			}
 			ab = graph
 		}
 		a, closer, err := newAgentWithEnv(s, ab, runID, dir, *envFile)
@@ -133,6 +136,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		if s.App.Compose != nil {
 			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
+			if admitted.Data != nil {
+				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
+			}
 			be = graph
 		}
 	}
@@ -158,6 +164,20 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		}
 	}
 	res, runErr := runner.Run(ctx, s, be, ag, l)
+	if graph, ok := be.(*graphbackend.Backend); ok && graph.DataEvidence != nil {
+		data, e := json.MarshalIndent(graph.DataEvidence, "", "  ")
+		if e == nil {
+			e = durableEvidence(filepath.Join(dir, "data-seed.json"), append(data, '\n'))
+		}
+		if e != nil {
+			if res != nil {
+				res.Scored = false
+				res.Passed = false
+				res.Reason = "data_evidence_write_failed"
+			}
+			runErr = errors.Join(runErr, e)
+		}
+	}
 	if res == nil {
 		fmt.Fprintf(errw, "error: %v\n", runErr)
 		return 3
