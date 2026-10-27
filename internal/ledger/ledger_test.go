@@ -45,3 +45,22 @@ func TestReadSkipsTornLine(t *testing.T) {
 		t.Fatalf("recs=%v err=%v", recs, err)
 	}
 }
+
+func TestPersistenceFailureIsRetained(t *testing.T) {
+	l, err := Open(filepath.Join(t.TempDir(), "ledger.jsonl"), "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	end := l.Start("setup")
+	if l.Err() == nil {
+		t.Fatal("closed ledger failure hidden")
+	}
+	first := l.Err()
+	end("ok", "", "")
+	if l.Err() != first {
+		t.Fatal("first persistence error lost")
+	}
+}
