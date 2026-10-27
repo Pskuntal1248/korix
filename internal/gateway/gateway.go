@@ -49,6 +49,7 @@ type Limits struct {
 	MaxWrite    int           // bytes written by write_file
 	MaxOutput   int           // bytes returned to the agent
 	CallTimeout time.Duration // deadline for one call
+	MaxCalls    int           // calls (including refused and malformed ones) per run
 }
 
 const (
@@ -56,6 +57,7 @@ const (
 	DefaultMaxWrite    = 256 << 10
 	DefaultMaxOutput   = 64 << 10
 	DefaultCallTimeout = 30 * time.Second
+	DefaultMaxCalls    = 100
 )
 
 func (l Limits) withDefaults() Limits {
@@ -67,6 +69,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxOutput <= 0 {
 		l.MaxOutput = DefaultMaxOutput
+	}
+	if l.MaxCalls <= 0 {
+		l.MaxCalls = DefaultMaxCalls
 	}
 	if l.CallTimeout <= 0 {
 		l.CallTimeout = DefaultCallTimeout
