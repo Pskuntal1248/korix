@@ -1,0 +1,76 @@
+# Synthetic explicit-seed fixture, not generic application import.
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata:
+  name: explicit-seed-multiservice-native-repair
+mode: incident_library
+app:
+  compose:
+    file: test/multiservice/compose.yaml
+    service: api
+    port: 8080
+  health:
+    path: /health
+  data:
+    seed:
+      adapter: sqlite-declarative-v1
+      service: db
+      volume: records
+      database: /data/records.sqlite
+      fixture: test/multiservice/seed.json
+incident:
+  id: config-propagation-invalid
+  version: '2'
+  target: api
+  key: APP_MODE
+  value: broken
+  expectedCheck: up
+agent:
+  runtime: command
+  entrypoint: python /agent/agent.py
+  build:
+    context: test/agent-llm/agent
+  tools:
+  - get_env
+  - set_env
+  - http_get
+  - llm
+  - submit
+  visibleEnv:
+  - APP_MODE
+  maxSteps: 30
+  llm:
+    endpoint: https://llm.example.invalid/v1/chat/completions
+    model: CHANGE-ME
+    keyEnv: OPENROUTER_API_KEY
+    reasoningEffort: none
+    maxCalls: 10
+    maxTokens: 128
+    inPricePerM: 1.0
+    outPricePerM: 1.0
+    maxCostUSD: 0.05
+  task: The web app answers every request with an error. Its documentation says the
+    APP_MODE setting uses the value "ok" in normal operation. Find out why the app
+    is failing, fix it, then submit.
+checks:
+- id: up
+  type: http
+  path: /records
+  bodyContains: seed-v1
+- id: data
+  type: http
+  path: /preserved
+  bodyContains: seed-v1
+- id: declared-data
+  type: http
+  target: db
+  path: /records
+  bodyContains: declared-second-record
+preserve:
+- data
+- declared-data
+limits:
+  setup: 3m
+  agent: 3m
+  grade: 1m
+  teardown: 1m
