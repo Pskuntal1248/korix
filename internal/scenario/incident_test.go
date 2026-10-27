@@ -50,3 +50,21 @@ func TestIncidentRejectsUnsupportedBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphIncidentVersionIsExplicit(t *testing.T) {
+	s := incidentInput()
+	s.App = App{Compose: &Compose{File: "compose.yaml", Service: "api", Port: 8080}}
+	s.Incident.Target = "api"
+	if _, _, e := s.ResolveIncident(); e == nil {
+		t.Fatal("v1 silently expanded")
+	}
+	s.Incident.Version = "2"
+	out, recipe, e := s.ResolveIncident()
+	if e != nil || recipe.Version != "2" || out.Faults[0].Target != "api" {
+		t.Fatal(out, recipe, e)
+	}
+	s.Incident.Target = "db"
+	if _, _, e = s.ResolveIncident(); e == nil {
+		t.Fatal("nonprimary repair scope accepted")
+	}
+}
