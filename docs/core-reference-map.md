@@ -131,3 +131,13 @@ Korix now offers scoped graph service state/restart tools and an authored
 nonprimary process-crash recipe, with independent final record checks. See
 [service tools](service-tools.md). This is NOT those flags, app workflows,
 Stratus Kubernetes breadth, transaction correctness or full incident coverage.
+
+## Private trajectory boundary
+
+Consulted `sregym/run_artifacts.py` and Stratus driver's trajectory serializer:
+controller-owned artifacts remain outside agent writes, tool-call identities
+must survive serialization, publication happens after runtime cleanup. Korix now
+fsyncs private tool request/response pairs with sequence/time and reopens local
+run evidence explicitly. See [private run history](private-run-history.md).
+This is not full ATIF, opaque publication, browser-safe raw history, tamper-proof
+storage, complete model reasoning or automatic abandoned-runtime recovery.
