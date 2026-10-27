@@ -150,3 +150,9 @@ This is stage-boundary evidence, not continuous load or proof of no transient
 outages during repair; an allowed container recreation may interrupt service.
 The shared runner applies this contract across all runnable modes. Benchmark
 orchestration remains unsupported, not enabled by adding this field.
+
+## Bounded stage workload
+
+Optional `workload: {checks: [id], samples: 3, interval: 1s}` selects hidden
+HTTP checks for baseline and post-repair samples. See [semantics and bounds](workload.md).
+This is stage measurement, not continuous traffic or general code correctness.
