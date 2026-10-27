@@ -1,0 +1,148 @@
+// Package admission is the shared effect-free runtime admission/compiler.
+// Validation is syntax; admission is whether this installed engine can execute
+// the requested app/fault/check/agent without silently dropping requirements.
+package admission
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/graphbackend"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const Version = "korix/admission-v1alpha1"
+
+type Prepared struct {
+	APIVersion      string                   `json:"api_version"`
+	Runtime         string                   `json:"runtime"`
+	Runnable        bool                     `json:"runnable"`
+	Policy          application.Policy       `json:"-"`
+	Graph           *application.ComposePlan `json:"graph,omitempty"`
+	MissingEvidence []string                 `json:"missing_evidence"`
+}
+
+func LoadPolicy(path string) (application.Policy, error) {
+	var p application.Policy
+	f, e := os.Open(path)
+	if e != nil {
+		return p, e
+	}
+	defer f.Close()
+	d := json.NewDecoder(io.LimitReader(f, 65537))
+	d.DisallowUnknownFields()
+	if e = d.Decode(&p); e != nil {
+		return p, e
+	}
+	var x any
+	if d.Decode(&x) != io.EOF {
+		return p, errors.New("one runtime policy document required")
+	}
+	return p, p.Validate()
+}
+
+var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true}
+
+func AgentSupport(s *scenario.Scenario) error {
+	a := s.Agent
+	if a == nil {
+		return fmt.Errorf("%s mode needs an agent block", s.Mode)
+	}
+	if a.Runtime != "command" || a.Build == nil {
+		return errors.New("agents run only in a container: use agent.runtime command and agent.build")
+	}
+	for _, t := range a.Tools {
+		if !tools[t] {
+			return fmt.Errorf("agent tool %q is not implemented in this build", t)
+		}
+	}
+	return nil
+}
+func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
+	p := Prepared{APIVersion: Version, Runtime: "docker-single", MissingEvidence: []string{"admission performs no build/deployment and proves no actual runtime success", "source/image/dataset identities and deterministic reset proof incomplete"}}
+	if s == nil {
+		return p, errors.New("scenario required")
+	}
+	if e := s.Validate(); e != nil {
+		return p, e
+	}
+	root, e := filepath.Abs(root)
+	if e != nil {
+		return p, e
+	}
+	resolved, _, e := s.ResolveIncident()
+	if e != nil {
+		return p, e
+	}
+	if s.Mode != scenario.ModeResilience && s.Mode != scenario.ModeCustomFault && s.Mode != scenario.ModeIncidentLibrary {
+		return p, errors.New("single-run admission supports resilience/custom_fault/incident_library; compare expands cases")
+	}
+	if s.Mode != scenario.ModeResilience {
+		if e = AgentSupport(s); e != nil {
+			return p, e
+		}
+	}
+	if e = s.CheckPaths(root); e != nil {
+		return p, e
+	}
+	if s.App.Data != nil {
+		return p, errors.New("generic app.data schema/fixtures unsupported: explicit data adapter required")
+	}
+	ids := map[string]bool{"app": true}
+	if s.App.Compose != nil {
+		p.Runtime = "docker-graph"
+		if policy == "" {
+			return p, errors.New("graph requires --runtime-policy")
+		}
+		rp, e := LoadPolicy(policy)
+		if e != nil {
+			return p, e
+		}
+		p.Policy = rp
+		if s.Agent != nil && s.Agent.Build != nil && !rp.TrustedLocalBuild {
+			return p, errors.New("agent build requires explicit local-build trust")
+		}
+		g, e := graphbackend.Prepare(root, s.App.Compose.File, rp)
+		if e != nil {
+			return p, e
+		}
+		p.Graph = &g
+		ids = map[string]bool{}
+		for _, svc := range g.Application.Services {
+			ids[svc.ID] = true
+			if svc.Port < 1 || !strings.HasPrefix(svc.ReadinessPath, "/") || strings.HasPrefix(svc.ReadinessPath, "//") {
+				return p, errors.New("graph services require explicit HTTP readiness/port")
+			}
+			if svc.ID == s.App.Compose.Service && svc.Port != s.App.Compose.Port {
+				return p, errors.New("graph primary port mismatch")
+			}
+		}
+		if !ids[s.App.Compose.Service] {
+			return p, errors.New("graph primary missing")
+		}
+	}
+	for _, c := range s.Checks {
+		if c.Target != "" && !ids[c.Target] {
+			return p, errors.New("hidden check target missing from admitted app")
+		}
+	}
+	for _, f := range resolved.Faults {
+		if !ids[f.Target] {
+			return p, errors.New("fault target missing from admitted app")
+		}
+		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "env" {
+			continue
+		}
+		if p.Graph == nil && f.Type == scenario.FaultProcessKill {
+			continue
+		}
+		return p, fmt.Errorf("fault %s/source %s unsupported by selected runtime", f.Type, f.ConfigSource())
+	}
+	p.Runnable = true
+	return p, nil
+}
