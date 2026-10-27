@@ -240,3 +240,39 @@ func TestScopedRestartTool(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+type servicesFake struct {
+	fakeExec
+	calls []string
+}
+
+func (e *servicesFake) ServiceStatus(_ context.Context, id string) (string, error) {
+	e.calls = append(e.calls, "status:"+id)
+	return `{"running":false}`, nil
+}
+func (e *servicesFake) RestartService(_ context.Context, id string) (string, error) {
+	e.calls = append(e.calls, "restart:"+id)
+	return "running", nil
+}
+func TestGraphServiceGrantNeverWidensToAnyService(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolServiceStatus, ToolRestartService, ToolSubmit}, nil, Limits{})
+	e := &servicesFake{}
+	s := &Server{Policy: p, Exec: e, AllowedServices: map[string]bool{"db": true}}
+	for _, r := range []Request{{Tool: ToolServiceStatus, Args: map[string]string{"service": "production"}}, {Tool: ToolRestartService, Args: map[string]string{"service": "db", "command": "shell"}}, {Tool: ToolRestartService, Args: map[string]string{"service": "../db"}}} {
+		if code, _ := s.Do(context.Background(), r); code != 403 || len(e.calls) != 0 {
+			t.Fatal(code, e.calls)
+		}
+	}
+	for _, tool := range []string{ToolServiceStatus, ToolRestartService} {
+		if code, r := s.Do(context.Background(), Request{Tool: tool, Args: map[string]string{"service": "db"}}); code != 200 || !r.OK {
+			t.Fatal(code, r)
+		}
+	}
+	if strings.Join(e.calls, ",") != "status:db,restart:db" {
+		t.Fatal(e.calls)
+	}
+	s.Close()
+	if code, _ := s.Do(context.Background(), Request{Tool: ToolRestartService, Args: map[string]string{"service": "db"}}); code != 410 || len(e.calls) != 2 {
+		t.Fatal(code)
+	}
+}
