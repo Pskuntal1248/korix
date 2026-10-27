@@ -20,11 +20,12 @@ import (
 
 // Real Docker + real native Python graph + local scripted provider. No external
 // model, user key or paid requests. Must not be called a model-quality test.
-func TestLiveNativeIncidentCLI(t *testing.T)                { liveNative(t, false, false, false) }
-func TestLiveNativeMultiServiceCLI(t *testing.T)            { liveNative(t, true, false, false) }
-func TestLiveNativeExplicitSeedCLI(t *testing.T)            { liveNative(t, true, true, false) }
-func TestLiveNativeProcessDataPreservationCLI(t *testing.T) { liveNative(t, true, true, true) }
-func liveNative(t *testing.T, multiservice, explicitSeed, process bool) {
+func TestLiveNativeIncidentCLI(t *testing.T)                { liveNative(t, false, false, false, false) }
+func TestLiveNativeMultiServiceCLI(t *testing.T)            { liveNative(t, true, false, false, false) }
+func TestLiveNativeExplicitSeedCLI(t *testing.T)            { liveNative(t, true, true, false, false) }
+func TestLiveNativeProcessDataPreservationCLI(t *testing.T) { liveNative(t, true, true, true, false) }
+func TestLiveNativeDependencyDataRecoveryCLI(t *testing.T)  { liveNative(t, true, true, false, true) }
+func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
 	}
@@ -47,12 +48,18 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process bool) {
 		if process {
 			wantTools = 3
 		}
+		if dependency {
+			wantTools = 4
+		}
 		if len(req.Tools) != wantTools {
 			t.Error("native schemas missing")
 		}
 		names := []string{"http_get", "get_env", "set_env", "http_get", "submit"}
 		if process {
 			names = []string{"http_get", "http_get", "restart_app", "http_get", "submit"}
+		}
+		if dependency {
+			names = []string{"http_get", "service_status", "restart_service", "http_get", "submit"}
 		}
 		if hits >= len(names) {
 			t.Error("unexpected call")
@@ -67,8 +74,11 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process bool) {
 			}
 			args = fmt.Sprintf(`{"path":%q}`, path)
 		}
-		if hits == 2 && !process {
+		if hits == 2 && !process && !dependency {
 			args = `{"key":"APP_MODE","value":"ok"}`
+		}
+		if dependency && (hits == 1 || hits == 2) {
+			args = `{"service":"db"}`
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: string(rune('a' + hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
 		hits++
@@ -97,6 +107,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process bool) {
 	}
 	if process {
 		fixture = "test/multiservice/process-scenario.yaml"
+	}
+	if dependency {
+		fixture = "test/multiservice/dependency-scenario.yaml"
 	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
@@ -138,6 +151,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process bool) {
 	expectedTools := []string{"http_get", "get_env", "set_env", "submit"}
 	if process {
 		expectedTools = []string{"http_get", "restart_app", "submit"}
+	}
+	if dependency {
+		expectedTools = []string{"http_get", "service_status", "restart_service", "submit"}
 	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(string(audit), tool) {
