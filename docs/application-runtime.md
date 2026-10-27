@@ -1,0 +1,115 @@
+# Application runtime contracts (experimental)
+
+Korix targets SRE failure/recovery tests and developer correctness/agent repair
+checks on one engine. Current functionality is narrower than the full product.
+
+## Preparation is not execution
+
+`korix prepare <directory>` reads nested package/build manifests and fingerprints
+those metadata files. It follows no symlinks, skips common dependency trees,
+reads no `.env`, installs nothing and executes no repository scripts. Evidence
+kinds include Node, Python, Go, Rust, JVM, .NET, Ruby, PHP, Elixir, Dart and Docker.
+That is a detector registry, not a promise to build/run these ecosystems. Script
+names, not script bodies, are emitted. Scan budgets are operator flags. An
+incomplete scan exits nonzero. `runnable:false` is deliberate: general automatic
+code-only runnable import is NOT implemented. Metadata hashes are NOT a complete
+source digest or a reproducible app-image identity.
+
+## Versioned graph
+
+`korix/application-v1alpha1` declares stable services, dependencies, readiness,
+image/build source, resource requests and ephemeral/run-volume state. Compilation
+rejects missing/cyclic dependencies, unsupported runtime capabilities and resource
+requests exceeding operator per-service or total budgets. Zero policy budgets
+are invalid, not unlimited. Missing service requests receive operator defaults.
+The declaration fingerprint does not fingerprint source trees, runtime images,
+volume contents or observed state.
+
+The existing `korix/v1alpha1` Scenario and single-container adapter are retained.
+The new application contract is separate, not a silent schema replacement. The
+four modes remain the product target; benchmark execution is still unavailable.
+
+## Restricted multi-service adapter
+
+The experimental path accepts an explicitly supported Compose SUBSET, not all
+Compose. It does not invoke `docker compose up` on project content. Unknown
+fields fail rather than having their effects discarded. Accepted service fields:
+
+- exactly one `image` OR `build: {context, dockerfile}`
+- `depends_on: [service-id]` (acyclic)
+- one HTTP port in `expose: [port]`
+- `x-korix-readiness: /path` (every service needs explicit HTTP readiness)
+- optional `x-korix-resources: {memory_mib, cpu, pids, tmpfs_mib}`
+- optional `volumes: [name:/container/path]` (or `:ro`), declared as empty
+  entries under top-level `volumes`.
+
+Unsupported: regular Compose healthchecks/command/environment/env_file/secrets,
+includes/interpolation/extensions other than the two above, profiles, anchors,
+host network/privileges/devices/socket/bind mounts, external volumes/networks,
+replicas, arbitrary DB readiness protocols and every unlisted Compose field.
+This is NOT general existing-Compose import. Current scenario tools and hidden
+HTTP checks bind the primary service; the graph internally resolves service
+identities. Multi-target tool schemas and per-service oracles are future work.
+
+Run with an operator-selected JSON `--runtime-policy PATH`. Required properties:
+`per_service_max`, `application_total_max`, `default_service`, each containing
+positive `memory_mib`, `cpu`, `pids`, `tmpfs_mib`, plus `trusted_local_build`.
+See `test/multiservice/runtime-policy.json` for a TEST profile, not large-app specs.
+Imported content cannot enable build trust. Policy is an operator input separate
+from project evidence. Agent builds also require that local-build trust.
+
+Effective memory/CPU/PIDs flags are passed for each service. Run-owned volumes
+persist through recreation of a service, and cleanup removes only resources
+carrying the run label, including volumes. An internal network has per-service
+DNS aliases; controller HTTP uses loopback random port publications. This is not
+strong isolation between app services. Setup starts dependencies and verifies
+their declared readiness before dependents. Failure triggers scoped cleanup.
+Application-plan.json is private and records preflight declarations/input digest.
+Compose bytes are checked again against preflight before runtime side effects.
+
+Not implemented: Docker VM/host capacity measurement, concurrent-run admission,
+log/disk/image-cache/volume/build resource enforcement, arbitrary data migrations
+and restoration, full-source/image/dataset fingerprints, recovery after process
+or host death, generic run/cancel/watch server, multi-service model quality tests.
+A resource declaration is not proof the host has spare capacity.
+
+## Build trust boundary
+
+A local operator may explicitly trust their own source/build context. Dockerfile
+RUN steps execute code and can use the builder's network. Docker daemon access
+and image/build cache are trusted. Build contexts must stay within the selected
+project, and controller evidence output stays outside build contexts. Do not
+place credentials or private files in source contexts expecting Korix to scrub
+them. This implementation is NOT a hostile uploaded-repository sandbox and must
+not be exposed as public build infrastructure. No host settings are changed.
+
+## Synthetic acceptance fixture
+
+`test/multiservice` is an authored test app: API plus Python HTTP-fronted SQLite
+DB, seed-v1 record in a run-owned volume. It is NOT a Postgres/MySQL integration
+or arbitrary user app. Tests use the normal incident runner and native Python
+agent with a local scripted provider, assert broken behavior and preserved data,
+repair the API configuration, check data and clean up, then repeat with a NEW
+run/volume. No real model intelligence or paid provider is exercised.
+
+`TestLiveNativeMultiServiceCLI` requires real Docker and is excluded from normal
+checks. Until that gate actually passes on a target host, multi-service runtime
+is code-tested only. Its prepared presence is not evidence of a live pass.
+
+## Source basis
+
+- https://docs.docker.com/compose/intro/compose-application-model/
+- https://docs.docker.com/reference/compose-file/services/
+- https://docs.docker.com/engine/containers/resource_constraints/
+- https://docs.docker.com/build/building/secrets/
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/service/apps/app_registry.py
+- https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/service/apps/base.py
+- https://docs.npmjs.com/cli/v11/configuring-npm/package-json/
+- https://packaging.python.org/en/latest/specifications/pyproject-toml/
+- https://go.dev/doc/modules/gomod-ref
+
+Incident recipe `config-propagation-invalid` version 1 keeps its original
+single-container restrictions. Version 2 explicitly permits the primary service
+of a policy-prepared graph. Same source/fidelity caveat, not a new real incident.
+Primary-service tool/check scope is still mandatory; arbitrary graph targets
+are not silently enabled.
