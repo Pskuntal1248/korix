@@ -548,3 +548,58 @@ func TestStoppedConfigGraphManifestationNotInfrastructureError(t *testing.T) {
 		t.Fatal(inj, e)
 	}
 }
+
+func TestDependencyStateRestartDoesNotTouchPrimaryOrVolumes(t *testing.T) {
+	r, s := fixture(t, model)
+	dbRunning := true
+	events := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(_ context.Context, a ...string) (string, error) {
+		events = append(events, strings.Join(a, " "))
+		switch a[0] {
+		case "kill":
+			if strings.HasSuffix(a[len(a)-1], "-db") {
+				dbRunning = false
+			}
+		case "start":
+			dbRunning = true
+		case "inspect":
+			running := true
+			if strings.HasSuffix(a[1], "-db") {
+				running = dbRunning
+			}
+			return fmt.Sprintf(`[{"State":{"Running":%v,"Status":"exited","ExitCode":137}}]`, running), nil
+		case "port":
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	events = nil
+	inj, e := b.Inject(context.Background(), scenario.Fault{ID: "f", Target: "db", Type: scenario.FaultProcessKill, Params: map[string]string{"mode": "crash"}})
+	if e != nil || !inj.Applied || dbRunning {
+		t.Fatal(inj, e)
+	}
+	status, e := b.ServiceStatus(context.Background(), "db")
+	if e != nil || !strings.Contains(status, `"running":false`) {
+		t.Fatal(status, e)
+	}
+	if _, e = b.RestartService(context.Background(), "db"); e != nil || !dbRunning {
+		t.Fatal(e)
+	}
+	if _, e = b.ServiceStatus(context.Background(), "outside"); e == nil {
+		t.Fatal("unknown service observed")
+	}
+	if _, e = b.RestartService(context.Background(), "outside"); e == nil {
+		t.Fatal("unknown service mutated")
+	}
+	for _, line := range events {
+		if strings.Contains(line, "-api") || strings.HasPrefix(line, "volume ") || strings.HasPrefix(line, "rm ") {
+			t.Fatal("unrelated mutation", line)
+		}
+	}
+}
