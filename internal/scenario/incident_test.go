@@ -1,0 +1,52 @@
+package scenario
+
+import (
+	"strings"
+	"testing"
+)
+
+func incidentInput() *Scenario {
+	return &Scenario{Mode: ModeIncidentLibrary, App: App{Image: "test", Port: 8080}, Incident: &Incident{ID: "config-propagation-invalid", Version: "1", Target: "app", Key: "APP_MODE", Value: "broken", ExpectedCheck: "up"}, Agent: &Agent{Tools: []string{"get_env", "set_env", "submit"}, VisibleEnv: []string{"APP_MODE"}}, Checks: []Check{{ID: "up", Type: CheckHTTP, Path: "/"}}}
+}
+func TestIncidentCompiler(t *testing.T) {
+	s := incidentInput()
+	out, r, err := s.ResolveIncident()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out == s || s.Mode != ModeIncidentLibrary || len(s.Faults) != 0 || out.Mode != ModeCustomFault || out.Incident != nil {
+		t.Fatal("input mutation or unresolved output")
+	}
+	if r.Version != "1" || !strings.Contains(r.Fidelity, "does not reproduce") || out.Faults[0].Expect[0] != "up" {
+		t.Fatal("provenance/symptom lost")
+	}
+	out.Faults[0].Params["value"] = "changed"
+	if s.Incident.Value != "broken" {
+		t.Fatal("alias")
+	}
+}
+func TestIncidentRejectsUnsupportedBinding(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Scenario)
+	}{
+		{"unknown", func(s *Scenario) { s.Incident.ID = "unknown" }},
+		{"unversioned", func(s *Scenario) { s.Incident.Version = "" }},
+		{"compose", func(s *Scenario) { s.App.Compose = &Compose{} }},
+		{"data", func(s *Scenario) { s.App.Data = &Data{} }},
+		{"target", func(s *Scenario) { s.Incident.Target = "db" }},
+		{"missing symptom", func(s *Scenario) { s.Incident.ExpectedCheck = "missing" }},
+		{"invalid key", func(s *Scenario) { s.Incident.Key = "x;rm" }},
+		{"hidden key", func(s *Scenario) { s.Agent.VisibleEnv = nil }},
+		{"no repair tool", func(s *Scenario) { s.Agent.Tools = []string{"submit"} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := incidentInput()
+			tc.mutate(s)
+			if _, _, err := s.ResolveIncident(); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}
