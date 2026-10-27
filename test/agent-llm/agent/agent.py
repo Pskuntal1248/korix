@@ -1,57 +1,133 @@
-"""Reference model-driven agent. It contains NO repair logic: every decision
-comes from the model's reply. It only (1) shows the model the task and what
-the tools returned, (2) parses one command per reply strictly, (3) runs it.
-Talks to Korix over stdin/stdout, one JSON line per call. The container has no
-network and no key; the llm tool is the only way to the model."""
-import json, os, sys
+"""Native-tool LangGraph reference agent. No key or network access.
 
-MAX_TURNS = 8
-TOOLS = """Reply with EXACTLY ONE line, nothing else, in one of these forms:
-get_env
-set_env NAME VALUE
-submit
-get_env shows the app's configuration. set_env changes one variable and
-restarts the app. submit ends the run; use it only when you think the app is fixed."""
+Model schemas/route are fixed by the controller. Python tool functions call
+only the run's restricted gateway; independent grading remains outside graph.
+"""
+import json
+import os
+import sys
+from typing import Annotated, TypedDict
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, AnyMessage
+from langchain_core.tools import tool
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
 
 
-def call(tool, args=None):
-    sys.stdout.write(json.dumps({"tool": tool, "args": args or {}}) + "\n")
+def call(name, args=None):
+    sys.stdout.write(json.dumps({"tool": name, "args": args or {}}) + "\n")
     sys.stdout.flush()
     line = sys.stdin.readline()
     if not line:
-        raise SystemExit("channel closed")
-    return json.loads(line)
+        raise RuntimeError("gateway channel closed")
+    result = json.loads(line)
+    if not result.get("ok"):
+        raise RuntimeError("gateway call failed")
+    return result.get("output", "")
 
 
-def parse(reply):
-    lines = [l.strip() for l in reply.strip().splitlines() if l.strip()]
-    if len(lines) != 1:
-        return None
-    parts = lines[0].split(None, 2)
-    if parts == ["get_env"] or parts == ["submit"]:
-        return parts[0], {}
-    if len(parts) == 3 and parts[0] == "set_env":
-        return "set_env", {"key": parts[1], "value": parts[2]}
-    return None
+@tool
+def get_env() -> str:
+    """Read the app configuration fields visible to this agent."""
+    return call("get_env")
 
 
-task = os.environ.get("KORIX_TASK", "")
-transcript = []
-for turn in range(MAX_TURNS):
-    prompt = task + "\n\n" + TOOLS + "\n\nHistory so far:\n" + "\n".join(transcript) + "\n\nYour next command:"
-    r = call("llm", {"prompt": prompt})
-    if not r.get("ok"):
-        print("llm unavailable: %s" % r.get("error"), file=sys.stderr)
-        raise SystemExit(2)  # stop; never submit without a model decision
-    cmd = parse(r["output"])
-    if cmd is None:
-        transcript.append("(your last reply was not a valid single command)")
-        continue
-    tool, args = cmd
-    res = call(tool, args)
-    print("turn %d: %s ok=%s" % (turn, tool, res.get("ok")), file=sys.stderr)
-    if tool == "submit":
-        raise SystemExit(0)
-    transcript.append("%s -> %s" % (r["output"].strip(), res.get("output") or res.get("error")))
-print("turn limit reached without submit", file=sys.stderr)
-raise SystemExit(3)
+@tool
+def set_env(key: str, value: str) -> str:
+    """Change one app env variable; recreates app and discards filesystem edits."""
+    return call("set_env", {"key": key, "value": value})
+
+
+@tool
+def submit() -> str:
+    """End repair and request independent grading."""
+    return call("submit")
+
+
+TOOLS = [get_env, set_env, submit]
+BY_NAME = {t.name: t for t in TOOLS}
+
+
+class PipeModel:
+    """LangGraph model node transport, not an internet-connected chat client."""
+    def bind_tools(self, tools):
+        if {t.name for t in tools} != set(BY_NAME):
+            raise ValueError("controller tool contract mismatch")
+        return self
+
+    def invoke(self, messages):
+        history = []
+        for m in messages:
+            if isinstance(m, HumanMessage):
+                history.append({"role": "user", "content": m.content})
+            elif isinstance(m, AIMessage):
+                history.append({"role": "assistant", "content": m.content or "", "tool_calls": [
+                    {"id": c["id"], "type": "function", "function": {
+                        "name": c["name"], "arguments": json.dumps(c["args"])}}
+                    for c in m.tool_calls]})
+            elif isinstance(m, ToolMessage):
+                history.append({"role": "tool", "content": m.content, "tool_call_id": m.tool_call_id})
+            else:
+                raise ValueError("unsupported message type")
+        response = json.loads(call("llm", {"messages": json.dumps(history)}))
+        calls = response.get("tool_calls", [])
+        if len(calls) != 1:
+            raise ValueError("one native tool call is required")
+        c = calls[0]
+        name = c["function"]["name"]
+        if name not in BY_NAME:
+            raise ValueError("unknown tool")
+        return AIMessage(content=response.get("content") or "", tool_calls=[{
+            "name": name, "args": json.loads(c["function"]["arguments"]), "id": c["id"]}])
+
+
+class State(TypedDict):
+    messages: Annotated[list[AnyMessage], add_messages]
+    turns: int
+    submitted: bool
+
+
+def build_graph(model=None):
+    model = (model or PipeModel()).bind_tools(TOOLS)
+
+    def model_node(state):
+        if state["turns"] >= 8:
+            raise RuntimeError("model turn limit reached")
+        return {"messages": [model.invoke(state["messages"])], "turns": state["turns"] + 1}
+
+    def tool_node(state):
+        calls = state["messages"][-1].tool_calls
+        if len(calls) != 1:
+            raise ValueError("parallel mutations refused")
+        c = calls[0]
+        if c["name"] not in BY_NAME:
+            raise ValueError("unknown tool")
+        result = BY_NAME[c["name"]].invoke(c["args"])
+        return {"messages": [ToolMessage(content=result, tool_call_id=c["id"])],
+                "submitted": c["name"] == "submit"}
+
+    graph = StateGraph(State)
+    graph.add_node("model", model_node)
+    graph.add_node("tools", tool_node)
+    graph.add_edge(START, "model")
+    graph.add_edge("model", "tools")
+    graph.add_conditional_edges("tools", lambda s: END if s["submitted"] else "model")
+    return graph.compile()
+
+
+def main():
+    task = os.environ.get("KORIX_TASK", "")
+    if not task:
+        raise ValueError("task missing")
+    state = build_graph().invoke({"messages": [HumanMessage(content=task)], "turns": 0, "submitted": False},
+                                 {"recursion_limit": 20})
+    if not state["submitted"]:
+        raise RuntimeError("agent did not submit")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        # Do not echo model/provider content or tool arguments into diagnostics.
+        print("native agent stopped; see bounded operator audit", file=sys.stderr)
+        sys.exit(2)
