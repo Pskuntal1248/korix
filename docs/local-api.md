@@ -111,3 +111,9 @@ Reopened API results include typed action rows and usage when available, plus
 per-check index/pass/reason/weight/duration for each verdict. Check IDs/names,
 raw detail and expected bodies remain withheld. Unknown reason text is withheld.
 Missing model usage is absence of evidence, not a claim of zero cost.
+
+Authenticated public model discovery is now available at /v1/providers,
+/v1/models?provider=openrouter and /v1/credential-contract. See model-catalog.md.
+Only OpenRouter public catalog implemented; key input/storage and other provider
+adapters remain pending, all selectable_for_run flags false. This does not
+change current model-run approval gates or enable model parameters in POST runs.
