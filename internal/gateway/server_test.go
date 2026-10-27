@@ -215,3 +215,28 @@ func TestStructuredActionEvidenceFailureStopsMutation(t *testing.T) {
 		t.Fatal("argument leaked")
 	}
 }
+
+type restartFake struct {
+	fakeExec
+	restarts int
+}
+
+func (e *restartFake) RestartApp(context.Context) (string, error) {
+	e.restarts++
+	return "current state retained", nil
+}
+func TestScopedRestartTool(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolRestartApp, ToolSubmit}, nil, Limits{})
+	e := &restartFake{}
+	s := &Server{Policy: p, Exec: e}
+	if code, r := s.Do(context.Background(), Request{Tool: ToolRestartApp, Args: map[string]string{"target": "other"}}); code != 403 || r.OK || e.restarts != 0 {
+		t.Fatal(code, r)
+	}
+	if code, r := s.Do(context.Background(), Request{Tool: ToolRestartApp}); code != 200 || !r.OK || e.restarts != 1 {
+		t.Fatal(code, r)
+	}
+	s.Do(context.Background(), Request{Tool: ToolSubmit})
+	if code, _ := s.Do(context.Background(), Request{Tool: ToolRestartApp}); code != 410 || e.restarts != 1 {
+		t.Fatal(code)
+	}
+}
