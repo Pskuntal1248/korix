@@ -133,12 +133,12 @@ func TestGraphRunnerIndependentRepairAndPreservedData(t *testing.T) {
 					mode = strings.TrimPrefix(args[i+1], "APP_MODE=")
 				}
 			}
-			if strings.HasSuffix(name, "-api") {
+			if strings.HasPrefix(name, "korix-app-") && strings.HasSuffix(name, "-api") {
 				apiRuns++
 				envValue = mode
 				broken.Store(mode != "ok")
 			}
-			if strings.HasSuffix(name, "-db") {
+			if strings.HasPrefix(name, "korix-app-") && strings.HasSuffix(name, "-db") {
 				dbRuns++
 			}
 			return "", nil
@@ -179,5 +179,44 @@ limits: {setup: 3s, agent: 3s, grade: 3s, teardown: 3s}
 	}
 	if apiRuns != 3 || dbRuns != 1 {
 		t.Fatalf("api runs=%d db runs=%d; dependency must not recreate during primary repair", apiRuns, dbRuns)
+	}
+}
+
+// A daemon may accept -p on internal-only network but omit actual mapping.
+// Refuse direct app port lookup and require published control relay instead.
+func TestInternalNetworkUsesControlRelayNotAppPublishing(t *testing.T) {
+	r, s := fixture(t, model)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	calls := []string{}
+	b.Exec = func(ctx context.Context, args ...string) (string, error) {
+		line := strings.Join(args, " ")
+		calls = append(calls, line)
+		if args[0] == "port" {
+			if !strings.HasPrefix(args[1], "korix-relay-") {
+				return "", fmt.Errorf("No public port published for internal-only app")
+			}
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		if args[0] == "inspect" {
+			return `[{"State":{"Running":true},"Config":{"Env":["APP_MODE=ok"]}}]`, nil
+		}
+		if args[0] == "run" && strings.Contains(line, "--name korix-app-") && strings.Contains(line, " -p ") {
+			t.Error("app requested host publish on internal-only network")
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := b.SetEnv(context.Background(), "APP_MODE", "ok"); e != nil {
+		t.Fatal(e)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{"network connect korix-net-run-12345678 korix-relay-run-12345678-db", "--network korix-control-run-12345678", "--user 65534:65534", "--cap-drop ALL"} {
+		if !strings.Contains(joined, want) {
+			t.Fatal("missing", want)
+		}
 	}
 }
