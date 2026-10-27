@@ -48,8 +48,9 @@ type Scenario struct {
 	Checks    []Check    `yaml:"checks"`
 	// Preserve names hidden HTTP checks that must continue to pass after the
 	// fault and at grading. These cannot be the incident's intended symptom.
-	Preserve []string `yaml:"preserve,omitempty"`
-	Limits   Limits   `yaml:"limits"`
+	Preserve []string  `yaml:"preserve,omitempty"`
+	Workload *Workload `yaml:"workload,omitempty"`
+	Limits   Limits    `yaml:"limits"`
 }
 
 type Metadata struct {
@@ -282,4 +283,12 @@ func (s *Scenario) ExpectedFailures() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Workload is low-rate, bounded application traffic at stage boundaries.
+// Selected checks are hidden, read-only HTTP requests, not agent tools.
+type Workload struct {
+	Checks   []string `yaml:"checks"`
+	Samples  int      `yaml:"samples"`
+	Interval Duration `yaml:"interval"`
 }
