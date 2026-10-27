@@ -270,6 +270,14 @@ var errNotBuilt = errors.New("this tool is allowed by the scenario but not imple
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 	switch r.Tool {
+	case ToolRestartApp:
+		restarter, ok := s.Exec.(interface {
+			RestartApp(context.Context) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return restarter.RestartApp(ctx)
 	case ToolHTTPGet:
 		observer, ok := s.Exec.(interface {
 			HTTPGet(context.Context, string) (string, error)
