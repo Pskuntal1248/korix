@@ -3,3 +3,5 @@
 *.out
 .env
 /korix-results/
+.env.*
+!.env.example
