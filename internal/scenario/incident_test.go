@@ -68,3 +68,20 @@ func TestGraphIncidentVersionIsExplicit(t *testing.T) {
 		t.Fatal("nonprimary repair scope accepted")
 	}
 }
+
+func TestProcessCrashIncidentUsesSharedFaultAndRequiresScopedRepair(t *testing.T) {
+	s := incidentInput()
+	s.Incident = &Incident{ID: "service-process-crash", Version: "1", Target: "app", ExpectedCheck: "up"}
+	s.Agent.Tools = []string{"restart_app", "submit"}
+	out, r, e := s.ResolveIncident()
+	if e != nil || r.ID != "service-process-crash" || out.Faults[0].Type != FaultProcessKill || out.Faults[0].Expect[0] != "up" {
+		t.Fatal(out, r, e)
+	}
+	if s.Mode != ModeIncidentLibrary || len(s.Faults) != 0 {
+		t.Fatal("input mutated")
+	}
+	s.Agent.Tools = []string{"set_env", "submit"}
+	if _, _, e = s.ResolveIncident(); e == nil {
+		t.Fatal("accepted without restart")
+	}
+}
