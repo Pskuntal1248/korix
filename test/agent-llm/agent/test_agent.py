@@ -31,4 +31,19 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(env["APP_MODE"],"ok")
         self.assertEqual(log,["llm","get_env","llm","set_env","llm","submit"])
 
+class RestartGraphTests(unittest.TestCase):
+    def test_native_graph_restart_without_config_reset(self):
+        seen = []
+        def fake(name, args=None):
+            seen.append(name)
+            if name == "llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                return json.dumps({"role":"assistant","tool_calls":[{"id":str(n),"type":"function","function":{"name":["restart_app","submit"][n],"arguments":"{}"}}]})
+            return "running" if name=="restart_app" else "submitted"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="restore serving app")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual(seen,["llm","restart_app","llm","submit"])
+
 if __name__ == "__main__": unittest.main()
