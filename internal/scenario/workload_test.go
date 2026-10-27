@@ -1,0 +1,18 @@
+package scenario
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWorkloadBounds(t *testing.T) {
+	for _, w := range []*Workload{{Samples: 100, Checks: []string{"up"}, Interval: Duration{Duration: time.Second}}, {Samples: 2, Checks: []string{"up"}, Interval: Duration{Duration: time.Millisecond}}, {Samples: 2, Checks: []string{"missing"}, Interval: Duration{Duration: time.Second}}, {Samples: 2, Checks: []string{"up", "up"}, Interval: Duration{Duration: time.Second}}} {
+		s := incidentInput()
+		s.Workload = w
+		err := s.Validate()
+		if err == nil || !strings.Contains(err.Error(), "workload") {
+			t.Fatalf("accepted%+v %v", w, err)
+		}
+	}
+}
