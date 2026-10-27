@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,6 +31,15 @@ type Config struct {
 	MaxTokens int    // cap on the reply, sent to the provider
 	MaxReply  int    // bytes read back and returned (default 16 KiB)
 	Timeout   time.Duration
+	// Cost guard. All three are required: with no price or cap Korix cannot
+	// bound spending, so New refuses (fail closed). Prices are USD per million
+	// tokens, copied by the operator from the provider's page for THIS model
+	// and provider. Korix cannot check them.
+	InPerM, OutPerM float64
+	MaxRunUSD       float64
+	// Provider, if set, pins routing to that one provider slug with no
+	// fallbacks and data_collection "deny" (OpenRouter's provider object).
+	Provider string
 	// AllowLoopbackHTTP lets tests use a local http server. Never set by the CLI.
 	AllowLoopbackHTTP bool
 }
@@ -38,6 +48,23 @@ type Broker struct {
 	cfg    Config
 	key    string
 	client *http.Client
+
+	mu     sync.Mutex // one call at a time, so there is never more than one in flight
+	spent  float64    // USD the provider reported, summed
+	broken bool       // set when a cost could not be read: no further calls
+}
+
+// Spent reports the provider-reported total so far.
+func (b *Broker) Spent() float64 { b.mu.Lock(); defer b.mu.Unlock(); return b.spent }
+
+// worstCase is a conservative upper bound for the next call: it treats every
+// prompt byte (plus wrapper slack) as an input token, which a tokenizer does
+// not exceed for ordinary text, and assumes the full MaxTokens is produced.
+// It cannot cover reasoning tokens a model may bill beyond max_tokens; the
+// reconcile step below stops the run if actual cost overshoots.
+func (b *Broker) worstCase(prompt string) float64 {
+	in := float64(len(prompt) + 256)
+	return (in*b.cfg.InPerM + float64(b.cfg.MaxTokens)*b.cfg.OutPerM) / 1e6
 }
 
 // New validates the config and reads the key once. The key is never logged or
@@ -58,6 +85,9 @@ func New(c Config) (*Broker, error) {
 	key := os.Getenv(c.KeyEnv)
 	if key == "" {
 		return nil, fmt.Errorf("llmbroker: environment variable %s is empty", c.KeyEnv)
+	}
+	if !(c.InPerM > 0 && c.OutPerM > 0 && c.MaxRunUSD > 0) {
+		return nil, errors.New("llmbroker: input price, output price and a per-run dollar cap are all required (cost cannot be bounded otherwise)")
 	}
 	if c.MaxTokens <= 0 {
 		c.MaxTokens = 512
@@ -86,6 +116,12 @@ type chatReq struct {
 	Messages  []message `json:"messages"`
 	MaxTokens int       `json:"max_tokens"`
 	Stream    bool      `json:"stream"`
+	Provider  *provider `json:"provider,omitempty"`
+}
+type provider struct {
+	Order          []string `json:"order"`
+	AllowFallbacks bool     `json:"allow_fallbacks"`
+	DataCollection string   `json:"data_collection"`
 }
 type message struct {
 	Role    string `json:"role"`
@@ -95,11 +131,28 @@ type chatResp struct {
 	Choices []struct {
 		Message message `json:"message"`
 	} `json:"choices"`
+	Usage *struct {
+		Cost *float64 `json:"cost"`
+	} `json:"usage"`
 }
+
+var ErrCostCap = errors.New("llmbroker: next call could exceed the per-run dollar cap")
 
 // Complete sends one user message and returns the first reply, bounded.
 func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
-	body, _ := json.Marshal(chatReq{Model: b.cfg.Model, Messages: []message{{"user", prompt}}, MaxTokens: b.cfg.MaxTokens})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.broken {
+		return "", errors.New("llmbroker: stopped because a call's cost could not be read")
+	}
+	if b.spent+b.worstCase(prompt) > b.cfg.MaxRunUSD {
+		return "", ErrCostCap
+	}
+	cr0 := chatReq{Model: b.cfg.Model, Messages: []message{{"user", prompt}}, MaxTokens: b.cfg.MaxTokens}
+	if b.cfg.Provider != "" {
+		cr0.Provider = &provider{Order: []string{b.cfg.Provider}, DataCollection: "deny"}
+	}
+	body, _ := json.Marshal(cr0)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", errors.New("llmbroker: bad request")
@@ -123,6 +176,11 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 	if json.Unmarshal(raw, &cr) != nil || len(cr.Choices) == 0 {
 		return "", errors.New("llmbroker: unexpected reply shape")
 	}
+	if cr.Usage == nil || cr.Usage.Cost == nil || *cr.Usage.Cost < 0 {
+		b.broken = true // fail closed: we cannot account for this or later calls
+		return "", errors.New("llmbroker: reply carried no usable cost; stopping further calls")
+	}
+	b.spent += *cr.Usage.Cost
 	out := cr.Choices[0].Message.Content
 	if len(out) > b.cfg.MaxReply {
 		out = out[:b.cfg.MaxReply]
