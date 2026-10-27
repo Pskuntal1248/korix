@@ -176,16 +176,17 @@ func (p *Policy) Check(r Request) error {
 			return deny("content is %d bytes, limit %d", n, l.MaxWrite)
 		}
 	case ToolLLM:
-		pr := r.Args["prompt"]
-		if strings.TrimSpace(pr) == "" {
-			return deny("llm needs a prompt")
-		}
-		if len(pr) > l.MaxPrompt {
-			return deny("prompt is %d bytes, limit %d", len(pr), l.MaxPrompt)
-		}
 		if len(r.Args) != 1 {
-			return deny("llm takes only a prompt (model and endpoint are set by the operator)")
+			return deny("llm needs exactly one of prompt or messages")
 		}
+		v, ok := r.Args["prompt"]
+		if !ok {
+			v, ok = r.Args["messages"]
+		}
+		if !ok || strings.TrimSpace(v) == "" || len(v) > l.MaxPrompt {
+			return deny("llm input missing or over size limit")
+		}
+
 	case ToolSetEnv:
 		k := r.Args["key"]
 		if k == "" || strings.ContainsAny(k, "=\x00") || strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
@@ -254,7 +255,7 @@ func Audit(r Request) string {
 	case ToolWriteFile:
 		return fmt.Sprintf("write_file %s (%d bytes)", r.Args["path"], len(r.Args["content"]))
 	case ToolLLM:
-		return fmt.Sprintf("llm (%d bytes)", len(r.Args["prompt"]))
+		return fmt.Sprintf("llm (%d bytes)", len(r.Args["prompt"])+len(r.Args["messages"]))
 	case ToolShell:
 		return fmt.Sprintf("shell (%d bytes)", len(r.Args["command"]))
 	}
