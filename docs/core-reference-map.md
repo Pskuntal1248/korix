@@ -8,14 +8,14 @@ The following source links track upstream main and can change.
 
 | Mechanism in reference | Korix now | Still missing |
 | --- | --- | --- |
-| `sregym/service/apps/base.py`, `app_registry.py`: explicit Application metadata/deploy/workload and app factories | Explicit project+Dockerfile/image+port+health contract; no stack guessing | Compose/multiservice implementation; database migrations/seed data; general app adapter catalog |
+| `sregym/service/apps/base.py`, `app_registry.py`: explicit Application metadata/deploy/workload and app factories | Explicit project+Dockerfile/image+port+health contract; no stack guessing | General app adapter catalog; PostgreSQL/MySQL migrations; real-Docker proof for new explicit data adapter |
 | `conductor.py` deploy and baseline; problem `baseline_duration_s`; mitigation baseline capture | App readiness and all declared hidden checks must pass before mutation; independent baseline verdict | Steady-state generated traffic, telemetry baseline, structural/resource invariants and app-specific workload protocols |
 | Problem.inject_fault and `mark_fault_injected`; problem-specific recovery | Docker mutation confirmed independently using inspect/stopped state; typed authored incident compiles binding to fault | Wider fault engines, app-specific adapters, K8s/host faults; no automatic postmortem execution |
 | Problem `propagation_duration_s`; conductor propagation wait | Polling expected hidden check failure under manifest deadline; fault verdict captured before agent | Telemetry convergence semantics and sustained/controlled workload faults |
 | DiagnosisOracle / LLMAsAJudgeOracle and mitigation oracle are distinct | Native agent submits to independent functional checks | Independent root-cause/diagnosis scoring; stage-specific submission contract. A repair pass does not prove correct diagnosis |
 | MitigationOracle captures original resource/replica expectations; custom oracles test problem semantics | Hidden functional checks, optional command assertions and sustained pass window, all checked before and after fault | Domain-specific data/invariant/resource-preservation checks, formal forbidden-fix policies; only configured checks can detect a shortcut |
 | Stratus tools: read-only/mutating K8s, rollback, Prometheus/Jaeger, wait, submit | Native get_env/set_env/submit, now app-only bounded http_get; controller schemas and restricted transport | Scoped source/config edit/rebuild/restart, logs/metrics/traces adapters and reversible action journal. No arbitrary host shell/socket exposure |
-| Conductor recovery and cluster-baseline reconciliation | Bounded teardown with cleanup failure unscored; config Reset recreates container | Persistent data snapshots, complete recover-with-oracle validation, reset guarantees and equivalent trials |
+| Conductor recovery and cluster-baseline reconciliation | Bounded teardown with cleanup failure unscored; config Reset recreates container | Broader snapshots and app-specific data oracles; complete recover-with-oracle validation and equivalent pinned trials |
 | RunArtifacts + repeated attempts/resume/report | Result, phase ledger, redacted audit, recipe manifest, baseline/fault/repair verdicts | Source/image/agent fingerprints, complete token/cost summary, experiment resumption and repeated comparison statistics |
 
 Sources actually inspected:
@@ -73,3 +73,20 @@ recreation downtime therefore cannot be called a preservation violation by
 this measurement. No continuous availability, stress/throughput, distributed
 telemetry or SREGym workload parity claim follows. GET endpoints must be safe
 and synthetic. Failed requests remain evidence, not a load-generator crash.
+
+
+## Explicit SQLite seed/reset slice
+
+The shared admission/runtime now prepares bounded declarative fixtures, binds
+one writable run-owned volume, checks labels/attachments, seeds before app
+startup, and durably records read-only content readback. See [data/reset](data-reset.md).
+This is one adapter, not full first-mode or SREGym coverage. The consulted local
+reference above predates separately counted upstream e382324e8a2ee6671a40dbcc06da95cc3c907c66;
+no claim about changes between those revisions is made here.
+
+Additional owning code inspected at the stated reference: `service/apps/gitea/recovery.py`
+(stable business snapshot independent of volatile identities), `service/apps/persistent.py`
+(scoped storage cleanup and wait), and `conductor/oracles/apps/saleor/database.py`
+(application-level checkout beyond database liveness). Korix uses a separate
+read-only seed-time cell check and existing hidden HTTP preservation; it does
+not yet reproduce their PostgreSQL recovery workflows or Kubernetes lifecycle.
