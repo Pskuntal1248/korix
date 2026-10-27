@@ -201,3 +201,17 @@ func TestStreamHonoursTheBudgetAndMalformedLines(t *testing.T) {
 		t.Fatalf("%q", lines)
 	}
 }
+func TestStructuredActionEvidenceFailureStopsMutation(t *testing.T) {
+	s, fe, _ := newSrv(t, "set_env")
+
+	var events []Action
+	s.Record = func(a Action) error { events = append(events, a); return errors.New("disk full") }
+	code, _ := s.Do(context.Background(), Request{Tool: "set_env", Args: map[string]string{"key": "APP_MODE", "value": "SECRET"}})
+	if code != 500 || len(events) != 1 || fe.setKey != "" {
+		t.Fatal(code, events)
+	}
+	b, _ := json.Marshal(events)
+	if strings.Contains(string(b), "SECRET") || strings.Contains(string(b), "APP_MODE") {
+		t.Fatal("argument leaked")
+	}
+}
