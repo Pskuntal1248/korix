@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -364,5 +365,111 @@ func TestPrepareRelativeProjectRootMatchesAbsolute(t *testing.T) {
 	b, e := Prepare(abs, "test/multiservice/compose.yaml", p)
 	if e != nil || a.Application.Fingerprint != b.Application.Fingerprint {
 		t.Fatal(a, b, e)
+	}
+}
+func TestDataSeedBeforeAnyServiceAndRunOwnedNoCopy(t *testing.T) {
+	r, s := fixture(t, model)
+	fixtureJSON := `{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"records","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[1]]}]}`
+	os.WriteFile(filepath.Join(r, "fixture.json"), []byte(fixtureJSON), 0600)
+	s.App.Data = &scenario.Data{Seed: &dataseed.Config{Adapter: "sqlite-declarative-v1", Service: "db", Volume: "records", Database: "/data/records.sqlite", Fixture: "fixture.json"}}
+	calls := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(ctx context.Context, args ...string) (string, error) {
+		line := strings.Join(args, " ")
+		calls = append(calls, line)
+		if args[0] == "volume" && args[1] == "inspect" {
+			return `[{"Name":"korix-run-12345678-records","Labels":{"korix.run":"run-12345678","korix.managed":"true"}}]`, nil
+		}
+		if args[0] == "run" && strings.Contains(line, "korix-seed-") {
+			if !strings.Contains(line, "--network none") || !strings.Contains(line, "volume-nocopy") || !strings.Contains(line, "--memory 128m") || strings.Contains(line, "run -d") {
+				t.Fatal("helper isolation", line)
+			}
+			return `{"seeded":true,"rows":1,"integrity":"ok","content_verified":true}`, nil
+		}
+		if args[0] == "port" {
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		if args[0] == "inspect" {
+			return `[{"State":{"Running":true}}]`, nil
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	if b.DataEvidence == nil || !b.DataEvidence.Seeded {
+		t.Fatal("seed missing")
+	}
+	joined := strings.Join(calls, "\n")
+	seed := strings.Index(joined, "run --rm")
+	app := strings.Index(joined, "run -d")
+	if seed < 0 || app < seed {
+		t.Fatal("seed must precede all service creation")
+	}
+}
+func TestDataUnknownVolumeOrChangedFixtureNoDockerEffects(t *testing.T) {
+	for _, badVolume := range []bool{false, true} {
+		r, s := fixture(t, model)
+		os.WriteFile(filepath.Join(r, "f.json"), []byte(`{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"rows","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[1]]}]}`), 0600)
+		s.App.Data = &scenario.Data{Seed: &dataseed.Config{Adapter: "sqlite-declarative-v1", Service: "db", Volume: "records", Database: "/data/db.sqlite", Fixture: "f.json"}}
+		if badVolume {
+			s.App.Data.Seed.Volume = "outside"
+		}
+		calls := 0
+		b := NewOS("run-12345678", r, pol())
+		b.ExpectedDataSHA256 = "not-matching"
+		b.Exec = func(context.Context, ...string) (string, error) { calls++; return "", nil }
+		if e := b.Setup(context.Background(), s); e == nil || calls != 0 {
+			t.Fatal(e, calls)
+		}
+	}
+}
+
+func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
+	for _, mode := range []string{"wrong-label", "attached", "inspect-failed", "helper-failed", "bad-confirmation"} {
+		t.Run(mode, func(t *testing.T) {
+			r, s := fixture(t, model)
+			os.WriteFile(filepath.Join(r, "f.json"), []byte(`{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"rows","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[1]]}]}`), 0600)
+			s.App.Data = &scenario.Data{Seed: &dataseed.Config{Adapter: "sqlite-declarative-v1", Service: "db", Volume: "records", Database: "/data/db.sqlite", Fixture: "f.json"}}
+			b := NewOS("run-12345678", r, pol())
+			appStarted := false
+			helperCalls := 0
+			b.Exec = func(_ context.Context, a ...string) (string, error) {
+				if a[0] == "volume" && a[1] == "inspect" {
+					if mode == "inspect-failed" {
+						return "", fmt.Errorf("unavailable")
+					}
+					if mode == "wrong-label" {
+						return `[{"Name":"korix-run-12345678-records","Labels":{"korix.run":"other","korix.managed":"true"}}]`, nil
+					}
+					return `[{"Name":"korix-run-12345678-records","Labels":{"korix.run":"run-12345678","korix.managed":"true"}}]`, nil
+				}
+				if a[0] == "ps" && mode == "attached" {
+					return "existing-container", nil
+				}
+				if a[0] == "run" {
+					if a[1] == "-d" {
+						appStarted = true
+					}
+					helperCalls++
+					if mode == "helper-failed" {
+						return "", fmt.Errorf("failed")
+					}
+					return `{"seeded":true,"rows":1,"integrity":"ok"}`, nil
+				}
+				return "", nil
+			}
+			if e := b.Setup(context.Background(), s); e == nil || appStarted {
+				t.Fatal(e, appStarted)
+			}
+			if (mode == "wrong-label" || mode == "attached" || mode == "inspect-failed") && helperCalls != 0 {
+				t.Fatal("helper ran before ownership proved")
+			}
+			if b.DataEvidence == nil || b.DataEvidence.Seeded {
+				t.Fatal("failed seed marked successful")
+			}
+		})
 	}
 }
