@@ -3,6 +3,21 @@
   "routes": [
     {
       "method": "GET",
+      "path": "/v1/providers",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/credential-contract",
+      "implemented": true
+    },
+    {
+      "method": "GET",
       "path": "/v1/capabilities",
       "implemented": true
     },
@@ -43,6 +58,26 @@
     }
   ],
   "schemas": {
+    "credential_reference": {
+      "additionalProperties": false,
+      "properties": {
+        "credential_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "credential_id",
+        "provider",
+        "state"
+      ],
+      "type": "object"
+    },
     "error": {
       "additionalProperties": false,
       "properties": {
@@ -120,6 +155,120 @@
         "name",
         "mode",
         "available"
+      ],
+      "type": "object"
+    },
+    "model": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_for_native_harness": {
+          "type": "boolean"
+        },
+        "context_tokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "max_output_tokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_tokens_advertised": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "price": {
+          "additionalProperties": false,
+          "properties": {
+            "basis": {
+              "type": "string"
+            },
+            "conditional": {
+              "type": "boolean"
+            },
+            "input_usd_per_million": {
+              "type": "string"
+            },
+            "known": {
+              "type": "boolean"
+            },
+            "output_usd_per_million": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "known",
+            "conditional",
+            "basis"
+          ],
+          "type": "object"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "repair_reliability": {
+          "type": "string"
+        },
+        "selectable_for_run": {
+          "type": "boolean"
+        },
+        "tool_choice_advertised": {
+          "type": "boolean"
+        },
+        "tools_advertised": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "provider",
+        "context_tokens",
+        "max_output_tokens",
+        "tools_advertised",
+        "tool_choice_advertised",
+        "max_tokens_advertised",
+        "candidate_for_native_harness",
+        "selectable_for_run",
+        "reason",
+        "price",
+        "repair_reliability"
+      ],
+      "type": "object"
+    },
+    "model_selection": {
+      "additionalProperties": false,
+      "properties": {
+        "catalog_fetched_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "credential_id": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "paid_run_approval_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model_id",
+        "credential_id",
+        "catalog_fetched_at",
+        "paid_run_approval_id"
       ],
       "type": "object"
     },
