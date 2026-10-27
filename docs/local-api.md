@@ -79,7 +79,9 @@ artifacts are not guaranteed secret-free; they are not a public artifact API.
 No raw artifact download endpoint is exposed until field-level redaction and
 access policy are reviewed. Full app/agent/model/image/dataset fingerprints,
 every tool output, safe log
-streaming, generic data reset/import and complete four-mode API remain work.
+streaming, generic data reset/import and complete four-mode API remain work. A separate
+experimental `korix compare` CLI now coordinates bounded fresh runs; see
+comparison.md. It is not an API route or reproducibility proof.
 
 ## Checks and boundaries
 
