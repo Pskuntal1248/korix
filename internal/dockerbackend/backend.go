@@ -30,9 +30,10 @@ type Backend struct {
 	RunID           string // unique, valid per dockercli.ValidRunID
 	ProjectDir      string // base for relative build contexts
 	Exec            dockercli.Exec
-	Poll            time.Duration // health poll gap; default 500ms
-	ConfirmWait     time.Duration // how long to wait for a fault to show; default 5s
-	NetworkOverride string        // controller-created network only; not imported verbatim
+	Poll            time.Duration                         // health poll gap; default 500ms
+	ConfirmWait     time.Duration                         // how long to wait for a fault to show; default 5s
+	PortResolver    func(context.Context) (string, error) // controller-owned relay for internal graph services
+	NetworkOverride string                                // controller-created network only; not imported verbatim
 	ServiceID       string
 	CPUQuota        string
 	PIDs            int64
@@ -165,6 +166,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		Tmpfs:        append([]string(nil), a.WritablePaths...),
 		NetworkAlias: b.ServiceID, CPUs: b.CPUQuota, PIDs: b.PIDs, TmpfsMiB: b.TmpfsMiB, Volumes: b.Volumes,
 	}
+	if b.PortResolver != nil {
+		b.base.Publish = ""
+	}
 	b.cur = b.base
 	if err := b.startApp(ctx, b.base); err != nil {
 		return err
@@ -211,6 +215,14 @@ func (b *Backend) startApp(ctx context.Context, spec dockercli.RunSpec) error {
 	}
 	if _, err := b.Exec(ctx, rargs...); err != nil {
 		return fmt.Errorf("run: %w", err)
+	}
+	if b.PortResolver != nil {
+		addr, e := b.PortResolver(ctx)
+		if e != nil {
+			return e
+		}
+		b.addr = addr
+		return nil
 	}
 	out, err := b.Exec(ctx, "port", b.name, strconv.Itoa(b.port)+"/tcp")
 	if err != nil {
