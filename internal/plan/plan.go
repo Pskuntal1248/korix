@@ -102,6 +102,9 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	}
 
 	add(PhaseGrade, fmt.Sprintf("evaluate %d hidden check(s) against live app behavior", len(s.Checks)), s.Limits.Grade.Duration)
+	if len(s.Preserve) > 0 {
+		add(PhaseGrade, fmt.Sprintf("require preserved behavior [%s] in the same fault and repair verdicts; stage boundaries only", strings.Join(s.Preserve, ", ")), 0)
+	}
 	add(PhaseTeardown, "remove containers, networks and injected faults", s.Limits.Teardown.Duration)
 	return p, nil
 }
