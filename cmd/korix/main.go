@@ -27,6 +27,8 @@ Usage:
                                         check that referenced files exist inside DIR
   korix plan [--json] <scenario.yaml>   show the steps a run would take
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
+  korix compare --plan|--out DIR comparison.json
+                                        bounded fresh-run comparison (no paid models)
   korix incidents                     list authored recipes and compatibility
   korix api-contract                  actual local route contract and examples
   korix serve --config FILE --history DIR --token-file FILE
@@ -45,6 +47,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "compare":
+		return compareCmd(args[1:], out, errw)
 	case "serve":
 		return serveCmd(args[1:], out, errw)
 	case "api-contract":
