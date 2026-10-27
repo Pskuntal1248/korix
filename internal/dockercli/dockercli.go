@@ -85,6 +85,7 @@ type RunSpec struct {
 type VolumeMount struct {
 	Name, Target string
 	ReadOnly     bool
+	NoCopy       bool
 }
 
 // RunArgs builds `docker run -d ...`. It never adds --privileged, host
@@ -118,6 +119,9 @@ func RunArgs(s RunSpec) ([]string, error) {
 			return nil, errors.New("invalid run-owned volume mount")
 		}
 		v := "type=volume,src=" + m.Name + ",dst=" + m.Target
+		if m.NoCopy {
+			v += ",volume-nocopy"
+		}
 		if m.ReadOnly {
 			v += ",readonly"
 		}
