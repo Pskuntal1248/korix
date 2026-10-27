@@ -170,3 +170,22 @@ func TestProviderIsPinnedWithNoFallbacks(t *testing.T) {
 		}
 	}
 }
+func TestHTTPFailureUsageIsUnknownNotZeroComplete(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(429) }))
+	defer srv.Close()
+	t.Setenv("TEST_LLM_KEY", "fake")
+	b, e := New(Config{Endpoint: srv.URL, Model: "fake", KeyEnv: "TEST_LLM_KEY", AllowLoopbackHTTP: true, InPerM: 1, OutPerM: 1, MaxRunUSD: 1})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = b.Complete(context.Background(), "test"); e == nil {
+		t.Fatal("expected provider error")
+	}
+	u := b.Usage()
+	if u.Calls != 1 || u.CostComplete || u.ReportedUSD != 0 {
+		t.Fatal(u)
+	}
+	if _, e = b.Complete(context.Background(), "test"); e == nil || b.Usage().Calls != 1 {
+		t.Fatal("retried unknown charge")
+	}
+}
