@@ -195,3 +195,26 @@ func TestShippedAgentScenarioIsValidAndRunnable(t *testing.T) {
 		t.Error("the task must not reveal the fault")
 	}
 }
+
+func TestShippedModelScenarioIsValidAndUnrunnableWithoutKey(t *testing.T) {
+	s, err := scenario.Load("../../test/agent-llm/scenario.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckPaths("../../test/agent-llm"); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentSupport(s); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.Agent.AgentTask(), "broken") {
+		t.Error("the task must not reveal the injected value")
+	}
+	t.Setenv("KORIX_LLM_KEY", "")
+	if _, _, err := newAgent(s, &agentFake{}, "r1", t.TempDir()); err == nil {
+		t.Error("newAgent must refuse when the key variable is empty")
+	}
+}
