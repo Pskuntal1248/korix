@@ -155,6 +155,22 @@ func nativeCLI(t *testing.T, process bool) {
 	if e != nil || !strings.Contains(string(usage), `"cost_complete": true`) {
 		t.Fatal("usage missing", e, string(usage))
 	}
+	trace, e := os.ReadFile(filepath.Join(output, "trajectory-private.jsonl"))
+	if e != nil || !strings.Contains(string(trace), `"sequence":`) || !strings.Contains(string(trace), repairTool) || !strings.Contains(string(trace), `"response":`) {
+		t.Fatal("private trajectory missing", e)
+	}
+	st, e := os.Stat(filepath.Join(output, "trajectory-private.jsonl"))
+	if e != nil || st.Mode().Perm() != 0600 {
+		t.Fatal("trajectory permissions", e)
+	}
+	code, view, se := do("inspect-run", "--out", output)
+	if code != 0 || strings.Contains(view, "App documentation") || strings.Contains(view, `"trajectory-private.jsonl": [`) {
+		t.Fatal("default inspector exposed private history", code, se)
+	}
+	code, view, se = do("inspect-run", "--out", output, "--private-trajectory")
+	if code != 0 || !strings.Contains(view, `"trajectory-private.jsonl": [`) {
+		t.Fatal("private history not reopenable", code, se)
+	}
 	if hits != 4 {
 		t.Fatalf("expected4 native calls got%d", hits)
 	}
