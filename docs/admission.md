@@ -20,7 +20,8 @@ remain in place. Relative and absolute project roots compile consistently.
 Before effects, admission checks schema, incident resolution, contained paths,
 agent container/tool support, selected runtime, resource/build-trust policy,
 whole graph topology/readiness/ports, primary/check/fault targets and available
-injection types. Unsupported data migrations/fixtures, file faults, network/
+injection types. Explicit graph SQLite seed admission is described in [data/reset](data-reset.md).
+Unsupported generic migrations/fixtures, file faults, network/
 resource/source faults and unavailable tools fail explicitly. Single-container
 process kill and config-env are supported; graph supports config-env only.
 
@@ -32,7 +33,7 @@ spend, disclose app data, trust arbitrary imported builds or run hostile code.
 
 A runnable own-app path still needs an operator-authored Docker/Compose subset,
 readiness, fault/symptom and hidden preservation/grade checks. Automatic general
-project import, data adapters/reset proofs, source/image/data identities and
+project import, broader data adapters, real-Docker reset proofs, source/image/data identities and
 broader runtime capabilities remain work. No silent prepared fixture fallback.
 
 Automated tests cover single/graph admission with no Docker, shared admit/run
