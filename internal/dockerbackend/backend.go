@@ -47,7 +47,8 @@ type Backend struct {
 	WritableRoot bool
 	// LogsExec runs `docker logs`; it should merge stderr (OSExecCombined).
 	// When nil, Exec is used.
-	LogsExec dockercli.Exec
+	LogsExec         dockercli.Exec
+	ServiceLogReader func(context.Context, string) (string, bool, error)
 
 	agentImage string // set by Setup when the scenario's agent has a build
 
