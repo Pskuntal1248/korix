@@ -56,7 +56,8 @@ type Server struct {
 	// Broker serves the llm tool; nil means llm is allowed but not available.
 	Broker Broker
 	// VisibleEnv: names whose values get_env may show. All others are hidden.
-	VisibleEnv map[string]bool
+	VisibleEnv      map[string]bool
+	AllowedServices map[string]bool
 	// Audit receives one ledger-safe line per call. Never a token or a value.
 	Record func(Action) error // value-free structured durable evidence; errors fail closed
 	Audit  func(line string)
@@ -188,6 +189,9 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 		s.audit("refused: %s", Audit(r))
 		return http.StatusForbidden, Response{Error: err.Error()}
 	}
+	if (r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
+		return http.StatusForbidden, Response{Error: "service outside this agent scope"}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.submitted {
@@ -270,6 +274,18 @@ var errNotBuilt = errors.New("this tool is allowed by the scenario but not imple
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 	switch r.Tool {
+	case ToolServiceStatus, ToolRestartService:
+		services, ok := s.Exec.(interface {
+			ServiceStatus(context.Context, string) (string, error)
+			RestartService(context.Context, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		if r.Tool == ToolServiceStatus {
+			return services.ServiceStatus(ctx, r.Args["service"])
+		}
+		return services.RestartService(ctx, r.Args["service"])
 	case ToolRestartApp:
 		restarter, ok := s.Exec.(interface {
 			RestartApp(context.Context) (string, error)
