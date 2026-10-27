@@ -25,6 +25,14 @@ type Executor interface {
 	SetEnv(ctx context.Context, key, value string) (note string, err error)
 }
 
+// Broker answers llm calls. It lives on the Korix side: destination, model
+// and credentials are fixed by the operator, and the agent only supplies a
+// prompt. An implementation must pin its endpoint, refuse redirects, bound
+// the reply size and honour ctx. Provider-neutral on purpose.
+type Broker interface {
+	Complete(ctx context.Context, prompt string) (string, error)
+}
+
 // Response is the only shape an agent ever receives.
 type Response struct {
 	OK     bool   `json:"ok"`
@@ -40,6 +48,8 @@ type Server struct {
 	Policy *Policy
 	Token  string
 	Exec   Executor
+	// Broker serves the llm tool; nil means llm is allowed but not available.
+	Broker Broker
 	// VisibleEnv: names whose values get_env may show. All others are hidden.
 	VisibleEnv map[string]bool
 	// Audit receives one ledger-safe line per call. Never a token or a value.
@@ -49,6 +59,7 @@ type Server struct {
 	submitted bool
 	closed    bool
 	calls     int
+	llmCalls  int
 	once      sync.Once
 	done      chan struct{}
 }
@@ -155,12 +166,15 @@ func (s *Server) do(ctx context.Context, r Request) (int, Response) {
 
 	out, err := s.dispatch(ctx, r)
 	switch {
+	case errors.Is(err, errLLMBudget):
+		s.audit("refused: llm budget of %d used", s.Policy.Limits.MaxLLMCalls)
+		return http.StatusTooManyRequests, Response{Error: "llm call budget for this run is used up"}
 	case errors.Is(err, errNotBuilt):
 		return http.StatusNotImplemented, Response{Error: err.Error()}
 	case err != nil:
 		// The cause can carry docker output, host paths or config details, so
 		// the agent gets only that it failed; the audit keeps a bounded copy.
-		e := err.Error()
+		e := Scrub(err.Error())
 		if len(e) > 300 {
 			e = e[:300] + "..."
 		}
@@ -217,6 +231,8 @@ func (s *Server) ServeStream(ctx context.Context, in io.Reader, out io.Writer) e
 	return nil
 }
 
+var errLLMBudget = errors.New("llm call budget used up")
+
 var errNotBuilt = errors.New("this tool is allowed by the scenario but not implemented in this build")
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
@@ -233,6 +249,15 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("set %s (value not echoed). %s", r.Args["key"], note), nil
+	case ToolLLM:
+		if s.Broker == nil {
+			return "", errNotBuilt
+		}
+		s.llmCalls++
+		if s.llmCalls > s.Policy.Limits.MaxLLMCalls {
+			return "", errLLMBudget
+		}
+		return s.Broker.Complete(ctx, r.Args["prompt"])
 	case ToolSubmit:
 		s.submitted = true
 		s.SubmitCh() // ensure created
