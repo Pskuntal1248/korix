@@ -58,7 +58,11 @@ func IsDaemonError(err error) bool {
 // non-zero exit the error is an *ExitError carrying stderr. Using it needs a
 // Docker daemon, and nothing in Korix's unit tests does.
 func OSExec(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	return runCaptured(ctx, exec.CommandContext(ctx, "docker", args...), args)
+}
+
+// runCaptured runs cmd and classifies the result as OSExec documents.
+func runCaptured(ctx context.Context, cmd *exec.Cmd, args []string) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
