@@ -109,6 +109,28 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			return 3
 		}
 		preparedGraph = &prepared
+		ids := map[string]bool{}
+		for _, svc := range prepared.Application.Services {
+			ids[svc.ID] = true
+		}
+		for _, c := range s.Checks {
+			if c.Target != "" && !ids[c.Target] {
+				fmt.Fprintln(errw, "hidden check target missing from graph")
+				return 3
+			}
+		}
+		resolved, _, e := s.ResolveIncident()
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		for _, f := range resolved.Faults {
+			if !ids[f.Target] || f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env" {
+				fmt.Fprintln(errw, "graph fault target/type unsupported")
+				return 3
+			}
+		}
+
 		// Include imported build contexts in private artifact exclusion BEFORE mkdir/key reads.
 		for _, svc := range prepared.Application.Services {
 			if svc.Build != nil {
