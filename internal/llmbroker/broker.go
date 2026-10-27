@@ -57,7 +57,20 @@ type Broker struct {
 
 	mu     sync.Mutex // one call at a time, so there is never more than one in flight
 	spent  float64    // USD the provider reported, summed
-	broken bool       // set when a cost could not be read: no further calls
+	calls  int
+	broken bool // set when a cost could not be read: no further calls
+}
+
+type Usage struct {
+	Calls        int     `json:"calls"`
+	ReportedUSD  float64 `json:"provider_reported_usd"`
+	CostComplete bool    `json:"cost_complete"`
+}
+
+func (b *Broker) Usage() Usage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return Usage{b.calls, b.spent, !b.broken}
 }
 
 // Spent reports the provider-reported total so far.
@@ -222,6 +235,7 @@ func (b *Broker) complete(ctx context.Context, messages []Message, native bool) 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+b.key)
+	b.calls++
 	resp, err := b.client.Do(req)
 	if err != nil {
 		b.broken = true // request may have reached provider; stop on unknown cost
@@ -230,9 +244,11 @@ func (b *Broker) complete(ctx context.Context, messages []Message, native bool) 
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(b.cfg.MaxReply)*4+4096))
 	if err != nil {
+		b.broken = true
 		return Message{}, errors.New("llmbroker: reading reply failed")
 	}
 	if resp.StatusCode != http.StatusOK {
+		b.broken = true // HTTP failure does not establish zero billed usage
 		// No retry: a 429 or error stops this call. The body is not echoed.
 		return Message{}, fmt.Errorf("llmbroker: provider returned status %d", resp.StatusCode)
 	}
