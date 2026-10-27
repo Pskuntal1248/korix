@@ -48,7 +48,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true}
+var tools = map[string]bool{"get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -136,6 +136,13 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		p.Data = &d
 	}
 
+	if s.Agent != nil {
+		for _, id := range s.Agent.AllowedServices {
+			if p.Graph == nil || !ids[id] {
+				return p, errors.New("agent allowed service missing from admitted graph")
+			}
+		}
+	}
 	for _, c := range s.Checks {
 		if c.Target != "" && !ids[c.Target] {
 			return p, errors.New("hidden check target missing from admitted app")
