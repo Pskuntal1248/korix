@@ -15,6 +15,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/agenthost"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/failure"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
@@ -74,6 +75,23 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 		actions.Close()
 		return nil, nil, err
 	}
+	trajectory, e := os.OpenFile(filepath.Join(outDir, "trajectory-private.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		audit.Close()
+		actions.Close()
+		return nil, nil, e
+	}
+	contextBytes, e := json.Marshal(map[string]any{"api_version": "korix/agent-context-v1alpha1", "task": s.Agent.AgentTask(), "tools": s.Agent.Tools, "allowed_services": s.Agent.AllowedServices, "visible_env_names": s.Agent.VisibleEnv})
+	if e == nil {
+		e = durableEvidence(filepath.Join(outDir, "agent-context-private.json"), append(contextBytes, '\n'))
+	}
+	if e != nil {
+		trajectory.Close()
+		audit.Close()
+		actions.Close()
+		return nil, nil, e
+	}
+	var trajectoryBytes int
 	var evidenceErr error
 	var mu sync.Mutex
 	visible := map[string]bool{}
@@ -84,7 +102,26 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 	for _, id := range s.Agent.AllowedServices {
 		allowedServices[id] = true
 	}
-	srv := &gateway.Server{AllowedServices: allowedServices, Record: func(a gateway.Action) error {
+	srv := &gateway.Server{Trace: func(row gateway.TraceEvent) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if evidenceErr != nil {
+			return evidenceErr
+		}
+		b, e := json.Marshal(row)
+		if e == nil && trajectoryBytes+len(b)+1 > 16<<20 {
+			e = errors.New("private trajectory exceeds16MiB")
+		}
+		if e == nil {
+			_, e = trajectory.Write(append(b, '\n'))
+			trajectoryBytes += len(b) + 1
+		}
+		if e == nil {
+			e = trajectory.Sync()
+		}
+		evidenceErr = e
+		return e
+	}, AllowedServices: allowedServices, Record: func(a gateway.Action) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if evidenceErr != nil {
@@ -121,14 +158,14 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 				e = durableEvidence(filepath.Join(outDir, "model-usage.json"), append(b, '\n'))
 			}
 			if e != nil {
-				return errors.Join(err, e)
+				return failure.New(failure.Environment, "model_usage_evidence_failed", errors.Join(err, e))
 			}
 		}
 		mu.Lock()
 		ee := evidenceErr
 		mu.Unlock()
 		if ee != nil {
-			return errors.Join(err, ee)
+			return failure.New(failure.Environment, "private_run_evidence_failed", errors.Join(err, ee))
 		}
 		// The agent's own stderr, for local diagnostics only: untrusted, never
 		// fed back to an agent, kept out of result.json.
@@ -136,16 +173,16 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 			_ = os.WriteFile(filepath.Join(outDir, "agent-stderr.log"), []byte(tail), 0o644)
 		}
 		return err
-	}), evidenceCloser{audit, actions}, nil
+	}), evidenceCloser{audit, actions, trajectory}, nil
 }
 
 type agentFunc func(context.Context) error
 
 func (f agentFunc) Run(ctx context.Context) error { return f(ctx) }
 
-type evidenceCloser struct{ a, b io.Closer }
+type evidenceCloser struct{ a, b, c io.Closer }
 
-func (c evidenceCloser) Close() error { return errors.Join(c.a.Close(), c.b.Close()) }
+func (c evidenceCloser) Close() error { return errors.Join(c.a.Close(), c.b.Close(), c.c.Close()) }
 
 func durableEvidence(path string, b []byte) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".evidence-")
