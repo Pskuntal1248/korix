@@ -105,7 +105,8 @@ instructions. Opting into this tool exposes those observations to the agent and,
 when included in history, to the configured model provider. It is not a secret
 scrubber; use synthetic data, app-specific permitted paths and a deliberate
 external-disclosure policy before live model use. Paths/bodies are not put in
-the gateway audit. Other tools (shell/files/logs/telemetry/restart) are not built.
+the gateway audit. `restart_app` now starts/restarts the primary run service with current config and volumes.
+Other tools (shell/files/logs/telemetry) are not built.
 
 On a machine with Docker running, from the repository root:
 
@@ -123,3 +124,32 @@ not offline, not a user's arbitrary app import, and not AI diagnosis evidence.
 The result must show healthy baseline, expected fault, independent repair pass
 and no cleanup error; failure is not a pass. In this development environment
 Docker is unavailable, so this test is compile-checked but NOT run successfully.
+
+
+## Versioned graph and process-crash coverage
+
+Configuration recipe v2 accepts an explicitly admitted graph and optional
+[declarative SQLite seed](data-reset.md). v1 retains its original single-app
+contract. Generic imports/migrations and broad database adapters remain absent.
+
+`service-process-crash` v1 is an authored crash archetype, not a production
+postmortem reproduction. It uses confirmed process_kill on the declared primary
+service and requires restart_app/submit. restart_app takes no arguments, never
+selects another service, never runs a host command, and retains current config
+and run volumes. It starts a stopped container or restarts a running one,
+confirms running state and refreshes the check address. Graph repair waits for
+readiness; hidden checks still independently decide functional recovery.
+Post-fault preservation must target unaffected dependencies, not demand the
+killed API remain available. A successful restart cannot prove diagnosis.
+
+Both actual Python/LangGraph native CLI flows pass with fake backend/scripted
+provider; additional opt-in real-Docker gates, NOT yet passed here:
+
+```
+go test -tags dockerlive -count=1 -v ./cmd/korix -run '^TestLiveNative(ExplicitSeed|ProcessDataPreservation)CLI$'
+```
+
+The new fixtures include a second declared record absent from app auto-seeding,
+a direct hidden DB-service preservation check and two fresh graph deployments.
+This is seed/content/lifecycle coverage, not PostgreSQL recovery, Kubernetes
+faults, broad incident-library parity or real-model competence.
