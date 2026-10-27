@@ -78,7 +78,7 @@ user's requested full detailed history. Missing evidence is explicit. Private
 artifacts are not guaranteed secret-free; they are not a public artifact API.
 No raw artifact download endpoint is exposed until field-level redaction and
 access policy are reviewed. Full app/agent/model/image/dataset fingerprints,
-usage/cost history, every tool action/output, richer verifier rows, safe log
+every tool output, safe log
 streaming, generic data reset/import and complete four-mode API remain work.
 
 ## Checks and boundaries
@@ -93,3 +93,19 @@ security certification. Existing real-Docker gates are separate.
 The source-derived contract is provisional version1alpha1. Frontend must use
 current generated output/capabilities, not the earlier handover's planned routes
 for import/prepare/validate/artifacts, which are not yet server endpoints.
+
+## Structured evidence slice
+
+Native/scripted agent runs now persist value-free `tool-actions.jsonl`: tool,
+start/end, status, output byte count and timestamp. Recording failure blocks a
+new action and fails the agent phase; it does not pretend an already applied
+mutation was rolled back. `model-usage.json`, when a broker exists, records
+attempted HTTP sends, provider-reported USD and cost completeness. HTTP/read/
+transport failures mark cost unknown and stop further requests. These files
+contain no arguments, prompts, replies or environment values. They do not
+replace invoices or independent key-level spending limits.
+
+Reopened API results include typed action rows and usage when available, plus
+per-check index/pass/reason/weight/duration for each verdict. Check IDs/names,
+raw detail and expected bodies remain withheld. Unknown reason text is withheld.
+Missing model usage is absence of evidence, not a claim of zero cost.
