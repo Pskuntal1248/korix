@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Executor is what the gateway needs from the app side. The gateway never
@@ -57,7 +58,8 @@ type Server struct {
 	// VisibleEnv: names whose values get_env may show. All others are hidden.
 	VisibleEnv map[string]bool
 	// Audit receives one ledger-safe line per call. Never a token or a value.
-	Audit func(line string)
+	Record func(Action) error // value-free structured durable evidence; errors fail closed
+	Audit  func(line string)
 
 	mu        sync.Mutex // one call at a time: a set_env recreate must not interleave
 	submitted bool
@@ -143,6 +145,24 @@ func (s *Server) take() bool {
 	return s.calls <= s.Policy.Limits.MaxCalls
 }
 
+type Action struct {
+	Tool        string `json:"tool"`
+	Stage       string `json:"stage"`
+	Status      int    `json:"status,omitempty"`
+	OutputBytes int    `json:"output_bytes,omitempty"`
+	At          string `json:"occurred_at"`
+}
+
+func (s *Server) record(tool, stage string, status, n int) error {
+	if s.Record == nil {
+		return nil
+	}
+	if !known[tool] {
+		tool = "unknown"
+	}
+	return s.Record(Action{tool, stage, status, n, time.Now().UTC().Format(time.RFC3339Nano)})
+}
+
 // Do runs one already-authenticated call and returns an HTTP-style status
 // with the response. The HTTP handler and the stream transport both use it, so
 // policy, serialisation, deadlines and audit are the same on either path.
@@ -154,7 +174,16 @@ func (s *Server) Do(ctx context.Context, r Request) (int, Response) {
 	return s.do(ctx, r)
 }
 
-func (s *Server) do(ctx context.Context, r Request) (int, Response) {
+func (s *Server) do(ctx context.Context, r Request) (status int, response Response) {
+	if e := s.record(r.Tool, "started", 0, 0); e != nil {
+		return http.StatusInternalServerError, Response{Error: "run evidence unavailable"}
+	}
+	defer func() {
+		if e := s.record(r.Tool, "ended", status, len(response.Output)); e != nil {
+			status = http.StatusInternalServerError
+			response = Response{Error: "run evidence unavailable"}
+		}
+	}()
 	if err := s.Policy.Check(r); err != nil {
 		s.audit("refused: %s", Audit(r))
 		return http.StatusForbidden, Response{Error: err.Error()}
