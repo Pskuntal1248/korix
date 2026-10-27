@@ -49,7 +49,13 @@ def submit() -> str:
     return call("submit")
 
 
-TOOLS = [get_env, set_env, http_get, submit]
+@tool
+def restart_app() -> str:
+    """Start or restart app with current config and volumes, not baseline reset."""
+    return call("restart_app")
+
+
+TOOLS = [get_env, set_env, http_get, restart_app, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
