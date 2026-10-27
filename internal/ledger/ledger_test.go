@@ -64,3 +64,15 @@ func TestPersistenceFailureIsRetained(t *testing.T) {
 		t.Fatal("first persistence error lost")
 	}
 }
+func TestObserverFailureRetained(t *testing.T) {
+	l, e := Open(filepath.Join(t.TempDir(), "l"), "run")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	l.Observe(func(Record) error { return os.ErrPermission })
+	l.Start("setup")
+	if l.Err() == nil {
+		t.Fatal("observer failure lost")
+	}
+}
