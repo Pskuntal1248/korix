@@ -63,19 +63,28 @@ const TmpfsSizeMB = 64
 
 // RunSpec describes one container. Fields map one-to-one to docker flags.
 type RunSpec struct {
-	Name     string
-	Image    string
-	Labels   map[string]string
-	Network  string
-	Publish  string // e.g. "127.0.0.1::8080": random host port, loopback only
-	MemoryMB int
-	CPUs     string
-	ReadOnly bool
+	Name         string
+	Image        string
+	Labels       map[string]string
+	Network      string
+	Publish      string // e.g. "127.0.0.1::8080": random host port, loopback only
+	MemoryMB     int
+	CPUs         string
+	PIDs         int64
+	TmpfsMiB     int64
+	NetworkAlias string
+	Volumes      []VolumeMount
+	ReadOnly     bool
 	// Tmpfs are container paths mounted as empty tmpfs (the only writable
 	// places when ReadOnly). Each is capped at TmpfsSizeMB and checked in RunArgs.
 	Tmpfs   []string
 	Env     map[string]string
 	Command []string
+}
+
+type VolumeMount struct {
+	Name, Target string
+	ReadOnly     bool
 }
 
 // RunArgs builds `docker run -d ...`. It never adds --privileged, host
@@ -95,6 +104,25 @@ func RunArgs(s RunSpec) ([]string, error) {
 	if s.Network != "" {
 		a = append(a, "--network", s.Network)
 	}
+	if s.NetworkAlias != "" {
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(s.NetworkAlias) {
+			return nil, errors.New("invalid network alias")
+		}
+		a = append(a, "--network-alias", s.NetworkAlias)
+	}
+	if s.PIDs > 0 {
+		a = append(a, "--pids-limit", fmt.Sprint(s.PIDs))
+	}
+	for _, m := range s.Volumes {
+		if !strings.HasPrefix(m.Name, "korix-"+s.Labels[LabelRun]+"-") || !regexp.MustCompile(`^[a-z0-9_-]+$`).MatchString(m.Name) || m.Target == "/" || !strings.HasPrefix(m.Target, "/") || strings.ContainsAny(m.Target, ",:\n\r") {
+			return nil, errors.New("invalid run-owned volume mount")
+		}
+		v := "type=volume,src=" + m.Name + ",dst=" + m.Target
+		if m.ReadOnly {
+			v += ",readonly"
+		}
+		a = append(a, "--mount", v)
+	}
 	if s.Publish != "" {
 		a = append(a, "-p", s.Publish)
 	}
@@ -111,7 +139,11 @@ func RunArgs(s RunSpec) ([]string, error) {
 		if t == "" || t[0] != '/' || t == "/" || strings.ContainsAny(t, ":, \t\n\r") {
 			return nil, fmt.Errorf("invalid tmpfs path %q", t)
 		}
-		a = append(a, "--tmpfs", fmt.Sprintf("%s:rw,nosuid,nodev,noexec,size=%dm", t, TmpfsSizeMB))
+		size := int64(TmpfsSizeMB)
+		if s.TmpfsMiB > 0 {
+			size = s.TmpfsMiB
+		}
+		a = append(a, "--tmpfs", fmt.Sprintf("%s:rw,nosuid,nodev,noexec,size=%dm", t, size))
 	}
 	envKeys := make([]string, 0, len(s.Env))
 	for k := range s.Env {
@@ -228,6 +260,7 @@ func Cleanup(ctx context.Context, x Exec, runID string) (removed []string, err e
 	}
 	step([]string{"ps", "-aq", "--no-trunc", "--filter", filter}, func(id string) []string { return []string{"rm", "-f", id} }, "container")
 	step([]string{"network", "ls", "-q", "--no-trunc", "--filter", filter}, func(id string) []string { return []string{"network", "rm", id} }, "network")
+	step([]string{"volume", "ls", "-q", "--filter", filter}, func(id string) []string { return []string{"volume", "rm", id} }, "volume")
 	step([]string{"image", "ls", "-q", "--no-trunc", "--filter", filter}, func(id string) []string { return []string{"image", "rm", "-f", id} }, "image")
 	return removed, errors.Join(errs...)
 }
@@ -246,6 +279,7 @@ func Leftovers(ctx context.Context, x Exec, runID string) ([]string, error) {
 	}{
 		{"container", []string{"ps", "-aq", "--no-trunc", "--filter", filter}},
 		{"network", []string{"network", "ls", "-q", "--no-trunc", "--filter", filter}},
+		{"volume", []string{"volume", "ls", "-q", "--filter", filter}},
 		{"image", []string{"image", "ls", "-q", "--no-trunc", "--filter", filter}},
 	} {
 		out, err := x(ctx, q.args...)
