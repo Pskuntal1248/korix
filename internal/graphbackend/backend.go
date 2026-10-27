@@ -124,6 +124,14 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.Prepared = &plan
 	b.services = map[string]*dockerbackend.Backend{}
 	b.order = nil
+	control := "korix-control-" + b.RunID
+	controlArgs, e := dockercli.NetworkCreateArgs(b.RunID, control)
+	if e != nil {
+		return e
+	}
+	if _, e = b.Exec(ctx, controlArgs...); e != nil {
+		return e
+	}
 	net := "korix-net-" + b.RunID
 	args, e := dockercli.NetworkCreateArgs(b.RunID, net)
 	if e != nil {
@@ -156,7 +164,11 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 				return e
 			}
 		}
-		be := &dockerbackend.Backend{RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
+		relayAddr, e := b.startRelay(ctx, control, net, d)
+		if e != nil {
+			return e
+		}
+		be := &dockerbackend.Backend{PortResolver: func(context.Context) (string, error) { return relayAddr, nil }, RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
 		for _, m := range plan.Mounts[id] {
 			be.Volumes = append(be.Volumes, dockercli.VolumeMount{Name: "korix-" + b.RunID + "-" + m.Volume, Target: m.Target, ReadOnly: m.ReadOnly})
 		}
