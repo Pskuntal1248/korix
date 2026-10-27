@@ -80,7 +80,19 @@ func (h *StreamHost) Run(ctx context.Context) error {
 		case <-finished:
 		case <-cctx.Done():
 		}
-		_ = proc.Wait()
+		// Wait for the docker client to exit, but never forever: if removing
+		// the container did not end it, kill the client.
+		waited := make(chan struct{})
+		go func() { _ = proc.Wait(); close(waited) }()
+		select {
+		case <-waited:
+		case <-cctx.Done():
+			proc.Kill()
+			select {
+			case <-waited:
+			case <-time.After(2 * time.Second):
+			}
+		}
 		h.mu.Lock()
 		h.lastStderr, h.exitCode = proc.Stderr(), proc.ExitCode()
 		h.mu.Unlock()
