@@ -153,3 +153,8 @@ The new fixtures include a second declared record absent from app auto-seeding,
 a direct hidden DB-service preservation check and two fresh graph deployments.
 This is seed/content/lifecycle coverage, not PostgreSQL recovery, Kubernetes
 faults, broad incident-library parity or real-model competence.
+
+`dependency-process-crash` v1 adds an explicitly bound nonprimary graph process
+crash. It requires [scoped service tools](service-tools.md), not primary-only
+restart. This is an authored archetype and does not inflate the catalog with
+claims of historical incident reproduction or SREGym parity.
