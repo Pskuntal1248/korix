@@ -161,6 +161,36 @@ func (s *Scenario) Validate() error {
 	s.validateFaults(add, services)
 	s.validateAgent(add)
 	s.validateChecks(add)
+	if w := s.Workload; w != nil {
+		if w.Samples < 2 || w.Samples > 10 {
+			add("workload.samples", "must be2..10")
+		}
+		if w.Interval.Duration < time.Second || w.Interval.Duration > 5*time.Second || time.Duration(w.Samples-1)*w.Interval.Duration > 20*time.Second {
+			add("workload.interval", "must be1s..5s and total spacing at most20s")
+		}
+		if len(w.Checks) == 0 || len(w.Checks) > 4 {
+			add("workload.checks", "must select1..4 hidden HTTP checks")
+		}
+		seen := map[string]bool{}
+		for _, id := range w.Checks {
+			if seen[id] {
+				add("workload.checks", "duplicate check %q", id)
+			}
+			seen[id] = true
+			found := false
+			for _, c := range s.Checks {
+				if c.ID == id {
+					found = true
+					if c.Type != CheckHTTP {
+						add("workload.checks", "%q must be HTTP", id)
+					}
+				}
+			}
+			if !found {
+				add("workload.checks", "unknown check %q", id)
+			}
+		}
+	}
 	preserved := map[string]bool{}
 	expected := s.ExpectedFailures()
 	if s.Incident != nil {
