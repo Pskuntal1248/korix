@@ -1,0 +1,183 @@
+package graphbackend
+
+import (
+	"context"
+	"fmt"
+	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/ledger"
+	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func pol() application.Policy {
+	return application.Policy{PerService: application.Resources{MemoryMiB: 1024, CPU: 2, PIDs: 256, TmpfsMiB: 128}, Total: application.Resources{MemoryMiB: 2048, CPU: 4, PIDs: 512, TmpfsMiB: 256}, Defaults: application.Resources{MemoryMiB: 256, CPU: 1, PIDs: 128, TmpfsMiB: 64}}
+}
+
+const model = `services:
+  api:
+    image: api:test
+    expose: [8080]
+    x-korix-readiness: /health
+    depends_on: [db]
+  db:
+    image: db:test
+    expose: [8081]
+    x-korix-readiness: /health
+    volumes: [records:/data]
+volumes:
+  records: {}
+`
+
+func fixture(t *testing.T, text string) (string, *scenario.Scenario) {
+	t.Helper()
+	root := t.TempDir()
+	if e := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(text), 0600); e != nil {
+		t.Fatal(e)
+	}
+	s := &scenario.Scenario{App: scenario.App{Compose: &scenario.Compose{File: "compose.yaml", Service: "api", Port: 8080}, Health: scenario.Health{Path: "/health"}}}
+	return root, s
+}
+func TestPolicyBeforeSideEffects(t *testing.T) {
+	for _, bad := range []string{strings.Replace(model, "image: api:test", "image: api:test\n    privileged: true", 1), strings.Replace(model, "records:/data", "/etc:/data", 1)} {
+		r, s := fixture(t, bad)
+		calls := 0
+		b := NewOS("run-12345678", r, pol())
+		b.Exec = func(context.Context, ...string) (string, error) { calls++; return "", nil }
+		if e := b.Setup(context.Background(), s); e == nil || calls != 0 {
+			t.Fatal("policy not enforced before daemon", e, calls)
+		}
+	}
+}
+func TestGraphSetupOrderAndEnforcedResources(t *testing.T) {
+	r, s := fixture(t, model)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer srv.Close()
+	calls := []string{}
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(c context.Context, args ...string) (string, error) {
+		calls = append(calls, strings.Join(args, " "))
+		if args[0] == "port" {
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		if args[0] == "inspect" {
+			return `[{"State":{"Running":true}}]`, nil
+		}
+		return "", nil
+	}
+	if e := b.Setup(context.Background(), s); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Join(b.order, ",") != "db,api" || b.Prepared == nil {
+		t.Fatal(b.order)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{"--internal korix-net-run-12345678", "volume create --label korix.run=run-12345678", "--cpus 1", "--pids-limit 128", "--memory 256m", "src=korix-run-12345678-records,dst=/data", "--network-alias db"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %s in %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "compose up") {
+		t.Fatal("raw compose executed")
+	}
+	if _, e := b.Inject(context.Background(), scenario.Fault{Target: "missing"}); e == nil {
+		t.Fatal("unknown target accepted")
+	}
+	if b.CheckEnv() == nil {
+		t.Fatal("missing primary checks")
+	}
+}
+
+type repairAgent func(context.Context) error
+
+func (a repairAgent) Run(c context.Context) error { return a(c) }
+
+// Full shared runner path against fake Docker commands plus real local HTTP.
+// This is NOT proof of container/network/volume behavior on a Docker daemon.
+func TestGraphRunnerIndependentRepairAndPreservedData(t *testing.T) {
+	r, _ := fixture(t, model)
+	var broken atomic.Bool
+	dbValue := "seed-v1"
+	apiRuns, dbRuns := 0, 0
+	envValue := "ok"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			return
+		}
+		if r.URL.Path == "/records" && broken.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		fmt.Fprint(w, dbValue)
+	}))
+	defer srv.Close()
+	b := NewOS("run-12345678", r, pol())
+	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if args[0] == "port" {
+			return strings.TrimPrefix(srv.URL, "http://"), nil
+		}
+		if args[0] == "run" {
+			name := ""
+			mode := "ok"
+			for i, v := range args {
+				if v == "--name" {
+					name = args[i+1]
+				}
+				if v == "-e" && strings.HasPrefix(args[i+1], "APP_MODE=") {
+					mode = strings.TrimPrefix(args[i+1], "APP_MODE=")
+				}
+			}
+			if strings.HasSuffix(name, "-api") {
+				apiRuns++
+				envValue = mode
+				broken.Store(mode != "ok")
+			}
+			if strings.HasSuffix(name, "-db") {
+				dbRuns++
+			}
+			return "", nil
+		}
+		if args[0] == "inspect" {
+			return fmt.Sprintf(`[{"State":{"Running":true},"Config":{"Env":[%q]}}]`, "APP_MODE="+envValue), nil
+		}
+		return "", nil
+	}
+	yaml := `apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: graph-integration}
+mode: custom_fault
+app:
+  compose: {file: compose.yaml, service: api, port: 8080}
+  health: {path: /health}
+faults:
+  - {id: bad, type: config_failure, target: api, expect: [up], params: {source: env, key: APP_MODE, value: broken}}
+agent: {runtime: command, entrypoint: agent, tools: [get_env, set_env, submit]}
+checks:
+  - {id: up, type: http, path: /records, bodyContains: seed-v1}
+  - {id: data, type: http, path: /preserved, bodyContains: seed-v1}
+preserve: [data]
+limits: {setup: 3s, agent: 3s, grade: 3s, teardown: 3s}
+`
+	s, e := scenario.Parse(strings.NewReader(yaml))
+	if e != nil {
+		t.Fatal(e)
+	}
+	l, e := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"), "run-12345678")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	result, e := runner.Run(context.Background(), s, b, repairAgent(func(c context.Context) error { _, e := b.SetEnv(c, "APP_MODE", "ok"); return e }), l)
+	if e != nil || !result.Passed || !result.Scored || result.FaultManifested == nil || !*result.FaultManifested || result.Preservation == nil || !result.Preservation.Passed {
+		t.Fatalf("result=%+v err=%v", result, e)
+	}
+	if apiRuns != 3 || dbRuns != 1 {
+		t.Fatalf("api runs=%d db runs=%d; dependency must not recreate during primary repair", apiRuns, dbRuns)
+	}
+}
