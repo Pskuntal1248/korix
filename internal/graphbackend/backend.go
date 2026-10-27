@@ -1,0 +1,241 @@
+// Package graphbackend deploys policy-compiled services using controlled Docker
+// argument construction. It never executes an imported compose file.
+package graphbackend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type Backend struct {
+	ExpectedInputDigest string
+	RunID, ProjectDir   string
+	Exec                dockercli.Exec
+	Policy              application.Policy
+	Prepared            *application.ComposePlan
+	primary             *dockerbackend.Backend
+	services            map[string]*dockerbackend.Backend
+	order               []string
+}
+
+func NewOS(id, root string, p application.Policy) *Backend {
+	return &Backend{RunID: id, ProjectDir: root, Exec: dockercli.OSExec, Policy: p}
+}
+func Capabilities() application.Capabilities {
+	return application.Capabilities{"build.local": true, "storage.run-volume": true, "config.env": true, "http": true}
+}
+func Prepare(root, file string, p application.Policy) (application.ComposePlan, error) {
+	var empty application.ComposePlan
+	r, e := os.OpenRoot(root)
+	if e != nil {
+		return empty, e
+	}
+	defer r.Close()
+	f, e := r.Open(file)
+	if e != nil {
+		return empty, e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil {
+		return empty, e
+	}
+	if st.Size() > 4<<20 {
+		return empty, errors.New("Compose metadata exceeds4MiB adapter read budget")
+	}
+	input := make([]byte, st.Size())
+	if _, e = f.ReadAt(input, 0); e != nil {
+		return empty, e
+	}
+	plan, e := application.PrepareCompose(input, p, Capabilities())
+	if e != nil {
+		return empty, e
+	}
+	for i := range plan.Application.Services {
+		s := &plan.Application.Services[i]
+		if s.Build != nil {
+			s.Build.Context = filepath.ToSlash(filepath.Join(filepath.Dir(file), s.Build.Context))
+			for _, x := range []string{s.Build.Context, filepath.Join(s.Build.Context, s.Build.Dockerfile)} {
+				real, e := filepath.EvalSymlinks(filepath.Join(root, x))
+				if e != nil {
+					return empty, e
+				}
+				abs, e := filepath.Abs(root)
+				if e != nil {
+					return empty, e
+				}
+				rel, e := filepath.Rel(abs, real)
+				if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					return empty, errors.New("build path escapes project")
+				}
+			}
+		}
+	}
+	// Recompile after resolving Compose-relative paths so fingerprint is accurate.
+	plan.Application, e = application.Compile(plan.Application.Services, p, Capabilities())
+	return plan, e
+}
+func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
+	if !dockercli.ValidRunID(b.RunID) || s.App.Compose == nil {
+		return errors.New("graph runtime requires valid run and Compose app")
+	}
+	if s.Agent != nil && s.Agent.Build != nil && !b.Policy.TrustedLocalBuild {
+		return errors.New("agent build requires explicit local-build trust")
+	}
+	if s.App.Data != nil {
+		return errors.New("generic data commands unsupported; data adapter must be explicit")
+	}
+	plan, e := Prepare(b.ProjectDir, s.App.Compose.File, b.Policy)
+	if e != nil {
+		return e
+	}
+	if b.ExpectedInputDigest != "" && plan.InputDigest != b.ExpectedInputDigest {
+		return errors.New("Compose changed after preflight; refusing execution")
+	}
+	definitions := map[string]application.Service{}
+	for _, x := range plan.Application.Services {
+		if !strings.HasPrefix(x.ReadinessPath, "/") || strings.HasPrefix(x.ReadinessPath, "//") {
+			return fmt.Errorf("service %s requires explicit x-korix-readiness HTTP path", x.ID)
+		}
+		if x.Port < 1 {
+			return fmt.Errorf("service %s needs explicit exposed HTTP readiness port in this adapter", x.ID)
+		}
+		definitions[x.ID] = x
+	}
+	primary := s.App.Compose.Service
+	if _, ok := definitions[primary]; !ok {
+		return errors.New("primary service missing from graph")
+	}
+	if definitions[primary].Port != s.App.Compose.Port {
+		return errors.New("primary port mismatch")
+	}
+	// No mutation until whole-graph policy/path checks succeeded.
+	b.Prepared = &plan
+	b.services = map[string]*dockerbackend.Backend{}
+	b.order = nil
+	net := "korix-net-" + b.RunID
+	args, e := dockercli.NetworkCreateArgs(b.RunID, net)
+	if e != nil {
+		return e
+	}
+	args = append(args[:len(args)-1], "--internal", net)
+	if _, e = b.Exec(ctx, args...); e != nil {
+		return e
+	}
+	seenVolumes := map[string]bool{}
+	for _, mounts := range plan.Mounts {
+		for _, m := range mounts {
+			if !seenVolumes[m.Volume] {
+				name := "korix-" + b.RunID + "-" + m.Volume
+				if _, e = b.Exec(ctx, "volume", "create", "--label", dockercli.LabelRun+"="+b.RunID, "--label", dockercli.LabelManaged+"=true", name); e != nil {
+					return e
+				}
+				seenVolumes[m.Volume] = true
+			}
+		}
+	}
+	var start func(string) error
+	start = func(id string) error {
+		if b.services[id] != nil {
+			return nil
+		}
+		d := definitions[id]
+		for _, dep := range d.DependsOn {
+			if e := start(dep); e != nil {
+				return e
+			}
+		}
+		be := &dockerbackend.Backend{RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
+		for _, m := range plan.Mounts[id] {
+			be.Volumes = append(be.Volumes, dockercli.VolumeMount{Name: "korix-" + b.RunID + "-" + m.Volume, Target: m.Target, ReadOnly: m.ReadOnly})
+		}
+		local := *s
+		local.App = scenario.App{Image: d.Image, Port: d.Port, Health: scenario.Health{Path: d.ReadinessPath}}
+		if d.Build != nil {
+			local.App.Image = ""
+			local.App.Port = 0
+			local.App.Build = &scenario.Build{Context: d.Build.Context, Dockerfile: d.Build.Dockerfile, Port: d.Port}
+		}
+		if id != primary {
+			local.Agent = nil
+		} else {
+			local.App.Health = s.App.Health
+		}
+		b.services[id] = be
+		b.order = append(b.order, id)
+		if id == primary {
+			b.primary = be
+		}
+		if e := be.Setup(ctx, &local); e != nil {
+			return fmt.Errorf("service %s: %w", id, e)
+		}
+		if e := be.WaitHealthy(ctx, &local); e != nil {
+			return fmt.Errorf("service %s baseline readiness: %w", id, e)
+		}
+		return nil
+	}
+	for _, d := range plan.Application.Services {
+		if e := start(d.ID); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func (b *Backend) WaitHealthy(c context.Context, s *scenario.Scenario) error {
+	if b.primary == nil {
+		return errors.New("not set up")
+	}
+	return b.primary.WaitHealthy(c, s)
+}
+func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection, error) {
+	be := b.services[f.Target]
+	if be == nil {
+		return runner.Injection{}, errors.New("unknown service")
+	}
+	return be.Inject(c, f)
+}
+func (b *Backend) CheckEnv() *checks.Env {
+	if b.primary == nil {
+		return nil
+	}
+	return b.primary.CheckEnv()
+}
+func (b *Backend) Teardown(c context.Context) error {
+	be := &dockerbackend.Backend{RunID: b.RunID, Exec: b.Exec}
+	return be.Teardown(c)
+}
+func (b *Backend) AgentImage() string {
+	if b.primary == nil {
+		return ""
+	}
+	return b.primary.AgentImage()
+}
+func (b *Backend) Env(c context.Context) (map[string]string, error) {
+	if b.primary == nil {
+		return nil, errors.New("not set up")
+	}
+	return b.primary.Env(c)
+}
+func (b *Backend) SetEnv(c context.Context, k, v string) (string, error) {
+	if b.primary == nil {
+		return "", errors.New("not set up")
+	}
+	return b.primary.SetEnv(c, k, v)
+}
+func (b *Backend) HTTPGet(c context.Context, p string) (string, error) {
+	if b.primary == nil {
+		return "", errors.New("not set up")
+	}
+	return b.primary.HTTPGet(c, p)
+}
