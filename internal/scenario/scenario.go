@@ -239,14 +239,23 @@ type Check struct {
 	Type   CheckType `yaml:"type"`
 	Weight float64   `yaml:"weight,omitempty"` // default 1
 	// http
-	Path   string `yaml:"path,omitempty"`
-	Status int    `yaml:"status,omitempty"`
-	Body   string `yaml:"bodyContains,omitempty"`
+	Path        string       `yaml:"path,omitempty"`
+	Status      int          `yaml:"status,omitempty"`
+	Body        string       `yaml:"bodyContains,omitempty"`
+	JSONEquals  string       `yaml:"jsonEquals,omitempty"`
+	JSONRecords *JSONRecords `yaml:"jsonRecords,omitempty"`
 	// command: must be executed inside the target service's sandbox by the
 	// backend, never on the host and never with agent-controlled input.
 	Run string `yaml:"run,omitempty"`
 	// Sustain is how long the check must keep passing.
 	Sustain Duration `yaml:"sustain,omitempty"`
+}
+
+// JSONRecords is an explicit independent data oracle, not an agent claim.
+type JSONRecords struct {
+	Keys            []string `yaml:"keys"`
+	Expected        string   `yaml:"expected"`
+	AllowAdditional bool     `yaml:"allowAdditional,omitempty"`
 }
 
 // Limits bound each phase so a stuck phase cannot hang a run.
