@@ -135,3 +135,15 @@ Sources: https://docs.docker.com/engine/network/port-publishing/
 https://docs.docker.com/compose/how-tos/networking/
 https://github.com/moby/moby/discussions/53256 (matching reported daemon behavior,
 not proof of the target daemon version).
+
+### Recreation and verifier timing
+
+The graph adapter waits for the target's declared HTTP readiness after confirmed
+configuration recreation and after an agent set_env repair. Docker `Running`
+alone does not mean the listener is ready. This barrier precedes hidden
+preservation/repair checks and uses bounded caller/readiness deadlines. It is not
+a retry of the hidden oracle to hide a regression. Apps for this config-fault
+path need a liveness/readiness endpoint that remains meaningful under the chosen
+fault; a fault that prevents declared readiness is unscored as an incompatible
+scenario/environment, not a successful repair. General disruption-window policy
+and continuous availability grading remain unimplemented.
