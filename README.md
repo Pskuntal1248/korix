@@ -79,3 +79,11 @@ Layout: `cmd/korix` (CLI), `internal/scenario` (schema, validation),
 - Secrets never go in scenario files.
 
 See `NOTICE` for how SREGym informed the design.
+
+## Bounded fresh-run comparisons
+
+`korix compare --plan --project test/agent-e2e examples/comparison.json` compiles
+an inspectable experiment. `--out` runs supported no-model variants through the
+same engine with fresh deployments and optional controls. Model execution is
+blocked pending the whole-comparison approval contract. Declaration equality
+is not pinned source/image/data reproducibility. See [comparison docs](docs/comparison.md).
