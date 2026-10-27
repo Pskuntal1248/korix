@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
@@ -19,6 +20,8 @@ import (
 )
 
 type Backend struct {
+	DataEvidence        *dataseed.Evidence
+	ExpectedDataSHA256  string
 	ExpectedInputDigest string
 	RunID, ProjectDir   string
 	Exec                dockercli.Exec
@@ -98,7 +101,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if s.Agent != nil && s.Agent.Build != nil && !b.Policy.TrustedLocalBuild {
 		return errors.New("agent build requires explicit local-build trust")
 	}
-	if s.App.Data != nil {
+	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return errors.New("generic data commands unsupported; data adapter must be explicit")
 	}
 	plan, e := Prepare(b.ProjectDir, s.App.Compose.File, b.Policy)
@@ -107,6 +110,17 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	if b.ExpectedInputDigest != "" && plan.InputDigest != b.ExpectedInputDigest {
 		return errors.New("Compose changed after preflight; refusing execution")
+	}
+	var dataPlan *dataseed.Plan
+	if s.App.Data != nil {
+		p, e := dataseed.Prepare(b.ProjectDir, *s.App.Data.Seed, plan)
+		if e != nil {
+			return e
+		}
+		if b.ExpectedDataSHA256 != "" && b.ExpectedDataSHA256 != p.FixtureSHA256 {
+			return errors.New("fixture changed after admission")
+		}
+		dataPlan = &p
 	}
 	definitions := map[string]application.Service{}
 	for _, x := range plan.Application.Services {
@@ -175,6 +189,13 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			}
 		}
 	}
+	if dataPlan != nil {
+		evidence, e := b.seedData(ctx, *dataPlan)
+		b.DataEvidence = &evidence
+		if e != nil {
+			return e
+		}
+	}
 	var start func(string) error
 	start = func(id string) error {
 		if b.services[id] != nil {
@@ -192,7 +213,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		be := &dockerbackend.Backend{PortResolver: func(context.Context) (string, error) { return relayAddr, nil }, RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
 		for _, m := range plan.Mounts[id] {
-			be.Volumes = append(be.Volumes, dockercli.VolumeMount{Name: "korix-" + b.RunID + "-" + m.Volume, Target: m.Target, ReadOnly: m.ReadOnly})
+			be.Volumes = append(be.Volumes, dockercli.VolumeMount{Name: "korix-" + b.RunID + "-" + m.Volume, Target: m.Target, ReadOnly: m.ReadOnly, NoCopy: true})
 		}
 		local := *s
 		local.App = scenario.App{Image: d.Image, Port: d.Port, Health: scenario.Health{Path: d.ReadinessPath}}
