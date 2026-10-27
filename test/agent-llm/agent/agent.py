@@ -38,12 +38,18 @@ def set_env(key: str, value: str) -> str:
 
 
 @tool
+def http_get(path: str) -> str:
+    """Observe this app's HTTP status/body at a relative path, never another URL."""
+    return call("http_get", {"path": path})
+
+
+@tool
 def submit() -> str:
     """End repair and request independent grading."""
     return call("submit")
 
 
-TOOLS = [get_env, set_env, submit]
+TOOLS = [get_env, set_env, http_get, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
