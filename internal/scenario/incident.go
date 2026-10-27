@@ -27,7 +27,9 @@ func IncidentCatalog() []IncidentRecipe {
 	graph := recipes[0]
 	graph.Version = "2"
 	graph.Requirements = []string{"primary service of policy-prepared application graph or image/build app", "application consumes named non-secret environment variable", "independent baseline, intended symptom and preservation checks", "only primary service recreated; declared run volumes retained; no generic app.data adapter"}
-	return append(recipes, graph, IncidentRecipe{ID: "service-process-crash", Version: "1", Title: "Serving application process abruptly stops", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored process-crash archetype, not a named production postmortem or SREGym incident reproduction. Stops one declared primary container; does not reproduce Kubernetes kubelet or node failures.", Requirements: []string{"primary HTTP service of graph or image/build app", "independent baseline, intended failure and data preservation checks", "restart_app scoped repair; no baseline config reset"}})
+	all := append(recipes, graph, IncidentRecipe{ID: "service-process-crash", Version: "1", Title: "Serving application process abruptly stops", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored process-crash archetype, not a named production postmortem or SREGym incident reproduction. Stops one declared primary container; does not reproduce Kubernetes kubelet or node failures.", Requirements: []string{"primary HTTP service of graph or image/build app", "independent baseline, intended failure and data preservation checks", "restart_app scoped repair; no baseline config reset"}})
+	all = append(all, IncidentRecipe{ID: "dependency-process-crash", Version: "1", Title: "Dependency process stops while API remains running", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored dependency-crash archetype, not a named postmortem or SREGym feature-flag reproduction. Stops one declared nonprimary service; app health can remain up while dependency operations fail.", Requirements: []string{"policy-admitted graph", "explicit nonprimary incident target", "agent.allowedServices authorizes status and restart for target", "independent dependency operation and final data correctness checks"}})
+	return all
 }
 
 // ResolveIncident compiles a pinned, explicitly bound recipe to existing fault
@@ -54,6 +56,9 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "dependency-process-crash" {
+		return s.resolveDependencyIncident(recipe)
 	}
 	if i.ID == "service-process-crash" {
 		return s.resolveProcessIncident(recipe)
@@ -144,5 +149,43 @@ func (s *Scenario) resolveProcessIncident(recipe *IncidentRecipe) (*Scenario, *I
 	clone.Mode = ModeCustomFault
 	clone.Incident = nil
 	clone.Faults = []Fault{{ID: "incident-process-crash", Type: FaultProcessKill, Target: target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"mode": "crash"}}}
+	return &clone, recipe, nil
+}
+
+func (s *Scenario) resolveDependencyIncident(recipe *IncidentRecipe) (*Scenario, *IncidentRecipe, error) {
+	i := s.Incident
+	if s.App.Compose == nil || i.Target == s.App.Compose.Service || !idRe.MatchString(i.Target) || i.Key != "" || i.Value != "" {
+		return nil, nil, fmt.Errorf("dependency crash requires explicit nonprimary graph service, no config fields")
+	}
+	if s.Agent == nil {
+		return nil, nil, fmt.Errorf("agent required")
+	}
+	allowed := false
+	for _, id := range s.Agent.AllowedServices {
+		allowed = allowed || id == i.Target
+	}
+	if !allowed {
+		return nil, nil, fmt.Errorf("dependency must be explicitly in agent.allowedServices")
+	}
+	for _, need := range []string{"service_status", "restart_service", "submit"} {
+		ok := false
+		for _, tool := range s.Agent.Tools {
+			ok = ok || tool == need
+		}
+		if !ok {
+			return nil, nil, fmt.Errorf("dependency crash requires %s", need)
+		}
+	}
+	found := false
+	for _, c := range s.Checks {
+		found = found || c.ID == i.ExpectedCheck
+	}
+	if !found {
+		return nil, nil, fmt.Errorf("expectedCheck must name a hidden app operation")
+	}
+	clone := *s
+	clone.Mode = ModeCustomFault
+	clone.Incident = nil
+	clone.Faults = []Fault{{ID: "incident-dependency-crash", Type: FaultProcessKill, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"mode": "crash"}}}
 	return &clone, recipe, nil
 }
