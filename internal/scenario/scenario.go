@@ -10,6 +10,7 @@
 package scenario
 
 import (
+	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"sort"
 	"time"
 )
@@ -99,8 +100,9 @@ type Health struct {
 }
 
 type Data struct {
-	Schema   string `yaml:"schema,omitempty"`   // schema or migrations path
-	Fixtures string `yaml:"fixtures,omitempty"` // fixture path
+	Seed     *dataseed.Config `yaml:"seed,omitempty"`
+	Schema   string           `yaml:"schema,omitempty"`   // schema or migrations path
+	Fixtures string           `yaml:"fixtures,omitempty"` // fixture path
 }
 
 // Incident references an entry in the postmortem-derived library.
