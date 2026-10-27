@@ -1,0 +1,76 @@
+package admission
+
+import (
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const basic = `apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: admission}
+mode: resilience
+app: {image: app:test, port: 8080, health: {path: /health}}
+faults: [{id: stop, type: process_kill, target: app}]
+checks: [{id: health, type: http, path: /}]
+limits: {setup: 1m, grade: 1s}
+`
+
+func parse(t *testing.T, s string) *scenario.Scenario {
+	t.Helper()
+	sc, e := scenario.Parse(strings.NewReader(s))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return sc
+}
+func TestSingleAdmissionNoRuntimeNeeded(t *testing.T) {
+	p, e := Compile(parse(t, basic), t.TempDir(), "")
+	if e != nil || !p.Runnable || p.Graph != nil || p.Runtime != "docker-single" {
+		t.Fatal(p, e)
+	}
+}
+func TestUnsupportedFaultRejectedBeforeAnyOutputOrKeyRead(t *testing.T) {
+	s := strings.Replace(basic, "type: process_kill, target: app", "type: resource_limit, target: app, params: {memory: 128m}", 1)
+	if _, e := Compile(parse(t, s), t.TempDir(), ""); e == nil || !strings.Contains(e.Error(), "unsupported") {
+		t.Fatal(e)
+	}
+}
+func TestGraphUsesSameRootAdmissionAndTargetRules(t *testing.T) {
+	root, e := filepath.Abs("../..")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := scenario.Load("../../test/multiservice/scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := filepath.Join(root, "test/multiservice/runtime-policy.json")
+	p, e := Compile(s, root, policy)
+	if e != nil || p.Graph == nil || !p.Runnable {
+		t.Fatal(p, e)
+	}
+	s.Checks[0].Target = "outside"
+	if _, e = Compile(s, root, policy); e == nil {
+		t.Fatal("missing check admitted")
+	}
+	s.Checks[0].Target = "db"
+	if _, e = Compile(s, root, policy); e != nil {
+		t.Fatal(e)
+	}
+}
+func TestRejectUnknownPolicyAndNoGenericDataFallback(t *testing.T) {
+	d := t.TempDir()
+	p := filepath.Join(d, "policy.json")
+	os.WriteFile(p, []byte(`{"unknown":true}`), 0600)
+	if _, e := LoadPolicy(p); e == nil {
+		t.Fatal("unknown policy accepted")
+	}
+	s := parse(t, basic)
+	s.App.Data = &scenario.Data{}
+	if _, e := Compile(s, d, ""); e == nil {
+		t.Fatal("data silently ignored")
+	}
+}
