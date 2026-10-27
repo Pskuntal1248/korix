@@ -20,7 +20,11 @@ import (
 // Opt-in integration runs the ACTUAL LangGraph agent process and HTTP broker
 // against a simulated app/backend and scripted native provider. It is NOT a
 // real Docker test and says nothing about model intelligence or billing.
-func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
+func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) { nativeCLI(t, false) }
+func TestNativeLangGraphProcessRestartIncidentWithFakeProviderAndBackend(t *testing.T) {
+	nativeCLI(t, true)
+}
+func nativeCLI(t *testing.T, process bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("set KORIX_NATIVE_PYTHON to a Python with pinned agent requirements")
@@ -36,13 +40,20 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if len(req.Tools) != 4 {
+		wantTools := 4
+		if process {
+			wantTools = 5
+		}
+		if len(req.Tools) != wantTools {
 			t.Error("controller schemas missing")
 		}
 		if hits > 0 && req.Messages[len(req.Messages)-1].ToolCallID != "step-"+string(rune('0'+hits-1)) {
 			t.Error("tool call ID lost")
 		}
 		names := []string{"http_get", "get_env", "set_env", "submit"}
+		if process {
+			names = []string{"http_get", "get_env", "restart_app", "submit"}
+		}
 		if hits >= len(names) {
 			t.Error("unexpected model call")
 			return
@@ -51,7 +62,7 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 		if hits == 0 {
 			args = `{"path":"/"}`
 		}
-		if hits == 2 {
+		if hits == 2 && !process {
 			args = `{"key":"APP_MODE","value":"ok"}`
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: "step-" + string(rune('0'+hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
@@ -69,6 +80,10 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 	start := strings.Index(yml, "faults:")
 	end := strings.Index(yml[start:], "agent:") + start
 	yml = yml[:start] + "incident: {id: config-propagation-invalid, version: '1', target: app, key: APP_MODE, value: broken, expectedCheck: up}\n" + yml[end:]
+	if process {
+		yml = strings.Replace(yml, "tools: [get_env, set_env, http_get, llm, submit]", "tools: [get_env, set_env, restart_app, http_get, llm, submit]", 1)
+		yml = strings.Replace(yml, "id: config-propagation-invalid, version: '1', target: app, key: APP_MODE, value: broken", "id: service-process-crash, version: '1', target: app", 1)
+	}
 	path := filepath.Join(project, "own-app.yaml")
 	os.WriteFile(path, []byte(yml), 0600)
 	fb := &fakeBackend{}
@@ -115,7 +130,11 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 		t.Fatalf("independent grading failed: %s", result)
 	}
 	manifest, err := os.ReadFile(filepath.Join(output, "incident-manifest.json"))
-	if err != nil || !strings.Contains(string(manifest), "Inspired mechanism only") {
+	provenance := "Inspired mechanism only"
+	if process {
+		provenance = "Authored process-crash archetype"
+	}
+	if err != nil || !strings.Contains(string(manifest), provenance) {
 		t.Fatalf("missing provenance: %s %v", manifest, err)
 	}
 	if !strings.Contains(string(result), `"mode": "incident_library"`) {
@@ -125,7 +144,11 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 		t.Fatal("cleanup not run")
 	}
 	actions, e := os.ReadFile(filepath.Join(output, "tool-actions.jsonl"))
-	if e != nil || !strings.Contains(string(actions), `"tool":"set_env"`) || strings.Contains(string(actions), "APP_MODE") {
+	repairTool := "set_env"
+	if process {
+		repairTool = "restart_app"
+	}
+	if e != nil || !strings.Contains(string(actions), `"tool":"`+repairTool+`"`) || strings.Contains(string(actions), "APP_MODE") {
 		t.Fatal("structured actions missing or values leaked", e, string(actions))
 	}
 	usage, e := os.ReadFile(filepath.Join(output, "model-usage.json"))
@@ -146,4 +169,9 @@ func (a *agentFake) HTTPGet(ctx context.Context, path string) (string, error) {
 	defer resp.Body.Close()
 	out, _ := json.Marshal(map[string]any{"status": resp.StatusCode})
 	return string(out), nil
+}
+
+func (a *agentFake) RestartApp(context.Context) (string, error) {
+	a.fakeBackend.healthy.Store(true)
+	return "fake current-config restart", nil
 }
