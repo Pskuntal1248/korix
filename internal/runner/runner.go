@@ -81,13 +81,16 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	if _, err := plan.Build(s); err != nil {
 		return nil, err
 	}
-	if s.Mode == scenario.ModeIncidentLibrary {
-		return nil, errors.New("incident_library mode cannot run yet: the incident library is not implemented")
+	requestedMode := s.Mode
+	resolved, _, resolveErr := s.ResolveIncident()
+	if resolveErr != nil {
+		return nil, resolveErr
 	}
+	s = resolved
 	if l == nil {
 		return nil, errors.New("a ledger is required")
 	}
-	res = &Result{Scenario: s.Metadata.Name, Mode: string(s.Mode), Scored: true}
+	res = &Result{Scenario: s.Metadata.Name, Mode: string(requestedMode), Scored: true}
 	if s.Mode != scenario.ModeResilience && a == nil {
 		return nil, errors.New("this mode needs an agent")
 	}
