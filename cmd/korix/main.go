@@ -26,6 +26,8 @@ Usage:
                                         check a scenario file; with --project, also
                                         check that referenced files exist inside DIR
   korix plan [--json] <scenario.yaml>   show the steps a run would take
+  korix admit --project DIR [--runtime-policy FILE] scenario.yaml
+                                        shared effect-free runtime admission
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix compare --plan|--out DIR comparison.json
                                         bounded fresh-run comparison (no paid models)
@@ -47,6 +49,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "admit":
+		return admitCmd(args[1:], out, errw)
 	case "compare":
 		return compareCmd(args[1:], out, errw)
 	case "serve":
