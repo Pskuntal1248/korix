@@ -211,7 +211,7 @@ func TestScriptedAgentRepairsTheAppThroughTheGateway(t *testing.T) {
 	if res.Baseline == nil || !res.Baseline.Passed || res.FaultManifested == nil || !*res.FaultManifested {
 		t.Fatalf("baseline/manifest: %+v", res)
 	}
-	if !strings.Contains(seen, "APP_MODE=broken") || !strings.Contains(seen, "DB_PASSWORD=<hidden>") || strings.Contains(seen, "pw-secret-1") {
+	if !strings.Contains(seen, "APP_MODE=broken") || !strings.Contains(seen, "(1 other variables set; names and values hidden)") || strings.Contains(seen, "DB_PASSWORD") || strings.Contains(seen, "pw-secret-1") {
 		t.Errorf("agent view wrong:\n%s", seen)
 	}
 	// The agent was given the task and a way in, and nothing about the fault or checks.
