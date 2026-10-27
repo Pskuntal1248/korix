@@ -6,13 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/comparison"
-	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
-	"github.com/Pskuntal1248/korix/internal/plan"
 	"github.com/Pskuntal1248/korix/internal/runner"
-	"github.com/Pskuntal1248/korix/internal/scenario"
 	"go.yaml.in/yaml/v3"
 	"io"
 	"os"
@@ -49,88 +46,12 @@ func compareCmd(args []string, out, errw io.Writer) int {
 		return 3
 	}
 	for _, c := range p.Cases {
-		if c.Scenario.App.Compose != nil {
-			if *policy == "" {
-				fmt.Fprintln(errw, "graph comparison needs --runtime-policy")
-				return 3
-			}
-			f, e := os.Open(*policy)
-			if e != nil {
-				fmt.Fprintln(errw, e)
-				return 3
-			}
-			d := json.NewDecoder(io.LimitReader(f, 65537))
-			d.DisallowUnknownFields()
-			var rp application.Policy
-			e = d.Decode(&rp)
-			var extra any
-			if e == nil && d.Decode(&extra) != io.EOF {
-				e = errors.New("one runtime policy required")
-			}
-			f.Close()
-			if e != nil {
-				fmt.Fprintln(errw, e)
-				return 3
-			}
-			if c.Scenario.Agent != nil && c.Scenario.Agent.Build != nil && !rp.TrustedLocalBuild {
-				fmt.Fprintln(errw, "agent build requires explicit local-build trust")
-				return 3
-			}
-			prepared, e := graphbackend.Prepare(*project, c.Scenario.App.Compose.File, rp)
-			if e != nil {
-				fmt.Fprintln(errw, e)
-				return 3
-			}
-			primary := false
-			for _, svc := range prepared.Application.Services {
-				if svc.ID == c.Scenario.App.Compose.Service {
-					primary = true
-					if svc.Port != c.Scenario.App.Compose.Port {
-						fmt.Fprintln(errw, "graph primary port mismatch")
-						return 3
-					}
-				}
-				if !strings.HasPrefix(svc.ReadinessPath, "/") || strings.HasPrefix(svc.ReadinessPath, "//") {
-					fmt.Fprintln(errw, "graph needs independent per-service readiness")
-					return 3
-				}
-			}
-			if !primary {
-				fmt.Fprintln(errw, "graph primary missing")
-				return 3
-			}
-		}
-		if c.Scenario.App.Data != nil {
-			fmt.Fprintln(errw, "comparison generic data adapter unsupported")
-			return 3
-		}
-		resolved, _, resolveErr := c.Scenario.ResolveIncident()
-		if resolveErr != nil {
-			fmt.Fprintln(errw, resolveErr)
-			return 3
-		}
-		for _, f := range resolved.Faults {
-			if (f.Type != scenario.FaultProcessKill && f.Type != scenario.FaultConfigFailure) || (f.Type == scenario.FaultConfigFailure && f.ConfigSource() != "env") || c.Scenario.App.Compose != nil && f.Type != scenario.FaultConfigFailure {
-				fmt.Fprintln(errw, "comparison fault unsupported by selected runtime")
-				return 3
-			}
-		}
-
-		if e = c.Scenario.CheckPaths(*project); e != nil {
+		if _, e = admission.Compile(c.Scenario, *project, *policy); e != nil {
 			fmt.Fprintln(errw, e)
 			return 3
-		}
-		if _, e = plan.Build(c.Scenario); e != nil {
-			fmt.Fprintln(errw, e)
-			return 3
-		}
-		if !c.Control {
-			if e = agentSupport(c.Scenario); e != nil {
-				fmt.Fprintln(errw, e)
-				return 3
-			}
 		}
 	}
+
 	if *dry {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
