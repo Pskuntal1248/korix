@@ -42,9 +42,12 @@ type Backend struct {
 	// When nil, Exec is used.
 	LogsExec dockercli.Exec
 
+	agentImage string // set by Setup when the scenario's agent has a build
+
 	name, addr string
 	port       int
-	base       dockercli.RunSpec // the app container as Setup created it
+	base       dockercli.RunSpec // the app container as Setup created it (never changes)
+	cur        dockercli.RunSpec // the live app container as Korix last created it: base plus applied env changes
 	mu         sync.Mutex        // guards env, which a recreate replaces
 	env        *checks.Env
 }
@@ -57,6 +60,9 @@ var _ runner.Backend = (*Backend)(nil)
 func NewOS(runID, projectDir string) *Backend {
 	return &Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec, LogsExec: dockercli.OSExecCombined}
 }
+
+// AgentImage is the agent image Setup built ("" when the scenario has none).
+func (b *Backend) AgentImage() string { return b.agentImage }
 
 func (b *Backend) memoryMB() int {
 	if b.MemoryMB > 0 {
@@ -105,6 +111,24 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			return fmt.Errorf("build: %w", err)
 		}
 	}
+	if ab := s.Agent; ab != nil && ab.Build != nil {
+		ctxDir := ab.Build.Context
+		if !filepath.IsAbs(ctxDir) {
+			ctxDir = filepath.Join(b.ProjectDir, ctxDir)
+		}
+		img := "korix-agent:" + b.RunID
+		args, err := dockercli.BuildArgs(b.RunID, img, ctxDir)
+		if err != nil {
+			return err
+		}
+		if ab.Build.Dockerfile != "" {
+			args = append(args[:len(args)-1], "-f", filepath.Join(ctxDir, ab.Build.Dockerfile), ctxDir)
+		}
+		if _, err := b.Exec(ctx, args...); err != nil {
+			return fmt.Errorf("agent build: %w", err)
+		}
+		b.agentImage = img
+	}
 	if image == "" || port <= 0 {
 		return errors.New("docker backend: need an image and a port")
 	}
@@ -123,6 +147,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: !b.WritableRoot,
 		Tmpfs: append([]string(nil), a.WritablePaths...),
 	}
+	b.cur = b.base
 	if err := b.startApp(ctx, b.base); err != nil {
 		return err
 	}
