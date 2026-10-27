@@ -161,6 +161,34 @@ func (s *Scenario) Validate() error {
 	s.validateFaults(add, services)
 	s.validateAgent(add)
 	s.validateChecks(add)
+	preserved := map[string]bool{}
+	expected := s.ExpectedFailures()
+	if s.Incident != nil {
+		expected = append(expected, s.Incident.ExpectedCheck)
+	}
+	for i, id := range s.Preserve {
+		if preserved[id] {
+			add(fmt.Sprintf("preserve[%d]", i), "duplicate check %q", id)
+		}
+		preserved[id] = true
+		found := false
+		for _, c := range s.Checks {
+			if c.ID == id {
+				found = true
+				if c.Type != CheckHTTP {
+					add(fmt.Sprintf("preserve[%d]", i), "preservation currently requires a bounded HTTP check")
+				}
+			}
+		}
+		if !found {
+			add(fmt.Sprintf("preserve[%d]", i), "unknown check %q", id)
+		}
+		for _, e := range expected {
+			if id == e {
+				add(fmt.Sprintf("preserve[%d]", i), "cannot preserve the intended failing symptom %q", id)
+			}
+		}
+	}
 
 	if s.Limits.Setup.Duration <= 0 {
 		add("limits.setup", "is required and must be greater than 0")
