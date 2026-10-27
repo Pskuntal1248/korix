@@ -118,8 +118,8 @@ func TestNativeRestartSchemaAndArguments(t *testing.T) {
 }
 
 func TestServiceNativeSchemasRejectOtherArguments(t *testing.T) {
-	b := &Broker{cfg: Config{ToolNames: []string{"service_status", "restart_service"}}}
-	for _, tool := range []string{"service_status", "restart_service"} {
+	b := &Broker{cfg: Config{ToolNames: []string{"service_logs", "service_status", "restart_service"}}}
+	for _, tool := range []string{"service_logs", "service_status", "restart_service"} {
 		if e := b.validCall(ToolCall{"id", "function", FunctionCall{tool, `{"service":"db"}`}}); e != nil {
 			t.Fatal(e)
 		}
