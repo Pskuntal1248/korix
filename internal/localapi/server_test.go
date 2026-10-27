@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/execution"
+	"github.com/Pskuntal1248/korix/internal/modelcatalog"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func api(t *testing.T) *Server {
@@ -78,5 +80,40 @@ func TestRawEvidenceWithheldFromBrowser(t *testing.T) {
 		if strings.Contains(w.Body.String(), "SECRET") {
 			t.Fatal("raw private content leaked", w.Body.String())
 		}
+	}
+}
+
+type catalogFake struct{ calls int }
+
+func (f *catalogFake) Fetch(context.Context) (modelcatalog.Snapshot, error) {
+	f.calls++
+	return modelcatalog.Snapshot{Provider: "openrouter", FetchedAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute), Models: []modelcatalog.Model{{ID: "test/model", Name: "Test", Candidate: true}}, Total: 1}, nil
+}
+func TestProviderPickerAuthFiltersAndNoSecretInput(t *testing.T) {
+	s := api(t)
+	f := &catalogFake{}
+	s.Catalog = &modelcatalog.Cache{Adapter: f}
+	if w := req(s, "GET", "/v1/models?provider=openrouter", "", "", ""); w.Code != 401 || f.calls != 0 {
+		t.Fatal(w.Code, f.calls)
+	}
+	for _, p := range []string{"/v1/providers", "/v1/credential-contract", "/v1/models?provider=openrouter&q=test&candidates_only=true"} {
+		w := req(s, "GET", p, "", "Bearer test-token", "")
+		if w.Code != 200 {
+			t.Fatal(p, w.Code, w.Body.String())
+		}
+	}
+	for _, p := range []string{"/v1/models?provider=openrouter&key=never", "/v1/models?provider=openrouter&provider=other"} {
+		if w := req(s, "GET", p, "", "Bearer test-token", ""); w.Code != 400 {
+			t.Fatal(p, w.Code)
+		}
+	}
+	if w := req(s, "GET", "/v1/models?provider=anthropic", "", "Bearer test-token", ""); w.Code != 422 {
+		t.Fatal(w.Code)
+	}
+	if w := req(s, "POST", "/v1/credentials", `{"key":"fake"}`, "Bearer test-token", ""); w.Code != 404 {
+		t.Fatal("raw key route unexpectedly enabled", w.Code)
+	}
+	if w := req(s, "POST", "/v1/runs", `{"experiment_id":"test","model_id":"test/model","credential_id":"x"}`, "Bearer test-token", ""); w.Code != 400 {
+		t.Fatal("selection bypassed grant", w.Code)
 	}
 }
