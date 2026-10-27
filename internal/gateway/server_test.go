@@ -276,3 +276,44 @@ func TestGraphServiceGrantNeverWidensToAnyService(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestPrivateTrajectoryStartDurableBeforeEffectAndEndBeforeReply(t *testing.T) {
+	s, e, _ := newSrv(t, "set_env")
+	rows := []TraceEvent{}
+	s.Trace = func(row TraceEvent) error {
+		rows = append(rows, row)
+		if row.Stage == "started" && e.setKey != "" {
+			t.Fatal("effect before trajectory")
+		}
+		return nil
+	}
+	code, r := s.Do(context.Background(), Request{Tool: ToolSetEnv, Args: map[string]string{"key": "APP_MODE", "value": "synthetic-private-value"}})
+	if code != 200 || !r.OK || len(rows) != 2 || rows[0].Request.Args["value"] != "synthetic-private-value" || rows[1].Response.Output == "" {
+		t.Fatal(code, r, rows)
+	}
+	for _, stage := range []string{"started", "ended"} {
+		s, e, _ = newSrv(t, "set_env")
+		s.Trace = func(row TraceEvent) error {
+			if row.Stage == stage {
+				return errors.New("disk full")
+			}
+			return nil
+		}
+		code, r = s.Do(context.Background(), Request{Tool: ToolSetEnv, Args: map[string]string{"key": "A", "value": "B"}})
+		if code != 500 || r.OK {
+			t.Fatal(code, r)
+		}
+		if stage == "started" && e.setKey != "" {
+			t.Fatal("effect despite missing evidence")
+		}
+	}
+}
+func TestPrivateTrajectoryDoesNotRecordDeniedCalls(t *testing.T) {
+	s, _, _ := newSrv(t, "submit")
+	hits := 0
+	s.Trace = func(TraceEvent) error { hits++; return nil }
+	s.Do(context.Background(), Request{Tool: "shell", Args: map[string]string{"command": "unapproved"}})
+	if hits != 0 {
+		t.Fatal("denied content retained", hits)
+	}
+}
