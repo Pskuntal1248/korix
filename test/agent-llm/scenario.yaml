@@ -23,7 +23,10 @@ agent:
   tools: [get_env, set_env, llm, submit]
   visibleEnv: [APP_MODE]
   maxSteps: 30
-  llm: {endpoint: 'https://llm.example.invalid/v1/chat/completions', model: CHANGE-ME, keyEnv: KORIX_LLM_KEY, maxCalls: 10, maxTokens: 128}
+  llm: {endpoint: 'https://llm.example.invalid/v1/chat/completions', model: CHANGE-ME, keyEnv: KORIX_LLM_KEY, maxCalls: 10, maxTokens: 128,
+         inPricePerM: 1.0, outPricePerM: 1.0, maxCostUSD: 0.05}
+  # The three cost fields above are PLACEHOLDERS: set the prices from the provider
+  # page for the exact model and provider before any run. Korix cannot verify them.
   task: >-
     The web app answers every request with an error. Its documentation says
     the APP_MODE setting uses the value "ok" in normal operation. Find out
