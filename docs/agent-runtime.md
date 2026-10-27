@@ -258,14 +258,14 @@ plus that would pass `maxCostUSD`. Calls run one at a time. A reply with no
 `usage.cost` stops all further calls; actual provider-reported cost is summed.
 
 Each request also carries `provider.data_collection: "deny"` (no opt-out) and
-`provider.max_price` set to the configured prices, so the provider is asked to
+`provider.max_price` set to the configured prices and a per-request price of 0 (so endpoints that add a per-request fee are refused; documented, not observed), so the provider is asked to
 refuse endpoints that cost more or collect data. OpenRouter documents that a
 request with no eligible provider returns an error
 (https://openrouter.ai/docs/agent-sdk/typescript/models/providerpreferences).
 `agent.llm.provider` optionally pins one provider slug with no fallbacks.
 
 What this does not guarantee: the prices are copied by the operator and not
-checked; per-request fees, reasoning tokens billed beyond `max_tokens` and
+checked; reasoning tokens billed beyond `max_tokens` and
 price changes are not covered; OpenRouter's data policy tags are "not a
 definitive source". The cap is an application limit, not a hard guarantee. A
 key-level credit limit set in the provider account is a separate defense and
