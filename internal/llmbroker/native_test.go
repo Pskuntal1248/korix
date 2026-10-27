@@ -100,3 +100,19 @@ func TestNativeRejectsDuplicateAndNullArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRestartSchemaAndArguments(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"restart_app"}}}
+	ts := b.nativeTools()
+	if len(ts) != 1 || ts[0].Function.Name != "restart_app" {
+		t.Fatal(ts)
+	}
+	for _, args := range []string{`{"target":"production"}`, `{"command":"shell"}`, `null`} {
+		if e := b.validCall(ToolCall{"one", "function", FunctionCall{"restart_app", args}}); e == nil {
+			t.Fatal(args)
+		}
+	}
+	if e := b.validCall(ToolCall{"one", "function", FunctionCall{"restart_app", `{}`}}); e != nil {
+		t.Fatal(e)
+	}
+}
