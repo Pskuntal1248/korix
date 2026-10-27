@@ -104,3 +104,21 @@ func TestTruncateAndToken(t *testing.T) {
 		t.Fatal("token behavior")
 	}
 }
+
+func TestHTTPObservationPolicy(t *testing.T) {
+	p, err := NewPolicy([]string{ToolHTTPGet}, nil, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"http://127.0.0.1/", "//example.com/", "x", "/x#fragment", "/\nheader"} {
+		if p.Check(Request{Tool: ToolHTTPGet, Args: map[string]string{"path": v}}) == nil {
+			t.Fatalf("unsafe%s", v)
+		}
+	}
+	if err := p.Check(Request{Tool: ToolHTTPGet, Args: map[string]string{"path": "/ready?details=1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if Audit(Request{Tool: ToolHTTPGet, Args: map[string]string{"path": "/?secret=value"}}) != "http_get (app-relative path redacted)" {
+		t.Fatal("path leaked in audit")
+	}
+}
