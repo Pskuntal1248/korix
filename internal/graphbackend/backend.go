@@ -137,8 +137,8 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if _, ok := definitions[f.Target]; !ok {
 			return errors.New("fault target missing from graph")
 		}
-		if f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env" {
-			return errors.New("graph supports only declared config-env faults")
+		if f.Type != scenario.FaultProcessKill && (f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env") {
+			return errors.New("graph supports declared config-env and process-kill faults")
 		}
 	}
 	for _, c := range s.Checks {
@@ -264,6 +264,18 @@ func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection,
 		return inj, e
 	}
 	if inj.Applied && f.Type == scenario.FaultConfigFailure {
+		// A confirmed stopped app is an intended possible manifestation, not
+		// infrastructure failure. Only wait through a running recreation gap.
+		env := be.CheckEnv()
+		if env != nil && env.Stopped != nil {
+			_, stopped, err := env.Stopped(c)
+			if err != nil {
+				return inj, err
+			}
+			if stopped {
+				return inj, nil
+			}
+		}
 		if e = be.WaitHealthy(c, b.readiness[f.Target]); e != nil {
 			return inj, fmt.Errorf("service %s post-recreation readiness: %w", f.Target, e)
 		}
@@ -323,4 +335,23 @@ func (b *Backend) HTTPGet(c context.Context, p string) (string, error) {
 		return "", errors.New("not set up")
 	}
 	return b.primary.HTTPGet(c, p)
+}
+
+func (b *Backend) RestartApp(c context.Context) (string, error) {
+	if b.primary == nil {
+		return "", errors.New("not set up")
+	}
+	note, e := b.primary.RestartApp(c)
+	if e != nil {
+		return "", e
+	}
+	for id, be := range b.services {
+		if be == b.primary {
+			if e = be.WaitHealthy(c, b.readiness[id]); e != nil {
+				return "", e
+			}
+			break
+		}
+	}
+	return note, nil
 }
