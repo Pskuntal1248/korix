@@ -124,6 +124,14 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 	if !fb.tornDown.Load() {
 		t.Fatal("cleanup not run")
 	}
+	actions, e := os.ReadFile(filepath.Join(output, "tool-actions.jsonl"))
+	if e != nil || !strings.Contains(string(actions), `"tool":"set_env"`) || strings.Contains(string(actions), "APP_MODE") {
+		t.Fatal("structured actions missing or values leaked", e, string(actions))
+	}
+	usage, e := os.ReadFile(filepath.Join(output, "model-usage.json"))
+	if e != nil || !strings.Contains(string(usage), `"cost_complete": true`) {
+		t.Fatal("usage missing", e, string(usage))
+	}
 	if hits != 4 {
 		t.Fatalf("expected4 native calls got%d", hits)
 	}
