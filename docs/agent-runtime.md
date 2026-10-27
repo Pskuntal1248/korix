@@ -167,10 +167,15 @@ claim about isolation until that gate runs):
 - `gateway.Server`: serves `get_env`, `set_env`, `submit` (other tools answer
   501, and the CLI refuses a scenario listing them). Same policy, per-call
   deadline, size bounds, serialisation and audit over HTTP (token) and stream.
-  `get_env` is default-deny: every variable NAME is listed, a VALUE is shown
-  only for names in `agent.visibleEnv` (and never when it contains `@`).
-  Listing the names is fault-key discovery by design (as `env` would be); the
-  fault's params, the checks and the baseline are never sent.
+  `get_env` is default-deny on names AND values: only variables listed in
+  `agent.visibleEnv` are shown; the rest are only counted. (A name can itself
+  be information, so unlisted names are not shown.) The `@` guard on a shown
+  value is a cheap URL-credential check, not credential protection: opt in only
+  names whose values are safe for the agent to read. The fault's params, the
+  checks and the baseline are never sent. Tool failures tell the agent only
+  that the call failed; the cause (docker output, paths) goes to the operator
+  audit. A per-run call budget (`agent.maxSteps`, default 100, malformed and
+  refused lines included) bounds set_env recreate loops.
 - `Backend.Env` / `Backend.SetEnv`: built from Korix's own record of the
   container's current config (base plus every applied change), NOT from
   `docker inspect`, so image- or host-inherited values are never pulled into
@@ -193,3 +198,17 @@ Still unverified until a real run: that every container flag takes effect, that
 the stdin/stdout channel behaves under a real `docker run -i`, that the app
 recreate keeps the agent's view and the controller's checks consistent, and
 what the container can and cannot reach.
+
+Reviewed after the first batch (independent pass), and what changed:
+- Submit versus an in-flight change: calls are serialised under one lock, so a
+  submit waits for a running set_env; after submit every call gets 410. If the
+  phase deadline fires mid-recreate, the run ends as agent_timeout and is not
+  graded; teardown removes whatever exists. Not exercised against real Docker.
+- Cleanup: removing the agent container is bounded; if the docker client does
+  not exit afterwards it is killed. A hard kill of the Korix process leaves
+  labelled containers behind (cleanup by label is the recovery path).
+- Build trust: `agent.build` runs the project's own Dockerfile on the local
+  Docker daemon (as `app.build` does). The agent can read its own image, so the
+  agent build context may not be the project root (a `.env` there would be copied in).
+- No token exists on the stream path; the agent's stderr is untrusted local
+  text and not part of result.json.
