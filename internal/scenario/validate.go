@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/jsonoracle"
 	"net/url"
 	"path"
 	"regexp"
@@ -586,6 +587,26 @@ func (s *Scenario) validateChecks(add func(string, string, ...any)) {
 		}
 		switch c.Type {
 		case CheckHTTP:
+			assertions := 0
+			if c.Body != "" {
+				assertions++
+			}
+			if c.JSONEquals != "" {
+				assertions++
+				if !jsonoracle.IsValid(c.JSONEquals) {
+					add(p+".jsonEquals", "must be bounded strict JSON")
+				}
+			}
+			if c.JSONRecords != nil {
+				assertions++
+				r := c.JSONRecords
+				if e := jsonoracle.Records(r.Expected, r.Expected, r.Keys, r.AllowAdditional); e != nil {
+					add(p+".jsonRecords", "invalid expected records or identities")
+				}
+			}
+			if assertions > 1 {
+				add(p, "choose one bodyContains, jsonEquals or jsonRecords assertion")
+			}
 			if !strings.HasPrefix(c.Path, "/") {
 				add(p+".path", "must start with /")
 			}
@@ -599,7 +620,7 @@ func (s *Scenario) validateChecks(add func(string, string, ...any)) {
 			if strings.TrimSpace(c.Run) == "" {
 				add(p+".run", "is required for a command check")
 			}
-			if c.Path != "" || c.Body != "" || c.Status != 0 {
+			if c.Path != "" || c.Body != "" || c.Status != 0 || c.JSONEquals != "" || c.JSONRecords != nil {
 				add(p, "path, status and bodyContains are not valid for a command check")
 			}
 		default:
