@@ -53,6 +53,8 @@ func (b *Broker) nativeTools() []Tool {
 			props["key"] = map[string]any{"type": "string"}
 			props["value"] = map[string]any{"type": "string"}
 			required = []string{"key", "value"}
+		case "restart_app":
+			desc = "Start or restart this run app with its CURRENT configuration and volumes. Does not restore baseline config or rebuild."
 		case "submit":
 			desc = "End repair and request independent grading."
 		default:
