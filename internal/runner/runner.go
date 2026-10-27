@@ -70,6 +70,7 @@ type Result struct {
 	// FaultVerdict captures the independent application checks after injection,
 	// before any agent action. It is not a diagnosis verdict.
 	FaultVerdict *checks.Verdict `json:"fault_verdict,omitempty"`
+	Preservation *checks.Verdict `json:"preservation,omitempty"`
 	// CleanupError is the teardown error, recorded next to (never in place
 	// of) the original Class and Reason. A cleanup failure makes the run
 	// unscored and not passed, but cannot erase an earlier failure.
@@ -234,6 +235,19 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}
 	res.FaultManifested = &manifested
 
+	// A preservation failure before any agent action is an invalid scenario,
+	// never evidence of agent failure. Preserve checks are disjoint from the
+	// intended failing symptom and stay hidden from the tested agent.
+	if len(s.Preserve) > 0 {
+		v := preservationVerdict(s, *res.FaultVerdict)
+		res.Preservation = &v
+		if ie := infraErr(v); ie != nil {
+			return fail(failure.Environment, "preservation_infrastructure_error", ie)
+		}
+		if !v.Passed {
+			return fail(failure.Environment, "fault_broke_preserved_behavior", errors.New(firstFailure(v)))
+		}
+	}
 	// agent (or observe)
 	if s.Mode == scenario.ModeResilience {
 		// Wait out the grade window with the fault active, then grade.
@@ -268,6 +282,13 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
 	}
 	res.Verdict = &verdict
+	if len(s.Preserve) > 0 {
+		v := preservationVerdict(s, verdict)
+		res.Preservation = &v
+		if !v.Passed {
+			return fail(failure.App, "preserved_behavior_broken", errors.New(firstFailure(v)))
+		}
+	}
 	res.Passed = verdict.Passed
 	if !verdict.Passed {
 		res.Class, res.Reason = failure.App, "checks_failed"
