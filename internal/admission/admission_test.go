@@ -74,3 +74,19 @@ func TestRejectUnknownPolicyAndNoGenericDataFallback(t *testing.T) {
 		t.Fatal("data silently ignored")
 	}
 }
+
+func TestDependencyScenarioAndAgentScopeAdmission(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	s, e := scenario.Load("../../test/multiservice/dependency-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := filepath.Join(root, "test/multiservice/runtime-policy.json")
+	if p, e := Compile(s, root, policy); e != nil || !p.Runnable {
+		t.Fatal(p, e)
+	}
+	s.Agent.AllowedServices = append(s.Agent.AllowedServices, "production")
+	if _, e := Compile(s, root, policy); e == nil {
+		t.Fatal("nonexistent scope admitted")
+	}
+}
