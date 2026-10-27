@@ -65,7 +65,7 @@ checks:
   type: http
   target: db
   path: /records
-  bodyContains: declared-second-record
+  jsonEquals: '[[1,"seed-v1"],[2,"declared-second-record"]]'
 preserve:
 - data
 - declared-data
