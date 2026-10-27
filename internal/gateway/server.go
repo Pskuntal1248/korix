@@ -29,6 +29,10 @@ type Executor interface {
 // and credentials are fixed by the operator, and the agent only supplies a
 // prompt. An implementation must pin its endpoint, refuse redirects, bound
 // the reply size and honour ctx. Provider-neutral on purpose.
+type NativeBroker interface {
+	CompleteNative(ctx context.Context, history string) (string, error)
+}
+
 type Broker interface {
 	Complete(ctx context.Context, prompt string) (string, error)
 }
@@ -256,6 +260,13 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 		s.llmCalls++
 		if s.llmCalls > s.Policy.Limits.MaxLLMCalls {
 			return "", errLLMBudget
+		}
+		if history, ok := r.Args["messages"]; ok {
+			b, ok := s.Broker.(NativeBroker)
+			if !ok {
+				return "", errNotBuilt
+			}
+			return b.CompleteNative(ctx, history)
 		}
 		return s.Broker.Complete(ctx, r.Args["prompt"])
 	case ToolSubmit:
