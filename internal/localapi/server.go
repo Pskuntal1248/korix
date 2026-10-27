@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/execution"
+	"github.com/Pskuntal1248/korix/internal/modelcatalog"
 	"io"
 	"net/http"
 	"strconv"
@@ -22,7 +23,7 @@ type Route struct {
 	Implemented bool   `json:"implemented"`
 }
 
-var Routes = []Route{{"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}}
+var Routes = []Route{{"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}}
 
 type StartRequest struct {
 	ExperimentID string `json:"experiment_id"`
@@ -40,6 +41,7 @@ type Experiment struct {
 	Reason    string `json:"reason,omitempty"`
 }
 type Server struct {
+	Catalog     *modelcatalog.Cache
 	Service     *execution.Service
 	Token       string
 	Host        string
@@ -84,8 +86,49 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "unauthorized", "local bearer authorization required")
 		return
 	}
+	if r.URL.Path == "/v1/providers" && r.Method == "GET" {
+		write(w, 200, modelcatalog.Providers())
+		return
+	}
+	if r.URL.Path == "/v1/credential-contract" && r.Method == "GET" {
+		write(w, 200, modelcatalog.Contract())
+		return
+	}
+	if r.URL.Path == "/v1/models" && r.Method == "GET" {
+		for k, v := range r.URL.Query() {
+			if len(v) != 1 {
+				fail(w, 400, "invalid_catalog_query", "duplicate catalog filter")
+				return
+			}
+			if k != "provider" && k != "q" && k != "candidates_only" {
+				fail(w, 400, "invalid_catalog_query", "unknown catalog filter")
+				return
+			}
+		}
+		if r.URL.Query().Get("provider") != "openrouter" {
+			fail(w, 422, "provider_unavailable", "only OpenRouter public catalog discovery is enabled")
+			return
+		}
+		if s.Catalog == nil {
+			fail(w, 503, "catalog_unavailable", "catalog not configured")
+			return
+		}
+		only := r.URL.Query().Get("candidates_only")
+		if only != "" && only != "true" && only != "false" {
+			fail(w, 400, "invalid_catalog_query", "candidates_only must be boolean")
+			return
+		}
+		result, e := s.Catalog.Get(r.Context(), r.URL.Query().Get("q"), only == "true")
+		if e != nil {
+			fail(w, 503, "catalog_unavailable", "current public catalog could not be verified")
+			return
+		}
+		write(w, 200, result)
+		return
+	}
+
 	if r.URL.Path == "/v1/capabilities" && r.Method == "GET" {
-		write(w, 200, map[string]any{"api_version": "korix/local-api-v1alpha1", "routes": Routes, "public_hosting": false, "project_upload": false, "automatic_import": false, "benchmark": false, "complete_tool_output_history": false})
+		write(w, 200, map[string]any{"api_version": "korix/local-api-v1alpha1", "routes": Routes, "public_hosting": false, "project_upload": false, "automatic_import": false, "benchmark": false, "provider_model_catalog": true, "credential_input": false, "paid_model_execution": false, "complete_tool_output_history": false})
 		return
 	}
 	if r.URL.Path == "/v1/experiments" && r.Method == "GET" {
