@@ -17,6 +17,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/plan"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/workload"
 )
 
 // Backend runs the app and injects faults. All its errors are treated as
@@ -69,8 +70,10 @@ type Result struct {
 	Baseline *checks.Verdict `json:"baseline,omitempty"`
 	// FaultVerdict captures the independent application checks after injection,
 	// before any agent action. It is not a diagnosis verdict.
-	FaultVerdict *checks.Verdict `json:"fault_verdict,omitempty"`
-	Preservation *checks.Verdict `json:"preservation,omitempty"`
+	FaultVerdict     *checks.Verdict  `json:"fault_verdict,omitempty"`
+	Preservation     *checks.Verdict  `json:"preservation,omitempty"`
+	BaselineWorkload *workload.Report `json:"baseline_workload,omitempty"`
+	RepairWorkload   *workload.Report `json:"repair_workload,omitempty"`
 	// CleanupError is the teardown error, recorded next to (never in place
 	// of) the original Class and Reason. A cleanup failure makes the run
 	// unscored and not passed, but cannot erase an earlier failure.
@@ -156,6 +159,14 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 		if !base.Passed {
 			return failure.New(failure.Environment, "baseline_check_failed", fmt.Errorf("%s", firstFailure(base)))
+		}
+		var err error
+		res.BaselineWorkload, err = workload.Measure(c, s, b.CheckEnv)
+		if err != nil {
+			return err
+		}
+		if res.BaselineWorkload != nil && !res.BaselineWorkload.Passed {
+			return failure.New(failure.Environment, "baseline_workload_failed", errors.New("declared workload did not pass at baseline"))
 		}
 		return nil
 	}); e != nil {
@@ -277,7 +288,12 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	var verdict checks.Verdict
 	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, func(c context.Context) error {
 		verdict = checks.Evaluate(c, b.CheckEnv(), s.Checks)
-		return infraErr(verdict)
+		if err := infraErr(verdict); err != nil {
+			return err
+		}
+		var err error
+		res.RepairWorkload, err = workload.Measure(c, s, b.CheckEnv)
+		return err
 	}); e != nil {
 		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
 	}
@@ -290,6 +306,10 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 	}
 	res.Passed = verdict.Passed
+	if res.RepairWorkload != nil && !res.RepairWorkload.Passed {
+		res.Passed = false
+		res.Class, res.Reason = failure.App, "repair_workload_failed"
+	}
 	if !verdict.Passed {
 		res.Class, res.Reason = failure.App, "checks_failed"
 	}
