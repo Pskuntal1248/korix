@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -30,11 +31,15 @@ const (
 	ToolSetEnv     = "set_env"
 	ToolRestartApp = "restart_app"
 	ToolSubmit     = "submit"
+	// ToolLLM asks the operator-configured model broker for one completion.
+	// The agent sends only a prompt: it cannot choose the model, endpoint or
+	// key, and it never holds the key (the broker runs in the Korix process).
+	ToolLLM = "llm"
 )
 
 var known = map[string]bool{
 	ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
-	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true,
+	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
 
 // Request is one tool call from the agent.
@@ -50,6 +55,8 @@ type Limits struct {
 	MaxOutput   int           // bytes returned to the agent
 	CallTimeout time.Duration // deadline for one call
 	MaxCalls    int           // calls (including refused and malformed ones) per run
+	MaxPrompt   int           // bytes of one llm prompt
+	MaxLLMCalls int           // llm completions per run (each may cost money or quota)
 }
 
 const (
@@ -58,6 +65,8 @@ const (
 	DefaultMaxOutput   = 64 << 10
 	DefaultCallTimeout = 30 * time.Second
 	DefaultMaxCalls    = 100
+	DefaultMaxPrompt   = 32 << 10
+	DefaultMaxLLMCalls = 20
 )
 
 func (l Limits) withDefaults() Limits {
@@ -72,6 +81,12 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxCalls <= 0 {
 		l.MaxCalls = DefaultMaxCalls
+	}
+	if l.MaxPrompt <= 0 {
+		l.MaxPrompt = DefaultMaxPrompt
+	}
+	if l.MaxLLMCalls <= 0 {
+		l.MaxLLMCalls = DefaultMaxLLMCalls
 	}
 	if l.CallTimeout <= 0 {
 		l.CallTimeout = DefaultCallTimeout
@@ -160,6 +175,17 @@ func (p *Policy) Check(r Request) error {
 		if n := len(r.Args["content"]); n > l.MaxWrite {
 			return deny("content is %d bytes, limit %d", n, l.MaxWrite)
 		}
+	case ToolLLM:
+		pr := r.Args["prompt"]
+		if strings.TrimSpace(pr) == "" {
+			return deny("llm needs a prompt")
+		}
+		if len(pr) > l.MaxPrompt {
+			return deny("prompt is %d bytes, limit %d", len(pr), l.MaxPrompt)
+		}
+		if len(r.Args) != 1 {
+			return deny("llm takes only a prompt (model and endpoint are set by the operator)")
+		}
 	case ToolSetEnv:
 		k := r.Args["key"]
 		if k == "" || strings.ContainsAny(k, "=\x00") || strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
@@ -227,6 +253,8 @@ func Audit(r Request) string {
 		return fmt.Sprintf("set_env %s=<redacted>", r.Args["key"])
 	case ToolWriteFile:
 		return fmt.Sprintf("write_file %s (%d bytes)", r.Args["path"], len(r.Args["content"]))
+	case ToolLLM:
+		return fmt.Sprintf("llm (%d bytes)", len(r.Args["prompt"]))
 	case ToolShell:
 		return fmt.Sprintf("shell (%d bytes)", len(r.Args["command"]))
 	}
@@ -256,3 +284,10 @@ func NewToken() (string, error) {
 func TokenMatches(want, got string) bool {
 	return want != "" && subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
 }
+
+var secretShape = regexp.MustCompile(`(?i)(bearer\s+\S+|sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{32,}|(key|token|secret|password)=\S+)`)
+
+// Scrub masks things that look like credentials in operator-side audit text.
+// It is best effort and can miss a secret in an unusual shape: it lowers
+// accidental leakage, it is not a guarantee.
+func Scrub(s string) string { return secretShape.ReplaceAllString(s, "<scrubbed>") }
