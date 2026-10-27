@@ -32,7 +32,13 @@ func (s *Scenario) referencedPaths() []pathRef {
 		add("app.data.schema", d.Schema)
 		add("app.data.fixtures", d.Fixtures)
 	}
-	if a := s.Agent; a != nil && a.Runtime == "python" {
+	if a := s.Agent; a != nil && a.Build != nil {
+		add("agent.build.context", a.Build.Context)
+		if a.Build.Dockerfile != "" {
+			add("agent.build.dockerfile", filepath.Join(a.Build.Context, a.Build.Dockerfile))
+		}
+	}
+	if a := s.Agent; a != nil && a.Runtime == "python" && a.Build == nil {
 		add("agent.entrypoint", a.Entrypoint)
 	}
 	for i, f := range s.Faults {
