@@ -20,7 +20,7 @@ agent:
   runtime: command
   entrypoint: python /agent/agent.py
   build: {context: agent}
-  tools: [get_env, set_env, llm, submit]
+  tools: [get_env, set_env, http_get, llm, submit]
   visibleEnv: [APP_MODE]
   maxSteps: 30
   llm: {endpoint: 'https://llm.example.invalid/v1/chat/completions', model: CHANGE-ME, keyEnv: OPENROUTER_API_KEY, reasoningEffort: none, maxCalls: 10, maxTokens: 128,
