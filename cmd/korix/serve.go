@@ -12,6 +12,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/execution"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/localapi"
+	"github.com/Pskuntal1248/korix/internal/modelcatalog"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"io"
@@ -175,7 +176,7 @@ func serveCmd(args []string, out, errw io.Writer) int {
 		return 3
 	}
 	defer ln.Close()
-	api := &localapi.Server{Service: svc, Token: hex.EncodeToString(token), Host: ln.Addr().String(), Origin: *origin, Experiments: []localapi.Experiment{}, Execute: map[string]execution.Execute{}}
+	api := &localapi.Server{Catalog: &modelcatalog.Cache{Adapter: modelcatalog.OpenRouter{}}, Service: svc, Token: hex.EncodeToString(token), Host: ln.Addr().String(), Origin: *origin, Experiments: []localapi.Experiment{}, Execute: map[string]execution.Execute{}}
 	for _, x := range c.Experiments {
 		x := x
 		s, _ := scenario.Load(x.Scenario)
