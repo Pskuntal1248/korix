@@ -37,7 +37,7 @@ var (
 // implementedTools are the gateway tools this build serves. A scenario that
 // lists any other tool is refused up front rather than run with a tool that
 // answers "not implemented" mid-run.
-var implementedTools = map[string]bool{"get_env": true, "set_env": true, "submit": true, "llm": true}
+var implementedTools = map[string]bool{"get_env": true, "set_env": true, "submit": true, "llm": true, "http_get": true}
 
 // agentSupport explains why a scenario cannot run with an agent in this build.
 func agentSupport(s *scenario.Scenario) error {
@@ -50,7 +50,7 @@ func agentSupport(s *scenario.Scenario) error {
 	}
 	for _, t := range a.Tools {
 		if !implementedTools[t] {
-			return fmt.Errorf("agent tool %q is not implemented in this build (implemented: get_env, set_env, llm, submit)", t)
+			return fmt.Errorf("agent tool %q is not implemented in this build (implemented: get_env, set_env, http_get, llm, submit)", t)
 		}
 	}
 	return nil
