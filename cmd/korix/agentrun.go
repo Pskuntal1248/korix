@@ -58,7 +58,7 @@ func agentSupport(s *scenario.Scenario) error {
 // locked-down agent container on a private stdin/stdout channel. The returned
 // closer releases the audit file.
 func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runner.Agent, io.Closer, error) {
-	pol, err := gateway.NewPolicy(s.Agent.Tools, nil, gateway.Limits{})
+	pol, err := gateway.NewPolicy(s.Agent.Tools, nil, gateway.Limits{MaxCalls: s.Agent.MaxSteps})
 	if err != nil {
 		return nil, nil, err
 	}
