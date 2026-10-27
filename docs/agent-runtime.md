@@ -212,3 +212,38 @@ Reviewed after the first batch (independent pass), and what changed:
   agent build context may not be the project root (a `.env` there would be copied in).
 - No token exists on the stream path; the agent's stderr is untrusted local
   text and not part of result.json.
+
+## Model access: the `llm` tool (built, fake-tested only)
+
+Status: unit tested against a fake provider and a local fake HTTP server. It
+has never called a real provider and has not run on real Docker.
+
+The agent container has `--network none`, so it cannot reach a model API and
+never holds a key. Instead the agent calls the gateway tool `llm` with a
+single `prompt`. Korix, in its own process, makes the HTTPS call and returns
+the text.
+
+- The operator fixes the endpoint, model and the NAME of the key's environment
+  variable in `agent.llm`. The agent cannot choose or override any of them: an
+  `llm` call with any argument other than `prompt` is refused.
+- The key is read once from the Korix process environment. It is not in the
+  scenario, the agent environment, argv, the audit log or result.json.
+- Endpoint must be https without credentials. Redirects are not followed (a
+  redirect could carry the key elsewhere). No retries: a 429 or error ends
+  that call. Provider error bodies are not echoed to the agent or the audit.
+- Bounds: prompt bytes, reply bytes, tokens per reply (`maxTokens`), calls per
+  run (`maxCalls`, default 20), the total call budget (`maxSteps`), and the
+  per-call deadline. No call is accepted after `submit`.
+- The audit records only the prompt's size. Error causes in the operator audit
+  pass through a best-effort scrub (`gateway.Scrub`) that can miss unusual
+  secret shapes.
+
+What this does not do. Pinning the destination does not stop the agent putting
+information into its prompts: whatever it reads (get_env output, its task) can
+be sent to the provider. Decide what goes into the scenario with that in mind.
+Using a provider also means its quota, billing and data policy apply; Korix
+does not check them. `test/agent-llm/` holds a reference agent that has no
+repair logic (every action comes from the model's reply) and a scenario whose
+endpoint is a placeholder that cannot resolve. The task text there states the
+documented normal value of the setting, because without that a model could not
+know what "fixed" means; that makes this a narrow demo, not a benchmark.
