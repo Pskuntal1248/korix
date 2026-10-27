@@ -27,12 +27,13 @@ type Record struct {
 
 // Ledger writes records to a file, fsyncing each one.
 type Ledger struct {
-	mu    sync.Mutex
-	f     *os.File
-	run   string
-	start time.Time
-	now   func() time.Time
-	err   error
+	mu       sync.Mutex
+	f        *os.File
+	run      string
+	start    time.Time
+	now      func() time.Time
+	err      error
+	observer func(Record) error
 }
 
 // Open creates or appends to the ledger at path.
@@ -46,6 +47,10 @@ func Open(path, run string) (*Ledger, error) {
 
 // Close closes the file.
 func (l *Ledger) Close() error { return l.f.Close() }
+
+// Observe forwards durable phase records; callback failure prevents further work.
+// Set before starting a run. Callback must not call back into this ledger.
+func (l *Ledger) Observe(fn func(Record) error) { l.mu.Lock(); defer l.mu.Unlock(); l.observer = fn }
 
 // Err reports the first persistence failure; evidence loss cannot become a pass.
 func (l *Ledger) Err() error { l.mu.Lock(); defer l.mu.Unlock(); return l.err }
@@ -68,7 +73,13 @@ func (l *Ledger) write(r Record) (err error) {
 	if _, err := l.f.Write(append(b, '\n')); err != nil {
 		return err
 	}
-	return l.f.Sync()
+	if err = l.f.Sync(); err != nil {
+		return err
+	}
+	if l.observer != nil {
+		return l.observer(r)
+	}
+	return nil
 }
 
 // Start records the beginning of a phase and returns a function that records
