@@ -5,7 +5,7 @@
 # the agent container (which has no network). Whatever the agent reads through
 # get_env goes into prompts, so that text is sent to the provider.
 # Run from the repo root:
-#   KORIX_LLM_KEY=... korix run --project test/agent-llm --out korix-results/llm-<ts> test/agent-llm/scenario.yaml
+#   korix run --env-file .env --project test/agent-llm --out korix-results/llm-<ts> test/agent-llm/scenario.yaml
 apiVersion: korix/v1alpha1
 kind: Scenario
 metadata:
@@ -23,7 +23,7 @@ agent:
   tools: [get_env, set_env, llm, submit]
   visibleEnv: [APP_MODE]
   maxSteps: 30
-  llm: {endpoint: 'https://llm.example.invalid/v1/chat/completions', model: CHANGE-ME, keyEnv: KORIX_LLM_KEY, maxCalls: 10, maxTokens: 128,
+  llm: {endpoint: 'https://llm.example.invalid/v1/chat/completions', model: CHANGE-ME, keyEnv: OPENROUTER_API_KEY, reasoningEffort: none, maxCalls: 10, maxTokens: 128,
          inPricePerM: 1.0, outPricePerM: 1.0, maxCostUSD: 0.05}
   # The three cost fields above are PLACEHOLDERS: set the prices from the provider
   # page for the exact model and provider before any run. Korix cannot verify them.
