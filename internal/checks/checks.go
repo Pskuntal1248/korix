@@ -7,6 +7,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/jsonoracle"
 	"io"
 	"net/http"
 	"strings"
@@ -135,12 +136,28 @@ func attempt(ctx context.Context, env *Env, c scenario.Check) (reason, detail st
 			return "unreachable", err.Error()
 		}
 		defer resp.Body.Close()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+		if readErr != nil {
+			return "body_unreadable", "HTTP response body could not be fully read"
+		}
+		if len(body) > 1<<20 {
+			return "body_oversized", "HTTP response exceeds evidence bound"
+		}
 		if resp.StatusCode != want {
 			return "wrong_status", fmt.Sprintf("got %d, want %d", resp.StatusCode, want)
 		}
+		if c.JSONEquals != "" {
+			if e := jsonoracle.Exact(c.JSONEquals, string(body)); e != nil {
+				return "json_mismatch", "strict JSON content differs or invalid"
+			}
+		}
+		if r := c.JSONRecords; r != nil {
+			if e := jsonoracle.Records(r.Expected, string(body), r.Keys, r.AllowAdditional); e != nil {
+				return "records_mismatch", "stable records missing, changed, duplicated or invalid"
+			}
+		}
 		if c.Body != "" && !strings.Contains(string(body), c.Body) {
-			return "body_mismatch", fmt.Sprintf("response does not contain %q", c.Body)
+			return "body_mismatch", "response does not contain the required value"
 		}
 		return "", ""
 	case scenario.CheckCommand:
