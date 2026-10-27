@@ -25,6 +25,7 @@ Usage:
                                         check a scenario file; with --project, also
                                         check that referenced files exist inside DIR
   korix plan [--json] <scenario.yaml>   show the steps a run would take
+  korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix incidents                     list authored recipes and compatibility
   korix version
 
@@ -40,6 +41,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "prepare":
+		return prepareCmd(args[1:], out, errw)
 	case "incidents":
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
