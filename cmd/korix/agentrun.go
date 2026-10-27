@@ -60,11 +60,15 @@ func agentSupport(s *scenario.Scenario) error {
 // locked-down agent container on a private stdin/stdout channel. The returned
 // closer releases the audit file.
 func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runner.Agent, io.Closer, error) {
+	return newAgentWithEnv(s, be, runID, outDir, "")
+}
+
+func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFile string) (runner.Agent, io.Closer, error) {
 	lim := gateway.Limits{MaxCalls: s.Agent.MaxSteps}
 	var broker gateway.Broker
 	if l := s.Agent.LLM; l != nil {
 		lim.MaxLLMCalls = l.MaxCalls
-		b, err := newBroker(llmbroker.Config{Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, MaxTokens: l.MaxTokens,
+		b, err := newBroker(llmbroker.Config{Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens,
 			InPerM: l.InPricePerM, OutPerM: l.OutPricePerM, MaxRunUSD: l.MaxCostUSD, Provider: l.Provider})
 		if err != nil {
 			return nil, nil, err
