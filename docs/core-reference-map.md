@@ -141,3 +141,10 @@ fsyncs private tool request/response pairs with sequence/time and reopens local
 run evidence explicitly. See [private run history](private-run-history.md).
 This is not full ATIF, opaque publication, browser-safe raw history, tamper-proof
 storage, complete model reasoning or automatic abandoned-runtime recovery.
+
+
+Private history retention follow-up: controller-only credentials remain outside
+the tool trace schema. Persisted copies withhold recognized environment tool
+values and filter common credential fields/shapes; native correlation survives.
+This is not universal secret detection or a safe-to-share export. App/model free
+text can retain unknown or encoded private data; no secret stores are read.
