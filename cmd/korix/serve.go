@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/execution"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/localapi"
@@ -84,6 +85,9 @@ func loadServerConfig(path string) (serverConfig, error) {
 		}
 		if s.Mode == scenario.ModeBenchmark {
 			return c, errors.New("benchmark execution unavailable")
+		}
+		if _, e = admission.Compile(s, x.Project, x.Policy); e != nil {
+			return c, e
 		}
 		if s.App.Compose != nil && x.Policy == "" {
 			return c, errors.New("graph experiment needs runtime policy")
