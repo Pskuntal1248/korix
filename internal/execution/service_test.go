@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/runstore"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -112,5 +115,19 @@ func TestExecutorPanicRetainedAsInterrupted(t *testing.T) {
 	r, e = st.Get(r.ID)
 	if e != nil || r.State != "interrupted" || r.Cleanup != "unknown" {
 		t.Fatal(r, e)
+	}
+}
+func TestResultFileJoinsTypedEvidence(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "result.json"), []byte(`{"passed":true}`), 0600)
+	os.WriteFile(filepath.Join(d, "model-usage.json"), []byte(`{"calls":1,"cost_complete":false}`), 0600)
+	os.WriteFile(filepath.Join(d, "tool-actions.jsonl"), []byte("{\"tool\":\"submit\",\"stage\":\"ended\"}\n"), 0600)
+	b, e := ResultFile(d)
+	if e != nil || !strings.Contains(string(b), `"model_usage"`) || !strings.Contains(string(b), `"tool_actions"`) {
+		t.Fatal(string(b), e)
+	}
+	os.WriteFile(filepath.Join(d, "tool-actions.jsonl"), []byte(`{"tool":`), 0600)
+	if _, e = ResultFile(d); e == nil {
+		t.Fatal("partial evidence accepted")
 	}
 }
