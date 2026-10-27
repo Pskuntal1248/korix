@@ -13,6 +13,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
@@ -30,12 +31,13 @@ var (
 	newAgentBackend = func(runID, projectDir string) agentBackend { return dockerbackend.NewOS(runID, projectDir) }
 	agentStart      = dockercli.OSStart
 	agentExec       = dockercli.OSExec
+	newBroker       = func(c llmbroker.Config) (gateway.Broker, error) { return llmbroker.New(c) }
 )
 
 // implementedTools are the gateway tools this build serves. A scenario that
 // lists any other tool is refused up front rather than run with a tool that
 // answers "not implemented" mid-run.
-var implementedTools = map[string]bool{"get_env": true, "set_env": true, "submit": true}
+var implementedTools = map[string]bool{"get_env": true, "set_env": true, "submit": true, "llm": true}
 
 // agentSupport explains why a scenario cannot run with an agent in this build.
 func agentSupport(s *scenario.Scenario) error {
@@ -48,7 +50,7 @@ func agentSupport(s *scenario.Scenario) error {
 	}
 	for _, t := range a.Tools {
 		if !implementedTools[t] {
-			return fmt.Errorf("agent tool %q is not implemented in this build (implemented: get_env, set_env, submit)", t)
+			return fmt.Errorf("agent tool %q is not implemented in this build (implemented: get_env, set_env, llm, submit)", t)
 		}
 	}
 	return nil
@@ -58,7 +60,17 @@ func agentSupport(s *scenario.Scenario) error {
 // locked-down agent container on a private stdin/stdout channel. The returned
 // closer releases the audit file.
 func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runner.Agent, io.Closer, error) {
-	pol, err := gateway.NewPolicy(s.Agent.Tools, nil, gateway.Limits{MaxCalls: s.Agent.MaxSteps})
+	lim := gateway.Limits{MaxCalls: s.Agent.MaxSteps}
+	var broker gateway.Broker
+	if l := s.Agent.LLM; l != nil {
+		lim.MaxLLMCalls = l.MaxCalls
+		b, err := newBroker(llmbroker.Config{Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, MaxTokens: l.MaxTokens})
+		if err != nil {
+			return nil, nil, err
+		}
+		broker = b
+	}
+	pol, err := gateway.NewPolicy(s.Agent.Tools, nil, lim)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -71,7 +83,7 @@ func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runn
 	for _, k := range s.Agent.VisibleEnv {
 		visible[k] = true
 	}
-	srv := &gateway.Server{Policy: pol, Exec: be, VisibleEnv: visible, Audit: func(line string) {
+	srv := &gateway.Server{Policy: pol, Exec: be, Broker: broker, VisibleEnv: visible, Audit: func(line string) {
 		mu.Lock()
 		defer mu.Unlock()
 		fmt.Fprintln(audit, line) // lines never carry values or a token
