@@ -101,7 +101,12 @@ type Data struct {
 
 // Incident references an entry in the postmortem-derived library.
 type Incident struct {
-	ID string `yaml:"id"`
+	ID            string `yaml:"id"`
+	Version       string `yaml:"version"`
+	Target        string `yaml:"target"`
+	Key           string `yaml:"key"`
+	Value         string `yaml:"value"`
+	ExpectedCheck string `yaml:"expectedCheck"`
 }
 
 // FaultType is the closed set of fault recipes the engine understands.
