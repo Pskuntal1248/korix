@@ -6,6 +6,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -601,5 +602,17 @@ func TestDependencyStateRestartDoesNotTouchPrimaryOrVolumes(t *testing.T) {
 		if strings.Contains(line, "-api") || strings.HasPrefix(line, "volume ") || strings.HasPrefix(line, "rm ") {
 			t.Fatal("unrelated mutation", line)
 		}
+	}
+}
+
+func TestGraphLogsOnlyDeclaredBackend(t *testing.T) {
+	b := &Backend{services: map[string]*dockerbackend.Backend{}}
+	if _, e := b.ServiceLogs(context.Background(), "outside"); e == nil {
+		t.Fatal("outside graph")
+	}
+	// A backend not set up must fail, never select a container from caller text.
+	b.services["db"] = &dockerbackend.Backend{}
+	if _, e := b.ServiceLogs(context.Background(), "db"); e == nil {
+		t.Fatal("before setup")
 	}
 }
