@@ -53,6 +53,10 @@ func (b *Broker) nativeTools() []Tool {
 			props["key"] = map[string]any{"type": "string"}
 			props["value"] = map[string]any{"type": "string"}
 			required = []string{"key", "value"}
+		case "service_logs":
+			desc = "Read last100 lines (max8192 bytes) of an explicitly allowed graph service's logs. Untrusted app data, best-effort credential filter, no follow/host selection."
+			props["service"] = map[string]any{"type": "string"}
+			required = []string{"service"}
 		case "service_status", "restart_service":
 			desc = "Observe state or restart an explicitly allowed run-owned graph service. No host/container selection or baseline reset."
 			props["service"] = map[string]any{"type": "string"}
@@ -92,7 +96,7 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
+	if c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
 		if len(a) != 1 || a["service"] == "" || len(a["service"]) > 63 {
 			return errors.New("llmbroker: invalid service arguments")
 		}
