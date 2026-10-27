@@ -135,6 +135,7 @@ type provider struct {
 type maxPrice struct {
 	Prompt     string `json:"prompt"`
 	Completion string `json:"completion"`
+	Request    string `json:"request"` // "0": refuse endpoints that add a per-request fee
 }
 
 type message struct {
@@ -168,6 +169,7 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 		MaxPrice: &maxPrice{
 			Prompt:     strconv.FormatFloat(b.cfg.InPerM, 'f', -1, 64),
 			Completion: strconv.FormatFloat(b.cfg.OutPerM, 'f', -1, 64),
+			Request:    "0",
 		},
 	}
 	if b.cfg.Provider != "" {
