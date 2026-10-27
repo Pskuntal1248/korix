@@ -56,3 +56,22 @@ func TestWritablePathsNeedImageOrBuild(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestVisibleEnvValidation(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		v    []string
+		want string
+	}{{"secret-looking", []string{"API_KEY"}, "credential"}, {"reserved", []string{"KORIX_A"}, "reserved"}, {"bad name", []string{"a-b"}, "environment variable name"}} {
+		s := parse(t, base)
+		s.Agent.VisibleEnv = c.v
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v", c.name, err)
+		}
+	}
+	s := parse(t, base)
+	s.Agent.VisibleEnv = []string{"APP_MODE", "DB_HOST"}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
