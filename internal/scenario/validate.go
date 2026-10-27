@@ -361,7 +361,10 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			add(p+".type", "unknown fault type %q", f.Type)
 			continue
 		}
-		if len(services) > 0 && !services[f.Target] {
+		if s.App.Compose != nil && !idRe.MatchString(f.Target) {
+			add(p+".target", "must be declared service ID")
+		}
+		if s.App.Compose == nil && len(services) > 0 && !services[f.Target] {
 			add(p+".target", "service %q does not exist (known: %s)", f.Target, keys(services))
 		}
 		for j, id := range f.Expect {
@@ -555,6 +558,15 @@ func (s *Scenario) validateChecks(add func(string, string, ...any)) {
 	seen := map[string]bool{}
 	for i, c := range s.Checks {
 		p := fmt.Sprintf("checks[%d]", i)
+		if c.Target != "" {
+			if !idRe.MatchString(c.Target) {
+				add(p+".target", "must be a service ID")
+			}
+			if s.App.Compose == nil && c.Target != "app" {
+				add(p+".target", "single-container check target must be app")
+			}
+		}
+
 		if !idRe.MatchString(c.ID) {
 			add(p+".id", "invalid id %q", c.ID)
 		} else if seen[c.ID] {
