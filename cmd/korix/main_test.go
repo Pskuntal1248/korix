@@ -58,7 +58,7 @@ func TestRunRefusesAgentModesWithoutTouchingDocker(t *testing.T) {
 		t.Fatalf("%d %q", c, e)
 	}
 	c, _, e = do("run", "../../examples/benchmark.yaml")
-	if c != 3 || !strings.Contains(e, "cannot run yet") {
+	if c != 3 || !strings.Contains(e, "single-run admission") {
 		t.Fatalf("%d %q", c, e)
 	}
 }
