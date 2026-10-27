@@ -143,7 +143,7 @@ func TestEveryRequestDeniesDataCollectionAndCarriesPriceCeiling(t *testing.T) {
 	if _, err := b.Complete(context.Background(), "hi"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"data_collection":"deny"`, `"max_price":{"prompt":"0.1","completion":"0.4"}`} {
+	for _, want := range []string{`"data_collection":"deny"`, `"max_price":{"prompt":"0.1","completion":"0.4","request":"0"}`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %s: %s", want, body)
 		}
