@@ -36,19 +36,22 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if len(req.Tools) != 3 {
+		if len(req.Tools) != 4 {
 			t.Error("controller schemas missing")
 		}
 		if hits > 0 && req.Messages[len(req.Messages)-1].ToolCallID != "step-"+string(rune('0'+hits-1)) {
 			t.Error("tool call ID lost")
 		}
-		names := []string{"get_env", "set_env", "submit"}
+		names := []string{"http_get", "get_env", "set_env", "submit"}
 		if hits >= len(names) {
 			t.Error("unexpected model call")
 			return
 		}
 		args := "{}"
-		if hits == 1 {
+		if hits == 0 {
+			args = `{"path":"/"}`
+		}
+		if hits == 2 {
 			args = `{"key":"APP_MODE","value":"ok"}`
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: "step-" + string(rune('0'+hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
@@ -60,8 +63,8 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 	for _, d := range []string{"app", "agent"} {
 		os.MkdirAll(filepath.Join(project, d), 0755)
 	}
-	yml := strings.Replace(agentYAML, "tools: [get_env, set_env, submit]", "tools: [get_env, set_env, llm, submit]", 1)
-	yml = strings.Replace(yml, "  visibleEnv: [APP_MODE]", "  visibleEnv: [APP_MODE]\n  task: App documentation says APP_MODE is ok in normal operation; fix it.\n  llm: {endpoint: 'https://placeholder.invalid', model: fake, keyEnv: OPENROUTER_API_KEY, maxTokens: 512, maxCalls: 4, inPricePerM: 1, outPricePerM: 1, maxCostUSD: 0.05, reasoningEffort: none}", 1)
+	yml := strings.Replace(agentYAML, "tools: [get_env, set_env, submit]", "tools: [get_env, set_env, http_get, llm, submit]", 1)
+	yml = strings.Replace(yml, "  visibleEnv: [APP_MODE]", "  visibleEnv: [APP_MODE]\n  task: App documentation says APP_MODE is ok in normal operation; fix it.\n  llm: {endpoint: 'https://placeholder.invalid', model: fake, keyEnv: OPENROUTER_API_KEY, maxTokens: 512, maxCalls: 5, inPricePerM: 1, outPricePerM: 1, maxCostUSD: 0.05, reasoningEffort: none}", 1)
 	yml = strings.Replace(yml, "mode: custom_fault", "mode: incident_library", 1)
 	start := strings.Index(yml, "faults:")
 	end := strings.Index(yml[start:], "agent:") + start
@@ -121,7 +124,18 @@ func TestNativeLangGraphCLIWithFakeProviderAndBackend(t *testing.T) {
 	if !fb.tornDown.Load() {
 		t.Fatal("cleanup not run")
 	}
-	if hits != 3 {
-		t.Fatalf("expected3 native calls got%d", hits)
+	if hits != 4 {
+		t.Fatalf("expected4 native calls got%d", hits)
 	}
+}
+
+func (a *agentFake) HTTPGet(ctx context.Context, path string) (string, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, a.srv.URL+path, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	out, _ := json.Marshal(map[string]any{"status": resp.StatusCode})
+	return string(out), nil
 }
