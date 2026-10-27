@@ -380,6 +380,9 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			if !envName.MatchString(l.KeyEnv) {
 				add("agent.llm.keyEnv", "must be the NAME of an environment variable (letters, digits, underscore), never the key itself")
 			}
+			if l.ReasoningEffort != "" && l.ReasoningEffort != "none" {
+				add("agent.llm.reasoningEffort", "must be empty or none; verify the selected model supports none")
+			}
 			if !(l.InPricePerM > 0 && l.OutPricePerM > 0 && l.MaxCostUSD > 0) {
 				add("agent.llm", "inPricePerM, outPricePerM and maxCostUSD are all required and positive (the run's cost cannot be bounded otherwise)")
 			}
