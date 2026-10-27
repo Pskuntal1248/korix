@@ -133,6 +133,13 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		definitions[x.ID] = x
 	}
 
+	if s.Agent != nil {
+		for _, id := range s.Agent.AllowedServices {
+			if _, ok := definitions[id]; !ok {
+				return errors.New("agent service scope outside graph")
+			}
+		}
+	}
 	for _, f := range s.Faults {
 		if _, ok := definitions[f.Target]; !ok {
 			return errors.New("fault target missing from graph")
