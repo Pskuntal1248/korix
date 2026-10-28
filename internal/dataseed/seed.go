@@ -74,8 +74,8 @@ func Parse(r io.Reader) (Prepared, error) {
 				pk++
 			}
 		}
-		if pk > 1 {
-			return p, errors.New("at most one primary key per table")
+		if pk > 4 {
+			return p, errors.New("at most four primary-key columns per table")
 		}
 		for _, row := range t.Rows {
 			p.Rows++
