@@ -39,7 +39,7 @@ var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 var knownFaults = map[FaultType]bool{
-	FaultNetworkIsolation: true, FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
+	FaultCPUQuota: true, FaultNetworkIsolation: true, FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
 	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
 }
 
@@ -124,7 +124,7 @@ var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -402,6 +402,16 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 				add(p+".params."+k, "is required for %s", f.Type)
 			}
 		}
+		if f.Type == FaultCPUQuota {
+			for _, other := range s.Faults {
+				if other.ID != f.ID && other.Target == f.Target {
+					add(p, "CPU fault cannot combine with another fault on the same target")
+				}
+			}
+			if _, e := CPUQuota(f); e != nil {
+				add(p+".params", "cpu_quota needs only cpu in0.01..64 with at most two decimals")
+			}
+		}
 		if f.Type == FaultNetworkIsolation && len(f.Params) != 0 {
 			add(p+".params", "network_isolation accepts no network/host/directional parameters")
 		}
@@ -510,7 +520,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
@@ -632,6 +642,9 @@ func (s *Scenario) validateChecks(add func(string, string, ...any)) {
 		seen[c.ID] = true
 		if c.Weight < 0 {
 			add(p+".weight", "must not be negative")
+		}
+		if c.MaxElapsed.Duration < 0 || c.MaxElapsed.Duration > 30*time.Second || (c.MaxElapsed.Duration > 0 && c.Type != CheckHTTP) {
+			add(p+".maxElapsed", "HTTP elapsed bound must be positive and at most30s")
 		}
 		switch c.Type {
 		case CheckHTTP:
