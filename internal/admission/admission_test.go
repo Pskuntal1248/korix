@@ -143,3 +143,26 @@ func TestCPUQuotaAdmissionReductionOnly(t *testing.T) {
 		t.Fatal("primary CPU fault admitted")
 	}
 }
+
+func TestDeclaredFileConfigAdmissionNoFallback(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	load := func() *scenario.Scenario {
+		s, e := scenario.Load(filepath.Join(root, "test/multiservice/file-config-scenario.yaml"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}
+	s := load()
+	p, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json"))
+	if e != nil || p.Config == nil || len(p.Config.SHA256) != 64 {
+		t.Fatal(p, e)
+	}
+	for _, change := range []func(*scenario.Scenario){func(s *scenario.Scenario) { s.Faults[0].Params["file"] = "host.json" }, func(s *scenario.Scenario) { s.Faults[0].Params["value"] = "ok" }, func(s *scenario.Scenario) { s.Agent.ServiceConfigKeys["db"] = []string{"UNDECLARED"} }, func(s *scenario.Scenario) { s.App.Config.Volume = "records" }, func(s *scenario.Scenario) { s.Faults[0].Params["value"] = "$secret" }} {
+		s = load()
+		change(s)
+		if _, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+			t.Fatal("bad config admitted")
+		}
+	}
+}
