@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/configfile"
@@ -21,6 +22,11 @@ import (
 )
 
 type Backend struct {
+	ExpectedAckSHA256   string
+	ackStarted          bool
+	ackPlan             *ackwork.Plan
+	AckReport           *ackwork.Report
+	AckSink             func(ackwork.Event) error
 	configFaultValues   map[string]string
 	configPlan          *configfile.Plan
 	configKeys          map[string]bool
@@ -217,6 +223,21 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 				b.serviceEnvKeys[id][key] = true
 			}
 		}
+	}
+	b.ackPlan = nil
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
+		if dataPlan == nil || b.AckSink == nil {
+			return errors.New("ack work needs seed and durable receipt sink")
+		}
+		p, e := ackwork.Prepare(b.ProjectDir, *s.App.Data.Acknowledged, *dataPlan)
+		if e != nil {
+			return e
+		}
+		if b.ExpectedAckSHA256 != "" && p.SHA256 != b.ExpectedAckSHA256 {
+			return errors.New("ack fixture changed after admission")
+		}
+		b.ackPlan = &p
+		b.ackStarted = false
 	}
 	var configPlan *configfile.Plan
 	if s.App.Config != nil {
