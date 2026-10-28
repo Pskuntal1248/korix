@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
@@ -26,56 +27,60 @@ import (
 )
 
 type Backend struct {
-	sourcePlan            *sourcerepair.Plan
-	sourceDir             string
-	sourceSink            func(sourcerepair.Event) error
-	sourceFaultSHA        string
-	ResourceReader        dockercli.Exec // fixed resource reads; bounded OS capture in production
-	actionConstraintError error
-	primaryEnvWritable    bool
-	helperImageID         string
-	helperEvidenceError   error
-	recoveryEvidenceError error
-	replayGrant           bool
-	replayUsed            bool
-	restoreAttempted      bool
-	recoveryRestored      bool
-	ReplaySink            func(ackwork.Event) error
-	recoveryGrant         bool
-	RecoverySink          func(sqliterecovery.Event) error
-	recoveryPlan          *sqliterecovery.Plan
-	recoveryHash          string
-	recoveryLost          bool
-	recoveryUsed          bool
-	diagnosisEnabled      bool
-	diagnosisSubmission   *diagnosis.Submission
-	ExpectedAckSHA256     string
-	ackStarted            bool
-	ackPlan               *ackwork.Plan
-	AckReport             *ackwork.Report
-	AckSink               func(ackwork.Event) error
-	envFaultValues        map[string]map[string]string
-	configMissing         map[string]bool
-	configFaultValues     map[string]string
-	configPlan            *configfile.Plan
-	configKeys            map[string]bool
-	cpuFault              map[string]int64
-	originalCPU           map[string]int64
-	isolated              map[string]bool
-	dataPlan              *dataseed.Plan
-	serviceEnvKeys        map[string]map[string]bool
-	Images                []dockercli.ImageIdentity
-	DataEvidence          *dataseed.Evidence
-	ExpectedDataSHA256    string
-	ExpectedInputDigest   string
-	RunID, ProjectDir     string
-	Exec                  dockercli.Exec
-	Policy                application.Policy
-	Prepared              *application.ComposePlan
-	primary               *dockerbackend.Backend
-	services              map[string]*dockerbackend.Backend
-	order                 []string
-	readiness             map[string]*scenario.Scenario
+	postgresPlan           *postgresdata.Plan
+	postgresIdentity       *postgresdata.ServerState
+	postgresEvidenceError  error
+	sourcePlan             *sourcerepair.Plan
+	sourceDir              string
+	sourceSink             func(sourcerepair.Event) error
+	sourceFaultSHA         string
+	ResourceReader         dockercli.Exec // fixed resource reads; bounded OS capture in production
+	actionConstraintError  error
+	primaryEnvWritable     bool
+	helperImageID          string
+	helperEvidenceError    error
+	recoveryEvidenceError  error
+	replayGrant            bool
+	replayUsed             bool
+	restoreAttempted       bool
+	recoveryRestored       bool
+	ReplaySink             func(ackwork.Event) error
+	recoveryGrant          bool
+	RecoverySink           func(sqliterecovery.Event) error
+	recoveryPlan           *sqliterecovery.Plan
+	recoveryHash           string
+	recoveryLost           bool
+	recoveryUsed           bool
+	diagnosisEnabled       bool
+	diagnosisSubmission    *diagnosis.Submission
+	ExpectedAckSHA256      string
+	ackStarted             bool
+	ackPlan                *ackwork.Plan
+	AckReport              *ackwork.Report
+	AckSink                func(ackwork.Event) error
+	envFaultValues         map[string]map[string]string
+	configMissing          map[string]bool
+	configFaultValues      map[string]string
+	configPlan             *configfile.Plan
+	configKeys             map[string]bool
+	cpuFault               map[string]int64
+	originalCPU            map[string]int64
+	isolated               map[string]bool
+	dataPlan               *dataseed.Plan
+	serviceEnvKeys         map[string]map[string]bool
+	Images                 []dockercli.ImageIdentity
+	DataEvidence           *dataseed.Evidence
+	ExpectedPostgresSHA256 string
+	ExpectedDataSHA256     string
+	ExpectedInputDigest    string
+	RunID, ProjectDir      string
+	Exec                   dockercli.Exec
+	Policy                 application.Policy
+	Prepared               *application.ComposePlan
+	primary                *dockerbackend.Backend
+	services               map[string]*dockerbackend.Backend
+	order                  []string
+	readiness              map[string]*scenario.Scenario
 }
 
 func NewOS(id, root string, p application.Policy) *Backend {
@@ -149,7 +154,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if s.Agent != nil && s.Agent.Build != nil && !b.Policy.TrustedLocalBuild {
 		return errors.New("agent build requires explicit local-build trust")
 	}
-	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
+	if s.App.Data != nil && ((s.App.Data.Seed == nil && s.App.Data.Postgres == nil) || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return errors.New("generic data commands unsupported; data adapter must be explicit")
 	}
 	if (s.App.Source != nil || b.sourcePlan != nil) && (s.App.Source == nil || b.sourcePlan == nil || !reflect.DeepEqual(*s.App.Source, b.sourcePlan.Config)) {
@@ -174,7 +179,23 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		return errors.New("Compose changed after preflight; refusing execution")
 	}
 	var dataPlan *dataseed.Plan
-	if s.App.Data != nil {
+	b.postgresPlan = nil
+	b.postgresIdentity = nil
+	b.postgresEvidenceError = nil
+	if s.App.Data != nil && s.App.Data.Postgres != nil {
+		if s.App.Data.Seed != nil || s.App.Data.Acknowledged != nil || s.App.Data.Recovery != nil {
+			return errors.New("unsupported PostgreSQL data combination")
+		}
+		p, e := postgresdata.Prepare(b.ProjectDir, *s.App.Data.Postgres, plan, s.App.Compose.Service)
+		if e != nil {
+			return e
+		}
+		if b.ExpectedPostgresSHA256 != "" && b.ExpectedPostgresSHA256 != p.FixtureSHA256 {
+			return errors.New("PostgreSQL fixture changed after admission")
+		}
+		b.postgresPlan = &p
+	}
+	if s.App.Data != nil && s.App.Data.Seed != nil {
 		p, e := dataseed.Prepare(b.ProjectDir, *s.App.Data.Seed, plan)
 		if e != nil {
 			return e
@@ -480,6 +501,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		local := *s
 		local.App = scenario.App{Image: d.Image, Port: d.Port, Health: scenario.Health{Path: d.ReadinessPath, TCP: d.ReadinessType == "tcp"}}
+		if b.postgresPlan != nil && id == b.postgresPlan.Config.Service {
+			local.App.WritablePaths = []string{"/var/run/postgresql"}
+		}
 		if d.Build != nil {
 			local.App.Image = ""
 			local.App.Port = 0
@@ -508,6 +532,11 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		if e := be.WaitHealthy(ctx, &local); e != nil {
 			return fmt.Errorf("service %s baseline readiness: %w", id, e)
+		}
+		if b.postgresPlan != nil && id == b.postgresPlan.Config.Service {
+			if e := b.seedPostgres(ctx); e != nil {
+				return e
+			}
 		}
 		return nil
 	}
