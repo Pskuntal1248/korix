@@ -68,8 +68,8 @@ func (b *Broker) nativeTools() []Tool {
 			desc = "Read last100 lines (max8192 bytes) of an explicitly allowed graph service's logs. Untrusted app data, best-effort credential filter, no follow/host selection."
 			props["service"] = map[string]any{"type": "string"}
 			required = []string{"service"}
-		case "service_status", "restart_service":
-			desc = "Observe state or restart an explicitly allowed run-owned graph service. No host/container selection or baseline reset."
+		case "reconnect_service", "service_status", "restart_service":
+			desc = "Reconnect only a confirmed injected isolation, observe state or restart an explicitly allowed run-owned graph service. No host/container selection or baseline reset."
 			props["service"] = map[string]any{"type": "string"}
 			required = []string{"service"}
 		case "restart_app":
@@ -115,7 +115,7 @@ func (b *Broker) validCall(c ToolCall) error {
 		if len(a) != 3 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
 			return errors.New("llmbroker: invalid service config arguments")
 		}
-	} else if c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
+	} else if c.Function.Name == "reconnect_service" || c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
 		if len(a) != 1 || a["service"] == "" || len(a["service"]) > 63 {
 			return errors.New("llmbroker: invalid service arguments")
 		}
