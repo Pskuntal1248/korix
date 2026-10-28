@@ -248,3 +248,9 @@ Late regression is separate from initial repair failure; partial uncertain or
 cancelled evidence is unscored. Native actual-process and joined API/history
 negatives include late data/runtime/readiness drift and mid-window cancellation.
 Docker/model decisions remain simulated. See [repair stability](repair-stability.md).
+
+Source-candidate interruption handling now has staged/fsynced atomic snapshot
+publication and read-only strict journal/candidate reconciliation in inspect-run.
+Actual killed-writer validation rejects partial candidates; pending deploys stay
+uncertain, never auto-resumed or regraded. General runtime/agent resume and
+whole-host power-loss recovery remain open. See [source crash recovery](source-crash-recovery.md).
