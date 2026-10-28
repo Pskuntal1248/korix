@@ -19,6 +19,7 @@ import (
 )
 
 type Spec struct {
+	FixtureFiles []string   `json:"fixture_files,omitempty"`
 	BaseImage    string     `json:"base_image"`
 	Files        []string   `json:"files"`
 	Install      [][]string `json:"install,omitempty"`
@@ -85,7 +86,7 @@ func read(root *os.Root, p string) ([]byte, error) {
 }
 func Prepare(ctx context.Context, project string, s Spec) (Plan, error) {
 	p := Plan{APIVersion: "korix/source-preparation-v1alpha1", Spec: s, Limits: []string{"explicit trusted source selection only; not credential scanning or hostile-code isolation", "commands/base image selected by owner, not inferred", "no build/package execution or runtime compatibility proven", "selected source snapshot only, not registry/base dependency reproducibility"}}
-	if !imageRE.MatchString(s.BaseImage) || s.Port < 1 || s.Port > 65535 || len(s.Command) == 0 || len(s.Files) == 0 || len(s.AgentFiles) == 0 || len(s.Files)+len(s.AgentFiles) > 256 || !safe(s.AgentContext) || len(s.Install) > 8 {
+	if !imageRE.MatchString(s.BaseImage) || s.Port < 1 || s.Port > 65535 || len(s.Command) == 0 || len(s.Files) == 0 || len(s.AgentFiles) == 0 || len(s.Files)+len(s.AgentFiles)+len(s.FixtureFiles) > 256 || !safe(s.AgentContext) || len(s.Install) > 8 {
 		return p, errors.New("explicit bounded image, source/agent files, command and port required")
 	}
 	for _, a := range append(s.Install, s.Command) {
@@ -100,7 +101,7 @@ func Prepare(ctx context.Context, project string, s Spec) (Plan, error) {
 	defer root.Close()
 	seen := map[string]bool{}
 	var total int64
-	paths := append(append([]string{}, s.Files...), s.AgentFiles...)
+	paths := append(append(append([]string{}, s.Files...), s.AgentFiles...), s.FixtureFiles...)
 	sort.Strings(paths)
 	hasAgentDockerfile := false
 	for _, name := range paths {
@@ -186,6 +187,11 @@ func Materialize(ctx context.Context, project, destination string, want Plan) er
 			return errors.New("source changed during copy")
 		}
 		target := filepath.Join(destination, "app", filepath.FromSlash(f.Path))
+		for _, fixture := range now.Spec.FixtureFiles {
+			if fixture == f.Path {
+				target = filepath.Join(destination, "fixtures", filepath.FromSlash(f.Path))
+			}
+		}
 		for _, a := range now.Spec.AgentFiles {
 			if a == f.Path {
 				target = filepath.Join(destination, "agent", filepath.FromSlash(strings.TrimPrefix(a, now.Spec.AgentContext+"/")))
@@ -217,6 +223,11 @@ func VerifySnapshot(dir string, p Plan) error {
 	defer root.Close()
 	for _, f := range p.Files {
 		target := "app/" + f.Path
+		for _, fixture := range p.Spec.FixtureFiles {
+			if fixture == f.Path {
+				target = "fixtures/" + f.Path
+			}
+		}
 		for _, a := range p.Spec.AgentFiles {
 			if a == f.Path {
 				target = "agent/" + strings.TrimPrefix(a, p.Spec.AgentContext+"/")
