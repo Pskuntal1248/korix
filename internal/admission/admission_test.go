@@ -90,3 +90,23 @@ func TestDependencyScenarioAndAgentScopeAdmission(t *testing.T) {
 		t.Fatal("nonexistent scope admitted")
 	}
 }
+
+func TestNetworkIsolationAdmissionIsGraphDependencyOnly(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	s, e := scenario.Load("../../test/multiservice/network-isolation-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := filepath.Join(root, "test/multiservice/runtime-policy.json")
+	if p, e := Compile(s, root, policy); e != nil || !p.Runnable {
+		t.Fatal(p, e)
+	}
+	s.Faults[0].Target = "api"
+	if _, e = Compile(s, root, policy); e == nil {
+		t.Fatal("primary isolation admitted")
+	}
+	single := parse(t, strings.Replace(basic, "process_kill", "network_isolation", 1))
+	if _, e = Compile(single, root, ""); e == nil {
+		t.Fatal("single isolation admitted")
+	}
+}
