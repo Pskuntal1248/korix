@@ -26,7 +26,7 @@ invalid/unscored setup. At final grade, verified changed data blocks a pass even
 if HTTP recovers; unreadable evidence remains unscored. Actor/root-cause
 attribution is not inferred. The original HTTP checks still run independently.
 
-This exact-seed policy rejects new records in declared tables. It is suitable
+The default exact-seed policy rejects new records in declared tables. It is suitable
 for preserved fixtures, NOT a live transaction workload that intentionally adds
 work. Extra undeclared tables are not examined. It is not an acknowledged-write
 journal, cross-table business oracle, backup/replica verification, PostgreSQL or
@@ -60,3 +60,31 @@ continuous monitoring, and does not establish who caused a change. Final-grade
 changes remain app failures without attribution to an actor. Local fake-backend
 tests cover changed, unavailable and partial replies, skipped agent and cleanup;
 new real-Docker execution of the extra checkpoint remains unverified.
+
+
+## Opt-in preserved-original identity policy
+
+An operator can set `app.data.seed.verification_policy: preserve-original`.
+Omitting it keeps `exact`; unknown policies fail admission. Every declared table
+must have exactly one non-null INTEGER or TEXT primary key and unambiguous
+fixture identities. Schema/integrity checks stay required. The read-only oracle
+looks up each original identity with parameterized SQL, at most two rows per
+lookup, and requires exactly one row with every original value unchanged. Added
+identities are permitted, not graded as correct or acknowledged business work.
+No new-record count, payload, relation or duplicate-business-effect promise is
+made. Empty original tables constrain only schema/integrity under this policy.
+
+This follows the narrower part of upstream Gitea compare_records that permits
+fresh identities while preserving originals. Its duplicate-issue/business,
+acknowledged journal, git/archive and replica checks are NOT implemented here.
+The policy is explicit because an application expecting exact records must not
+silently accept additions. `data_verification.policy` records the selected
+policy. Final evidence and pre-agent preservation share it; no agent tool can
+change it. Seed readback itself remains exact before app startup.
+
+Actual local SQLite tests confirm permitted additions, rejected changed/missing
+originals/schema, strict default refusal and no oracle writes. The joined native
+Python dependency lifecycle now also exercises an accepted additional record and
+rejected missing original against actual temp SQLite while HTTP claims intact
+records. Docker/provider decisions stay simulated. No new real-Docker or live
+transaction/acknowledgement evidence is claimed.
