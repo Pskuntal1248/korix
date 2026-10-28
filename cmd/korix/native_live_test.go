@@ -23,12 +23,19 @@ import (
 
 // Real Docker + real native Python graph + local scripted provider. No external
 // model, user key or paid requests. Must not be called a model-quality test.
-func TestLiveNativeIncidentCLI(t *testing.T)                { liveNative(t, false, false, false, false) }
-func TestLiveNativeMultiServiceCLI(t *testing.T)            { liveNative(t, true, false, false, false) }
-func TestLiveNativeExplicitSeedCLI(t *testing.T)            { liveNative(t, true, true, false, false) }
-func TestLiveNativeProcessDataPreservationCLI(t *testing.T) { liveNative(t, true, true, true, false) }
-func TestLiveNativeDependencyDataRecoveryCLI(t *testing.T)  { liveNative(t, true, true, false, true) }
-func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bool) {
+func TestLiveNativeIncidentCLI(t *testing.T)     { liveNative(t, false, false, false, false, false) }
+func TestLiveNativeMultiServiceCLI(t *testing.T) { liveNative(t, true, false, false, false, false) }
+func TestLiveNativeExplicitSeedCLI(t *testing.T) { liveNative(t, true, true, false, false, false) }
+func TestLiveNativeProcessDataPreservationCLI(t *testing.T) {
+	liveNative(t, true, true, true, false, false)
+}
+func TestLiveNativeDependencyDataRecoveryCLI(t *testing.T) {
+	liveNative(t, true, true, false, true, false)
+}
+func TestLiveNativeDependencyConfigRecoveryCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, true)
+}
+func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, config bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
 	}
@@ -54,6 +61,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 		if dependency {
 			wantTools = 4
 		}
+		if config {
+			wantTools = 5
+		}
 		if len(req.Tools) != wantTools {
 			t.Error("native schemas missing")
 		}
@@ -63,6 +73,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 		}
 		if dependency {
 			names = []string{"http_get", "service_status", "restart_service", "http_get", "submit"}
+		}
+		if config {
+			names = []string{"http_get", "service_http_get", "set_service_env", "service_http_get", "submit"}
 		}
 		if hits >= len(names) {
 			t.Error("unexpected call")
@@ -82,6 +95,12 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 		}
 		if dependency && (hits == 1 || hits == 2) {
 			args = `{"service":"db"}`
+		}
+		if config && (hits == 1 || hits == 3) {
+			args = `{"service":"db","path":"/records"}`
+		}
+		if config && hits == 2 {
+			args = `{"service":"db","key":"RECORDS_MODE","value":"ok"}`
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: string(rune('a' + hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
 		hits++
@@ -114,6 +133,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 	if dependency {
 		fixture = "test/multiservice/dependency-scenario.yaml"
 	}
+	if config {
+		fixture = "test/multiservice/dependency-config-scenario.yaml"
+	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
 		t.Fatal(err)
@@ -139,12 +161,14 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 		t.Fatal(err)
 	}
 	var res struct {
-		Passed            bool                      `json:"passed"`
-		Scored            bool                      `json:"scored"`
-		FaultManifested   bool                      `json:"fault_manifested"`
-		CleanupError      string                    `json:"cleanup_error"`
-		RuntimeInvariants *runner.RuntimeInvariants `json:"runtime_invariants"`
-		DataVerification  *dataseed.Verification    `json:"data_verification"`
+		Passed                 bool                      `json:"passed"`
+		Scored                 bool                      `json:"scored"`
+		FaultManifested        bool                      `json:"fault_manifested"`
+		CleanupError           string                    `json:"cleanup_error"`
+		RuntimeInvariants      *runner.RuntimeInvariants `json:"runtime_invariants"`
+		DataVerification       *dataseed.Verification    `json:"data_verification"`
+		FaultDataVerification  *dataseed.Verification    `json:"fault_data_verification"`
+		FaultRuntimeInvariants *runner.RuntimeInvariants `json:"fault_runtime_invariants"`
 	}
 	if json.Unmarshal(raw, &res) != nil || !res.Passed || !res.Scored || !res.FaultManifested || res.CleanupError != "" {
 		t.Fatalf("bad result: %s", raw)
@@ -170,6 +194,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 	if explicitSeed && (res.DataVerification == nil || !res.DataVerification.Verified || !res.DataVerification.Passed || res.DataVerification.TablesChecked != 1) {
 		t.Fatalf("direct database oracle evidence missing: %s", raw)
 	}
+	if config && (res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.FaultRuntimeInvariants == nil || !res.FaultRuntimeInvariants.Passed) {
+		t.Fatal("pre-agent evidence absent", string(raw))
+	}
 	if hits != 5 {
 		t.Fatalf("wanted5 actual native tool cycles got%d", hits)
 	}
@@ -181,11 +208,15 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 	if dependency {
 		expectedTools = []string{"http_get", "service_status", "restart_service", "submit"}
 	}
+	if config {
+		expectedTools = []string{"http_get", "service_http_get", "set_service_env", "submit"}
+	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(string(audit), tool) {
 			t.Errorf("missing%s", tool)
 		}
 	}
+
 	if explicitSeed {
 		seed, e := os.ReadFile(filepath.Join(outDir, "data-seed.json"))
 		if e != nil || !strings.Contains(string(seed), `"content_verified": true`) {
