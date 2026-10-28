@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/jsonoracle"
+	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"io"
 	"net"
 	"net/http"
@@ -50,6 +51,18 @@ type Report struct {
 }
 
 func Prepare(root string, c Config, seed dataseed.Plan) (Plan, error) {
+	return prepareVersion(root, c, seed, dataseed.Version)
+}
+
+// PreparePostgres reuses bounded transport/receipts with an explicitly versioned PG fixture.
+func PreparePostgres(root string, c Config, seed dataseed.Prepared, policy string) (Plan, error) {
+	p, e := prepareVersion(root, c, dataseed.Plan{Prepared: seed, Config: dataseed.Config{VerificationPolicy: policy}}, "korix/postgres-fixture-v1alpha1")
+	if e == nil {
+		e = postgresdata.ValidatePrepared(p.Combined)
+	}
+	return p, e
+}
+func prepareVersion(root string, c Config, seed dataseed.Plan, version string) (Plan, error) {
 	p := Plan{Config: c}
 	if c.Timing != "" && c.Timing != "after-fault" && c.Timing != "during-repair" {
 		return p, errors.New("ack timing must be omitted, after-fault or during-repair")
@@ -72,12 +85,35 @@ func Prepare(root string, c Config, seed dataseed.Plan) (Plan, error) {
 		return p, e
 	}
 	defer r.Close()
+	parts := strings.Split(c.Fixture, "/")
+	for i := range parts {
+		st, e := r.Lstat(strings.Join(parts[:i+1], "/"))
+		if e != nil || st.Mode()&os.ModeSymlink != 0 {
+			return p, errors.New("regular ack fixture path required")
+		}
+	}
 	f, e := r.Open(c.Fixture)
 	if e != nil {
 		return p, e
 	}
 	defer f.Close()
-	p.Prepared, e = dataseed.Parse(f)
+	raw, e := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if e != nil || len(raw) > 1<<20 {
+		return p, errors.New("bounded ack fixture required")
+	}
+	var fixture dataseed.Fixture
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&fixture) != nil || fixture.APIVersion != version {
+		return p, errors.New("explicit ack fixture version required")
+	}
+	var extra any
+	if d.Decode(&extra) != io.EOF {
+		return p, errors.New("one ack fixture required")
+	}
+	fixture.APIVersion = dataseed.Version
+	raw, _ = json.Marshal(fixture)
+	p.Prepared, e = dataseed.Parse(bytes.NewReader(raw))
 	if e != nil || p.Prepared.Rows < 1 || p.Prepared.Rows > 10 {
 		return p, errors.New("ack work requires1..10 valid declared synthetic rows")
 	}
@@ -101,7 +137,7 @@ func Prepare(root string, c Config, seed dataseed.Plan) (Plan, error) {
 			return p, errors.New("ack table must exist in seed")
 		}
 	}
-	raw, _ := json.Marshal(combined)
+	raw, _ = json.Marshal(combined)
 	p.Combined, e = dataseed.Parse(bytes.NewReader(raw))
 	if e != nil {
 		return p, e
