@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/execution"
+	"github.com/Pskuntal1248/korix/internal/onboarding"
 	"io"
 	"net/http"
 	"strings"
@@ -16,8 +17,9 @@ type Project struct {
 	Name string `json:"name"`
 }
 type OnboardRequest struct {
-	ProjectID   string `json:"project_id"`
-	ProfileYAML string `json:"profile_yaml"`
+	ProjectID   string          `json:"project_id"`
+	ProfileYAML string          `json:"profile_yaml,omitempty"`
+	Profile     json.RawMessage `json:"profile,omitempty"`
 }
 type Registration struct {
 	Experiment Experiment `json:"experiment"`
@@ -32,6 +34,10 @@ type Onboarding struct {
 }
 
 func (s *Server) onboardRoute(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == "/v1/onboarding/schema" && r.Method == "GET" {
+		write(w, 200, onboarding.ProfileSchema())
+		return true
+	}
 	if r.URL.Path == "/v1/projects" && r.Method == "GET" {
 		p := []Project{}
 		if s.Onboarding != nil {
@@ -65,11 +71,11 @@ func (s *Server) onboardRoute(w http.ResponseWriter, r *http.Request) bool {
 	dec := json.NewDecoder(io.LimitReader(r.Body, (1<<20)+1))
 	dec.DisallowUnknownFields()
 	if e := dec.Decode(&in); e != nil {
-		fail(w, 400, "invalid_onboarding", "expected project_id and profile_yaml")
+		fail(w, 400, "invalid_onboarding", "expected project_id and exactly one profile object or profile_yaml")
 		return true
 	}
 	var extra any
-	if dec.Decode(&extra) != io.EOF || in.ProjectID == "" || in.ProfileYAML == "" {
+	if dec.Decode(&extra) != io.EOF || in.ProjectID == "" || (in.ProfileYAML == "" && len(in.Profile) == 0) || (in.ProfileYAML != "" && len(in.Profile) > 0) {
 		fail(w, 400, "invalid_onboarding", "one explicit project/profile binding required")
 		return true
 	}
