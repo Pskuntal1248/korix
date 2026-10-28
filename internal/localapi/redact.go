@@ -59,15 +59,17 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			out["diagnosis"], _ = json.Marshal(v)
 		}
 	}
-	if b := source["acknowledged_work"]; len(b) > 0 {
-		var v struct {
-			Planned      int  `json:"planned"`
-			Acknowledged int  `json:"acknowledged"`
-			Verified     bool `json:"verified"`
-			Passed       bool `json:"passed"`
-		}
-		if json.Unmarshal(b, &v) == nil && v.Planned >= 0 && v.Planned <= 10 && v.Acknowledged >= 0 && v.Acknowledged <= v.Planned {
-			out["acknowledged_work"], _ = json.Marshal(v)
+	for _, key := range []string{"acknowledged_work", "fresh_work"} {
+		if b := source[key]; len(b) > 0 {
+			var v struct {
+				Planned      int  `json:"planned"`
+				Acknowledged int  `json:"acknowledged"`
+				Verified     bool `json:"verified"`
+				Passed       bool `json:"passed"`
+			}
+			if json.Unmarshal(b, &v) == nil && v.Planned >= 0 && v.Planned <= 10 && v.Acknowledged >= 0 && v.Acknowledged <= v.Planned {
+				out[key], _ = json.Marshal(v)
+			}
 		}
 	}
 	for _, key := range []string{"data_verification", "fault_data_verification"} {
