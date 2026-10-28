@@ -58,12 +58,12 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		s.App.Health.Path, len(s.Checks)), s.App.Health.Within.Duration)
 
 	if w := s.Workload; w != nil {
-		add(PhaseBaseline, fmt.Sprintf("sample hidden app workload %d times at %s intervals (%d HTTP checks); all samples must pass; no traffic during fault/repair", w.Samples, w.Interval.Duration, len(w.Checks)), 0)
+		add(PhaseBaseline, fmt.Sprintf("sample hidden app workload %d times at %s intervals (%d HTTP checks); all baseline samples must pass; optional bounded during-repair observations are separate", w.Samples, w.Interval.Duration, len(w.Checks)), 0)
 	}
 	if s.App.Data != nil && s.App.Data.Recovery != nil && s.App.Data.Recovery.Snapshot == "before-acknowledged" {
 		add("recovery-snapshot", "persist verified retained snapshot before accepted work; later recovery needs explicit receipt-grounded replay", s.Limits.Grade.Duration)
 	}
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing != "after-fault" {
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "" {
 		add("acknowledged-work", "create bounded explicit synthetic rows through app HTTP; durably record intents/receipts; independently verify backing data before injection; no retries", s.Limits.Grade.Duration)
 	}
 	if s.Mode == scenario.ModeIncidentLibrary {
@@ -96,6 +96,9 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-fault" {
 		add("fault-acknowledged-work", "create bounded receipt-grounded synthetic writes after confirmed symptom and initial fault preservation; no retries", s.Limits.Grade.Duration)
 		add("fault-work-preservation", "recheck intended symptom, unrelated behavior, backing rows and runtime before agent", s.Limits.Grade.Duration)
+	}
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "during-repair" {
+		add("during-repair-acknowledged-work", "start bounded cadence receipt-grounded writes after fault-preservation; join and independently reconcile accepted rows before grading; no POST retries", 0)
 	}
 	switch s.Mode {
 	case scenario.ModeResilience:
