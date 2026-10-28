@@ -63,3 +63,11 @@ arguments, environment result correlation, credential URLs, ordinary preserved
 app data, residual unlabeled text and nesting limits. Execution inputs are not
 changed by persistence filtering. New real-Docker history evidence remains
 unverified here.
+
+New runs additionally persist `runtime-owner.json` and hold a local output lock.
+[Explicit abandoned-run reconciliation](abandoned-run-recovery.md) reopens that
+ownership, requires a fresh reviewed inventory digest, and retains separate
+private `runtime-recovery.jsonl` evidence. It never synthesizes missing phase
+endings or rewrites the original result/API cleanup status. Data is retained
+unless explicitly selected for deletion. Actual killed-process lock/reopen tests
+use simulated Docker, not new live-runtime success.
