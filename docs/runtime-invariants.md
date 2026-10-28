@@ -146,3 +146,28 @@ but simulated stopped required-service state and must fail. New Docker state
 inspection has no actual Docker evidence here. Owning SREGym env-shadowing
 mitigation at1793a738a9a9113ae7d44f9659970cac5cb2a66f independently requires desired
 replicas/current rollout/ready endpoint; Korix does not reproduce those K8s checks.
+
+## Declared service readiness at final and restart grading
+
+After independently checking that every declared service is running, grading
+also probes each service's declared HTTP readiness path/status or fixed TCP
+connection readiness. This is separate from business checks: a cached healthy
+API result cannot hide a required dependency whose declared readiness fails.
+A known readiness failure is scored `required_service_unready` without assigning
+blame to an actor. Missing definitions, observer transport/state failure or
+cancelled grading remain unscored `service_readiness_unverifiable`. If liveness
+already proves a service stopped, readiness is not collected and the existing
+`required_service_stopped` classification is retained.
+
+The private result includes `service_readiness` with verified/passed, service
+count and unready IDs. Restart probes retain `before_readiness` and recheck all
+declared services after the selected restarts. This is a point-in-time check,
+not readiness sustain, business/protocol correctness, continuous availability,
+replica/rollout evaluation or Docker Healthcheck interpretation.
+
+This is a bounded analogue of the required-deployment/collateral-health split
+in SREGym's deployment_readiness.py, not a Kubernetes deployment oracle. Native
+local testing removes the dependency health business check, then changes the
+actual dependency HTTP readiness to 503 after repair while API/business checks,
+backing SQLite rows, topology and running state all remain healthy. The run
+still fails readiness. Docker lifecycle/provider decisions are simulated.
