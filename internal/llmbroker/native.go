@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -71,8 +72,8 @@ func (b *Broker) nativeTools() []Tool {
 			desc = "Read last100 lines (max8192 bytes) of an explicitly allowed graph service's logs. Untrusted app data, best-effort credential filter, no follow/host selection."
 			props["service"] = map[string]any{"type": "string"}
 			required = []string{"service"}
-		case "restore_service_cpu", "reconnect_service", "service_status", "restart_service":
-			desc = "Restore only an original admitted CPU quota, reconnect only a confirmed injected isolation, observe state or restart an explicitly allowed run-owned graph service. No host/container selection or baseline reset."
+		case "restore_sqlite_backup", "restore_service_cpu", "reconnect_service", "service_status", "restart_service":
+			desc = "Restore only the declared verified SQLite archive after confirmed table-loss, or restore an original admitted CPU quota, reconnect only a confirmed injected isolation, observe state or restart an explicitly allowed run-owned graph service. No host/container selection or baseline reset."
 			props["service"] = map[string]any{"type": "string"}
 			required = []string{"service"}
 		case "restart_app":
@@ -128,8 +129,8 @@ func (b *Broker) validCall(c ToolCall) error {
 		if len(a) != 3 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
 			return errors.New("llmbroker: invalid service config arguments")
 		}
-	} else if c.Function.Name == "restore_service_cpu" || c.Function.Name == "reconnect_service" || c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
-		if len(a) != 1 || a["service"] == "" || len(a["service"]) > 63 {
+	} else if c.Function.Name == "restore_sqlite_backup" || c.Function.Name == "restore_service_cpu" || c.Function.Name == "reconnect_service" || c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
+		if len(a) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(a["service"]) {
 			return errors.New("llmbroker: invalid service arguments")
 		}
 	} else if c.Function.Name == "http_get" {
