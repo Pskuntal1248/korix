@@ -63,6 +63,16 @@ func TestIntentReceiptOrderAndStrictAck(t *testing.T) {
 				return nil
 			})
 			if mode == "good" {
+				r.Verified = true
+				r.Passed = true
+				if e := ValidateReceipts(p, r); e != nil {
+					t.Fatal(e)
+				}
+				r.Events = append([]Event(nil), r.Events...)
+				r.Events[1].RequestSHA256 = strings.Repeat("f", 64)
+				if e := ValidateReceipts(p, r); e == nil {
+					t.Fatal("tampered receipt accepted")
+				}
 				if e != nil || r.Acknowledged != 1 || len(events) != 2 || len(events[0].RequestSHA256) != 64 || events[1].State != "acknowledged" {
 					t.Fatal(r, e)
 				}
