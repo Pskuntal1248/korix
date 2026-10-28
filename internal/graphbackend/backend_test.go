@@ -62,7 +62,8 @@ func TestPolicyBeforeSideEffects(t *testing.T) {
 	}
 }
 func TestGraphSetupOrderAndEnforcedResources(t *testing.T) {
-	r, s := fixture(t, model)
+	r, s := fixture(t, strings.Replace(model, "image: api:test", `image: api:test
+    environment: {DB_HOST: "db", MODE: "safe"}`, 1))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer srv.Close()
 	calls := []string{}
@@ -90,7 +91,7 @@ func TestGraphSetupOrderAndEnforcedResources(t *testing.T) {
 		t.Fatal(b.order)
 	}
 	joined := strings.Join(calls, "\n")
-	for _, want := range []string{"--internal korix-net-run-12345678", "volume create --label korix.run=run-12345678", "--cpus 1", "--pids-limit 128", "--memory 256m", "src=korix-run-12345678-records,dst=/data", "--network-alias db"} {
+	for _, want := range []string{"-e DB_HOST=db", "-e MODE=safe", "--internal korix-net-run-12345678", "volume create --label korix.run=run-12345678", "--cpus 1", "--pids-limit 128", "--memory 256m", "src=korix-run-12345678-records,dst=/data", "--network-alias db"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %s in %s", want, joined)
 		}
