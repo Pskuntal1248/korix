@@ -21,11 +21,14 @@ import (
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 )
 
 // Actual PostgreSQL server + Python HTTP app + Python/LangGraph agent and direct oracle.
 // Container/network/image selection is simulated, NOT real Docker or model quality.
-func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
+func TestNativePostgresGraphWithFakeDocker(t *testing.T)             { nativePostgresGraph(t, false) }
+func TestNativePostgresSourceRepairGraphWithFakeDocker(t *testing.T) { nativePostgresGraph(t, true) }
+func nativePostgresGraph(t *testing.T, source bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -34,6 +37,23 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	repo := root
+	root = t.TempDir()
+	for _, p := range []string{"test/multiservice/postgres-scenario.yaml", "test/multiservice/postgres-compose.yaml", "test/multiservice/postgres-seed.json", "test/multiservice/postgres-api/Dockerfile", "test/multiservice/postgres-api/app.py", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py"} {
+		b, e := os.ReadFile(filepath.Join(repo, p))
+		if e != nil {
+			t.Fatal(e)
+		}
+		os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0700)
+		os.WriteFile(filepath.Join(root, p), b, 0600)
+	}
+	good, _ := os.ReadFile(filepath.Join(root, "test/multiservice/postgres-api/app.py"))
+	bad := strings.Replace(string(good), "os.environ.get('RECORDS_MODE','ok')", "'broken'", 1)
+	os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
+	candidate := ""
+	images := map[string]string{}
+	apiImage := "sha256:" + strings.Repeat("b", 64)
+	buildSeq := 0
 	raw, e := os.ReadFile(filepath.Join(root, "test/multiservice/postgres-scenario.yaml"))
 	if e != nil {
 		t.Fatal(e)
@@ -91,7 +111,11 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 	apiURL := "127.0.0.1:" + apiPort
 	startAPI := func() {
 		stopAPI()
-		apiProcess = exec.Command(python, filepath.Join(root, "test/multiservice/postgres-api/app.py"))
+		script := filepath.Join(root, "test/multiservice/postgres-api/app.py")
+		if candidate != "" {
+			script = candidate
+		}
+		apiProcess = exec.Command(python, script)
 		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1"}
 		if e := apiProcess.Start(); e != nil {
 			t.Fatal(e)
@@ -112,6 +136,22 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 	b.Exec = func(c context.Context, a ...string) (string, error) {
 		line := strings.Join(a, " ")
 		switch a[0] {
+		case "build":
+			buildSeq++
+			image := fmt.Sprintf("sha256:%064x", buildSeq+100)
+			for i, v := range a {
+				if v == "-t" {
+					images[a[i+1]] = image
+				}
+			}
+			if strings.HasSuffix(a[len(a)-1], "candidate") {
+				candidate = filepath.Join(a[len(a)-1], "app.py")
+			}
+		case "rm":
+			if strings.HasSuffix(a[len(a)-1], "-api") {
+				stopAPI()
+			}
+
 		case "container", "image":
 			if a[1] != "inspect" {
 				return "", nil
@@ -124,7 +164,17 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 				return fmt.Sprintf(`[{"Type":"volume","Name":%q,"Destination":"/var/lib/postgresql/data","RW":true}]`, name), nil
 			}
 			if a[3] == dockercli.InvariantFormat {
-				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":1,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+				image := "sha256:" + strings.Repeat("b", 64)
+				if a[len(a)-1] == "korix-app-run-native-dependency-api" {
+					image = apiImage
+				}
+				return `{"image":"` + image + `","memory":1,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
+			if a[0] == "image" && images[a[len(a)-1]] != "" {
+				return images[a[len(a)-1]], nil
+			}
+			if a[0] == "container" && a[len(a)-1] == "korix-app-run-native-dependency-api" {
+				return apiImage, nil
 			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		case "volume":
@@ -175,6 +225,13 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 						apiEnv = strings.TrimPrefix(a[i+1], "RECORDS_MODE=")
 					}
 				}
+				image := a[len(a)-1]
+				if images[image] != "" {
+					apiImage = images[image]
+				}
+				if strings.HasPrefix(image, "sha256:") {
+					apiImage = image
+				}
 				startAPI()
 			}
 
@@ -182,7 +239,11 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 		return "", nil
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original", "server-settings", "wrong-mount", "wrong-cluster", "oracle-unavailable"} {
+	modes := []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original", "server-settings", "wrong-mount", "wrong-cluster", "oracle-unavailable"}
+	if source {
+		modes = []string{"repair", "wrong-source", "no-rebuild", "corrupt-data", "stable", "candidate-extra"}
+	}
+	for repeat, mode := range modes {
 		pgStop()
 		stopAPI()
 		os.RemoveAll(data)
@@ -200,6 +261,25 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 				}
 			}
 		}
+		if source {
+			candidate = ""
+			apiImage = "sha256:" + strings.Repeat("b", 64)
+			cfg := sourcerepair.Config{Service: "api", Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}
+			s.App.Source = &cfg
+			s.Faults = []scenario.Fault{{ID: "source-bad", Type: scenario.FaultSourceOverlay, Target: "api", Params: map[string]string{"file": "app.py", "patch": "broken.py"}, Expect: []string{"up"}}}
+			s.Agent.Tools = []string{"http_get", "read_source", "write_source", "rebuild_app", "llm", "submit"}
+			s.Agent.MaxSteps = 40
+			plan, e := sourcerepair.Prepare(filepath.Join(root, "test/multiservice/postgres-api"), cfg)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = b.ConfigureSource(plan, filepath.Join(t.TempDir(), "candidate"), func(sourcerepair.Event) error { return nil }); e != nil {
+				t.Fatal(e)
+			}
+			if mode == "stable" {
+				s.Stability = &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}
+			}
+		}
 		apiEnv = ""
 		mountWrong = false
 		identityWrong = false
@@ -215,6 +295,19 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 			}
 			names := []string{"http_get", "http_get", "set_env", "http_get", "submit"}
 			args := []string{`{"path":"/records"}`, `{"path":"/records"}`, `{"key":"RECORDS_MODE","value":"ok"}`, `{"path":"/records"}`, `{}`}
+			if source {
+				content := string(good)
+				if mode == "wrong-source" {
+					content = bad
+				}
+				enc, _ := json.Marshal(map[string]string{"path": "app.py", "content": content})
+				names = []string{"http_get", "read_source", "write_source", "rebuild_app", "submit"}
+				args = []string{`{"path":"/records"}`, `{"path":"app.py"}`, string(enc), `{}`, `{}`}
+				if mode == "no-rebuild" {
+					names[3] = "read_source"
+					args[3] = `{"path":"app.py"}`
+				}
+			}
 			if mode == "no-repair" {
 				names[2] = "http_get"
 				args[2] = `{"path":"/records"}`
@@ -232,7 +325,7 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": m}}, "usage": map[string]any{"cost": 0}})
 		}))
 		t.Setenv("KORIX_SYNTHETIC_TEST_KEY", "not-a-provider-key")
-		broker, e := llmbroker.New(llmbroker.Config{Endpoint: provider.URL, Model: "scripted", KeyEnv: "KORIX_SYNTHETIC_TEST_KEY", AllowLoopbackHTTP: true, MaxTokens: 512, InPerM: 1, OutPerM: 1, MaxRunUSD: .05, ToolNames: s.Agent.Tools})
+		broker, e := llmbroker.New(llmbroker.Config{Endpoint: provider.URL, Model: "scripted", KeyEnv: "KORIX_SYNTHETIC_TEST_KEY", AllowLoopbackHTTP: true, MaxTokens: 2048, InPerM: 1, OutPerM: 1, MaxRunUSD: .05, ToolNames: s.Agent.Tools})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -244,6 +337,7 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 		agent := repairAgent(func(c context.Context) error {
 			cmd := exec.CommandContext(c, python, filepath.Join(root, "test/agent-llm/agent/agent.py"))
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "KORIX_TASK=" + s.Agent.AgentTask()}
+
 			in, e := cmd.StdinPipe()
 			if e != nil {
 				return e
@@ -286,6 +380,11 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
+			if streamErr == nil && mode == "candidate-extra" {
+				if e := os.WriteFile(filepath.Join(filepath.Dir(candidate), "extra.py"), []byte("extra"), 0600); e != nil {
+					return e
+				}
+			}
 			if streamErr == nil {
 				mountWrong = mode == "wrong-mount"
 				identityWrong = mode == "wrong-cluster"
@@ -302,7 +401,15 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 		cancel()
 		l.Close()
 		provider.Close()
-		if mode == "server-settings" || mode == "wrong-mount" || mode == "wrong-cluster" || mode == "oracle-unavailable" {
+		if mode == "candidate-extra" {
+			if e == nil || res.Passed || res.Scored {
+				t.Fatalf("extra candidate accepted %+v %v", res, e)
+			}
+		} else if mode == "wrong-source" || mode == "no-rebuild" {
+			if e != nil || res.Passed || !res.Scored || res.Reason != "checks_failed" {
+				t.Fatalf("source negative %+v %v", res, e)
+			}
+		} else if mode == "server-settings" || mode == "wrong-mount" || mode == "wrong-cluster" || mode == "oracle-unavailable" {
 			if e == nil || res.Passed || res.Scored {
 				t.Fatalf("changed DB settings accepted %+v %v", res, e)
 			}
@@ -316,6 +423,12 @@ func TestNativePostgresGraphWithFakeDocker(t *testing.T) {
 			}
 		} else if e != nil || !res.Passed || !res.Scored || hits != 5 || res.DataVerification == nil || !res.DataVerification.Passed || res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || res.Preservation == nil || !res.Preservation.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
 			t.Fatalf("repeat%d result=%+v err=%v hits=%d", repeat, res, e, hits)
+		}
+		if source && mode == "stable" && (res.Stability == nil || !res.Stability.Passed || res.Stability.Samples != 2) {
+			t.Fatal("stability evidence absent", res.Stability)
+		}
+		if source && (mode == "repair" || mode == "stable") && (res.SourceRepair == nil || res.SourceRepair.Deployments != 2) {
+			t.Fatal("source lifecycle missing", res.SourceRepair)
 		}
 	}
 }
