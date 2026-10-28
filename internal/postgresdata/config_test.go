@@ -69,4 +69,4 @@ volumes:
 	if _, e = Prepare(root, c, g, "api"); e == nil {
 		t.Fatal("symlink fixture accepted")
 	}
-    }
+}
