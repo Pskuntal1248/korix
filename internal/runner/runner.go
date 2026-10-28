@@ -57,8 +57,9 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
-	ServiceReadiness *ServiceReadiness `json:"service_readiness,omitempty"`
-	ServiceLiveness  *ServiceLiveness  `json:"service_liveness,omitempty"`
+	DuringWorkload   *workload.SpanningReport `json:"during_workload,omitempty"`
+	ServiceReadiness *ServiceReadiness        `json:"service_readiness,omitempty"`
+	ServiceLiveness  *ServiceLiveness         `json:"service_liveness,omitempty"`
 	// FaultWorkCheckpoint is independent evidence collected after fault-time
 	// accepted writes and before agent handoff. It is not a repair verdict.
 	FaultWorkCheckpoint    *FaultWorkCheckpoint   `json:"fault_work_checkpoint,omitempty"`
@@ -274,6 +275,31 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 	}
 
+	var during *workload.Spanning
+	if s.Workload != nil && s.Workload.DuringRepair {
+		var e error
+		during, e = workload.StartSpanning(ctx, s, b.CheckEnv, func(row workload.Sample) error {
+			return l.Sample(row.Sequence, row.Requests, row.Failed, row.InfrastructureError)
+		})
+		if e != nil {
+			if during != nil {
+				res.DuringWorkload, _ = during.Stop()
+			}
+			return fail(failure.Environment, "during_workload_unverifiable", e)
+		}
+		defer func() {
+			report, e := during.Stop()
+			res.DuringWorkload = report
+			if e != nil {
+				res.Scored = false
+				res.Passed = false
+				res.Class = failure.Environment
+				res.Reason = "during_workload_unverifiable"
+				err = errors.Join(err, e)
+			}
+		}()
+	}
+
 	// inject
 	if e := phase(ctx, l, plan.PhaseInject, 0, func(c context.Context) error {
 		for _, f := range s.FaultsInOrder() {
@@ -475,6 +501,13 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
 	}
 
+	if during != nil {
+		report, e := during.Stop()
+		res.DuringWorkload = report
+		if e != nil {
+			return fail(failure.Environment, "during_workload_unverifiable", e)
+		}
+	}
 	if s.Diagnosis != nil {
 		source, ok := b.(interface{ DiagnosisSubmission() *diagnosis.Submission })
 		if !ok {
