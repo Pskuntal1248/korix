@@ -28,6 +28,7 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
+	readiness  *scenario.Scenario
 	TCPProbe   func(context.Context) error // fixed controller probe, not caller selection
 	InitialEnv map[string]string           // explicit admitted non-secret startup config
 
@@ -96,6 +97,9 @@ func (b *Backend) poll() time.Duration {
 // Setup builds (if needed), creates the labeled network and starts the
 // container on a loopback-only random port.
 func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
+	local := *s
+	local.App.Health = s.App.Health
+	b.readiness = &local
 	if !dockercli.ValidRunID(b.RunID) {
 		return errors.New("invalid run id")
 	}
