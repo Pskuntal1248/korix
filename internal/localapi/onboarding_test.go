@@ -24,7 +24,7 @@ func TestOnboardingRoutesRequireAuthenticationExplicitInputAndDurableRegistratio
 			t.Fatal(path, w.Code)
 		}
 	}
-	for _, body := range []string{`{}`, `{"project_id":"owned","profile_yaml":"x","command":"sh"}`, `{"project_id":"owned","profile_yaml":"x"} {}`, `{"project_id":"owned","profile_yaml":""}`} {
+	for _, body := range []string{`{}`, `{"project_id":"owned","profile":{},"profile_yaml":"x"}`, `{"project_id":"owned","profile_yaml":"x","command":"sh"}`, `{"project_id":"owned","profile_yaml":"x"} {}`, `{"project_id":"owned","profile_yaml":""}`} {
 		w := req(s, "POST", "/v1/onboarding", body, "Bearer test-token", "")
 		if w.Code != 400 {
 			t.Fatal(w.Code, w.Body.String())
