@@ -219,6 +219,19 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
+	dataService := ""
+	if p.Postgres != nil {
+		dataService = p.Postgres.Config.Service
+	} else if p.Data != nil {
+		dataService = p.Data.Config.Service
+	}
+	restartData := false
+	for _, id := range s.RestartProbe {
+		restartData = restartData || id == dataService
+	}
+	if p.Acknowledged != nil && p.Acknowledged.Config.Timing == "after-repair" && (s.Mode == scenario.ModeResilience || !restartData) {
+		return p, errors.New("fresh work requires repair and restart")
+	}
 	if p.Acknowledged != nil && p.Acknowledged.Config.Timing != "" && s.App.Data.Recovery != nil {
 		return p, errors.New("fault-time acknowledged work cannot combine with snapshot/table-loss recovery")
 	}
