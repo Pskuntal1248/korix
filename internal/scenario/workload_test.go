@@ -36,3 +36,21 @@ func TestRestartProbeBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestCPUQuotaBoundsAndLatencySchema(t *testing.T) {
+	for _, v := range []string{"0", "0.001", "65", "NaN", "1e-2", "-1", "0.01;host"} {
+		if _, e := CPUQuota(Fault{Params: map[string]string{"cpu": v}}); e == nil {
+			t.Fatal(v)
+		}
+	}
+	for _, v := range []string{"0.01", "0.05", "1.25"} {
+		if _, e := CPUQuota(Fault{Params: map[string]string{"cpu": v}}); e != nil {
+			t.Fatal(v, e)
+		}
+	}
+	s := incidentInput()
+	s.Checks[0].MaxElapsed.Duration = -time.Second
+	if e := s.Validate(); e == nil {
+		t.Fatal("negative latency")
+	}
+}
