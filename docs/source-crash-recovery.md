@@ -46,3 +46,29 @@ reopen candidate/journal assessments after stable, wrong-repair, unstable and
 cancelled runs. Native actual Python app/SQLite/source repair checks pass with
 simulated Docker/provider replies. No new real Docker, model or full host-death
 recovery proof is claimed.
+
+## Accepted-write interruption assessment
+
+When `run-contract.json` records acknowledged work, `inspect-run` also emits
+`acknowledged_recovery`. It validates the recorded row count and fixture digest,
+strict intent/ACK pairing, sequence, request digest and receipt timestamps. An
+unmatched durable intent is `request_outcome_uncertain`: the write may already
+have committed even though no ACK receipt exists. Inspection never sends a POST,
+retries a write, resumes an agent or changes the old verdict. Both `retry_allowed`
+and `resume_allowed` are always false.
+
+A prefix of paired receipts is `partial_receipts_backing_unverified`; a complete
+journal is `receipts_complete_backing_unverified`. Even a complete journal proves
+only recorded transport receipts, not current backing rows, transaction durability
+or a passing run. `backing_data_verified` remains false. An empty journal is
+`not_started`; absence is not a claim about unrecorded external work. Shape/order
+mismatch fails inspection instead of manufacturing a receipt. Raw local journals
+remain private evidence, not permission or tamper-proof records.
+
+A test kills an actual child after its request intent is fsynced, reopens that
+journal without changing it, requires uncertain/no-retry status, and verifies no
+result was created. It does not claim to kill a real Docker controller mid-commit.
+The production Node graph API path reopens complete synced receipts through the
+same assessment after passed/failed/cancelled/unstable execution. Reconciliation
+of current database rows, runtime cleanup and explicit future execution remain
+separate; there is no automatic salvage or replay.
