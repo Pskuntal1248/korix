@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go.yaml.in/yaml/v3"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -40,6 +41,26 @@ func TestNativeJSONIncidentGraphWithFakeDocker(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e := scenario.Parse(strings.NewReader(string(raw)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Exercise the public own-app compiler before the same joined native run.
+	// The profile is explicit fixture input, not automatic/general app import.
+	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": s.Metadata.Name, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": s.Incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "config": s.App.Config, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+	if e != nil {
+		t.Fatal(e)
+	}
+	profilePath := filepath.Join(t.TempDir(), "owned-input.yaml")
+	if e = os.WriteFile(profilePath, profile, 0600); e != nil {
+		t.Fatal(e)
+	}
+	command := exec.Command("go", "run", "./cmd/korix", "onboard", "--project", root, "--runtime-policy", filepath.Join(root, "test/multiservice/runtime-policy.json"), "--scenario", profilePath)
+	command.Dir = root
+	generated, e := command.Output()
+	if e != nil {
+		t.Fatalf("onboarding CLI: %v", e)
+	}
+	s, e = scenario.Parse(strings.NewReader(string(generated)))
 	if e != nil {
 		t.Fatal(e)
 	}
