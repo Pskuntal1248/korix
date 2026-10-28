@@ -26,7 +26,11 @@ SQLite insert before acknowledgment and refuses duplicate identity insertion.
 Before every effect, an intent with sequence, request digest and wall time is
 appended and fsynced to private `acknowledged-work.jsonl`. Each accepted reply
 adds a durable acknowledged record before the next request. The result carries
-counts/digest/events, not request values. The parent directory is synced too.
+counts/digest/events, not request values. The parent directory is synced too. A private `run-contract.json` durably
+records config/acknowledged-work declarations, keys, counts and digests before
+runtime effects, without their values. `inspect-run` reopens both that contract
+and the intent/receipt journal even when no final result exists; a torn receipt
+is an explicit inspection error, never an inferred acknowledgment.
 An intent or receipt persistence failure, uncertain reply, false acknowledgment
 or unverifiable backing data stops before fault/agent and is unscored. No
 automatic replay or resume occurs, even if the first POST may have committed.
