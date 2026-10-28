@@ -42,17 +42,18 @@ func (b *Backend) verifyData(ctx context.Context, absent string, absentRows bool
 		if absentRows {
 			argv = append(argv, "absent-rows")
 		}
-		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "data-oracle"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: t.Volume, Target: t.Mount, ReadOnly: true, NoCopy: true}}, Command: argv})
+		image, e := b.fixedHelperImage()
+		if e != nil {
+			return "", e
+		}
+		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: image, Labels: dockercli.Labels(b.RunID, "data-oracle"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: t.Volume, Target: t.Mount, ReadOnly: true, NoCopy: true}}, Command: argv})
 		if e != nil {
 			return "", e
 		}
 		args = append(args[:1], args[2:]...)
 		args = append(args[:1], append([]string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges"}, args[1:]...)...)
 		result, runErr := b.Exec(c, args...)
-		id, identityErr := dockercli.ContainerImage(c, b.Exec, name)
-		if identityErr == nil {
-			b.Images = append(b.Images, dockercli.ImageIdentity{Role: "data-oracle", Service: t.Service, Requested: "python:3.12-alpine", LocalID: id})
-		}
+		identityErr := b.observeFixedHelper(c, name, "data-oracle", t.Service)
 		_, removeErr := b.Exec(c, "rm", "-f", name)
 		if runErr != nil || identityErr != nil || removeErr != nil {
 			return "", errors.New("direct database helper execution/identity/cleanup unavailable")
