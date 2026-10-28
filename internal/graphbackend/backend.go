@@ -294,20 +294,10 @@ func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection,
 		return inj, e
 	}
 	if inj.Applied && f.Type == scenario.FaultConfigFailure {
-		// A confirmed stopped app is an intended possible manifestation, not
-		// infrastructure failure. Only wait through a running recreation gap.
-		env := be.CheckEnv()
-		if env != nil && env.Stopped != nil {
-			_, stopped, err := env.Stopped(c)
-			if err != nil {
-				return inj, err
-			}
-			if stopped {
-				return inj, nil
-			}
-		}
-		if e = be.WaitHealthy(c, b.readiness[f.Target]); e != nil {
-			return inj, fmt.Errorf("service %s post-recreation readiness: %w", f.Target, e)
+		// Fault injection need not recover readiness: making readiness fail
+		// can be the intended symptom. Only settle the recreation gap.
+		if e = be.WaitFaultSettled(c, b.readiness[f.Target]); e != nil {
+			return inj, e
 		}
 	}
 	return inj, nil
