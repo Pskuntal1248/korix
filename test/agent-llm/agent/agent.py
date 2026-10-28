@@ -91,7 +91,13 @@ def reconnect_service(service: str) -> str:
     return call("reconnect_service", {"service": service})
 
 
-TOOLS = [reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
+@tool
+def restore_service_cpu(service: str) -> str:
+    """Restore only the original admitted CPU quota after a confirmed fault."""
+    return call("restore_service_cpu", {"service": service})
+
+
+TOOLS = [restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
