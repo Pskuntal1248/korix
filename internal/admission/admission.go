@@ -52,7 +52,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -150,6 +150,9 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
+	if s.Diagnosis != nil && (p.Graph == nil || !ids[s.Diagnosis.Component]) {
+		return p, errors.New("diagnosis requires declared graph component")
+	}
 	if s.App.Config != nil {
 		if p.Graph == nil {
 			return p, errors.New("JSON config requires graph")
