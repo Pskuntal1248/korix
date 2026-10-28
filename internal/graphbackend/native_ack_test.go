@@ -187,11 +187,6 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		s.RestartProbe = []string{"db"}
-		s, e = scenario.Parse(strings.NewReader(string(raw)))
-		if e != nil {
-			t.Fatal(e)
-		}
 		s.App.Data.Acknowledged.Timing = ""
 		if strings.HasPrefix(mode, "fault-time-") {
 			s.App.Data.Acknowledged.Timing = "after-fault"
@@ -350,6 +345,28 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 			}
 		}
 		provider.Close()
+
+		if mode == "fault-time-work" {
+			if res.FaultWorkCheckpoint == nil || !res.FaultWorkCheckpoint.Verified || !res.FaultWorkCheckpoint.Passed || !res.FaultWorkCheckpoint.SymptomPresent || res.FaultWorkCheckpoint.Verdict == nil || res.FaultWorkCheckpoint.Verdict.Passed || res.FaultWorkCheckpoint.Data == nil || !res.FaultWorkCheckpoint.Data.Passed || res.FaultWorkCheckpoint.Runtime == nil || !res.FaultWorkCheckpoint.Runtime.Passed {
+				t.Fatal("post-write evidence missing", res, e)
+			}
+			persisted, err := json.Marshal(res)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := filepath.Join(t.TempDir(), "result.json")
+			if err = os.WriteFile(saved, persisted, 0600); err != nil {
+				t.Fatal(err)
+			}
+			persisted, err = os.ReadFile(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reopened runner.Result
+			if err = json.Unmarshal(persisted, &reopened); err != nil || reopened.FaultWorkCheckpoint == nil || !reopened.FaultWorkCheckpoint.Passed {
+				t.Fatal("checkpoint roundtrip", err)
+			}
+		}
 		if mode == "fault-time-false-ack" || mode == "fault-time-sink" {
 			if e == nil || res.Scored || res.Passed || hits != 0 || len(res.Injections) != 1 || res.Reason != "fault_acknowledged_work_unverified" {
 				t.Fatal(res, e, hits)
