@@ -219,3 +219,15 @@ func TestSQLiteRestoreNativeSchemaCannotChooseFileOrSQL(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestResourceObservationNativeSchemaAndArguments(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"service_metrics", "submit"}}}
+	if e := b.validCall(ToolCall{"x", "function", FunctionCall{"service_metrics", `{"service":"db"}`}}); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range []string{`{}`, `{"service":"../host"}`, `{"service":"db","query":"x"}`, `{"service":null}`} {
+		if e := b.validCall(ToolCall{"x", "function", FunctionCall{"service_metrics", args}}); e == nil {
+			t.Fatal(args)
+		}
+	}
+}
