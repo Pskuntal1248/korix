@@ -503,6 +503,9 @@
                 "fixture": {
                   "type": "string"
                 },
+                "interval_ms": {
+                  "type": "integer"
+                },
                 "path": {
                   "type": "string"
                 },
