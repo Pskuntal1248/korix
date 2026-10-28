@@ -188,3 +188,32 @@ be running. Healthy cached API output and unchanged topology no longer hide a
 stopped dependency. Unknown observation remains unscored; stopped state is an
 app failure, not automatic agent blame. Browser summaries withhold service IDs.
 This is running-state evidence only, not full readiness/rollout/availability.
+
+## Joined own-app route and current evidence update
+
+The public route now supports operator-allowlisted project discovery, explicit
+structured JSON/YAML profiles, bounded confirmed source preparation, durable
+registration, shared-runner Start and reopen/export. It does not infer general
+business correctness, accept arbitrary Compose, host untrusted builds or enable
+paid model execution. Explicit source files/base image/install/start choices
+remain owner inputs. The local gate now includes the actual Python joined API
+success/failure/source/reopen tests, not only prepared-scenario native tests.
+
+Read-only HTTP samples can span injection/repair with an explicit sample cap;
+expected outage samples are observations, separate from final grading. Existing
+synthetic acknowledged SQLite rows can opt into bounded cadence writes during
+repair, durable intent/receipt capture, join-before-teardown and independent
+accepted-row reconciliation. These are not sustained production load, arbitrary
+transactions or exactly-once recovery. Authenticated point-in-time JSON export
+includes safe results/action/usage/phase coverage and preserves failed,
+cancelled and interrupted outcomes; raw logs/prompts/tool outputs remain private.
+Authored exact-label diagnosis now compiles through graph onboarding too.
+
+These close specific joined-flow gaps, not the original fullmode1 requirement.
+Wider app/data/protocol adapters (including PostgreSQL/MySQL), source edit/rebuild,
+metrics/traces, semantic diagnosis, broad source-grounded incident coverage,
+cross-run reproducibility and complete detailed safe history remain open.
+Actual new Docker deployment and independent model-quality evidence are still
+missing. Real-model runs remain gated by explicit disclosure/budget authority
+and verified independent key-level spending protection. No new paid work or
+laptop validation is requested by this update.
