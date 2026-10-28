@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"strings"
 	"time"
 
@@ -56,6 +57,8 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
+	RepairPassed           *bool                  `json:"repair_passed,omitempty"`
+	Diagnosis              *diagnosis.Verdict     `json:"diagnosis,omitempty"`
 	AcknowledgedWork       *ackwork.Report        `json:"acknowledged_work,omitempty"`
 	RestartProbe           *RestartProbeReport    `json:"restart_probe,omitempty"`
 	Scenario               string                 `json:"scenario"`
@@ -367,6 +370,14 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Agent, "agent_error", e)
 	}
 
+	if s.Diagnosis != nil {
+		source, ok := b.(interface{ DiagnosisSubmission() *diagnosis.Submission })
+		if !ok {
+			return fail(failure.Environment, "diagnosis_unverifiable", errors.New("diagnosis source unavailable"))
+		}
+		v := diagnosis.Evaluate(*s.Diagnosis, source.DiagnosisSubmission())
+		res.Diagnosis = &v
+	}
 	// grade
 	var verdict checks.Verdict
 	grade := func(c context.Context) error {
@@ -441,6 +452,15 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 		if !probe.Passed {
 			return fail(failure.App, "repair_not_restart_resistant", errors.New("declared restart probe did not preserve repair and constraints"))
+		}
+	}
+	repairPassed := res.Passed
+	res.RepairPassed = &repairPassed
+	if res.Diagnosis != nil && !res.Diagnosis.Passed {
+		res.Passed = false
+		if res.Reason == "" {
+			res.Class = failure.Agent
+			res.Reason = res.Diagnosis.Reason
 		}
 	}
 	return res, nil
