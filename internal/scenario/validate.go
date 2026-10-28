@@ -416,6 +416,9 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			add("faults", "at least one fault is required in %s mode", s.Mode)
 		}
 	}
+	if e := RuntimeFaultCombinations(s.Faults); e != nil {
+		add("faults", "%v", e)
+	}
 	checkIDs := map[string]bool{}
 	for _, c := range s.Checks {
 		checkIDs[c.ID] = true
