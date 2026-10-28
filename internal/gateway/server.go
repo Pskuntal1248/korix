@@ -208,7 +208,7 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if r.Tool == ToolSetServiceEnv && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "service config outside write scope"}
 	}
-	if (r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
+	if (r.Tool == ToolRestoreServiceCPU || r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
 		return http.StatusForbidden, Response{Error: "service outside this agent scope"}
 	}
 	s.mu.Lock()
@@ -330,6 +330,14 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return "", errNotBuilt
 		}
 		return logs.ServiceLogs(ctx, r.Args["service"])
+	case ToolRestoreServiceCPU:
+		restorer, ok := s.Exec.(interface {
+			RestoreServiceCPU(context.Context, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return restorer.RestoreServiceCPU(ctx, r.Args["service"])
 	case ToolReconnectService:
 		restorer, ok := s.Exec.(interface {
 			ReconnectService(context.Context, string) (string, error)
