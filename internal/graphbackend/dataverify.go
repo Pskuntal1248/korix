@@ -9,18 +9,18 @@ import (
 )
 
 func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification, error) {
-	return b.verifyData(ctx, "")
+	return b.verifyData(ctx, "", false)
 }
 func (b *Backend) VerifyFaultSeededData(ctx context.Context) (*dataseed.Verification, error) {
 	if b.recoveryLost && b.recoveryPlan != nil {
 		if _, e := b.recoveryOperation(ctx, "missing"); e != nil {
 			return nil, e
 		}
-		return b.verifyData(ctx, b.recoveryPlan.Config.Table)
+		return b.verifyData(ctx, b.recoveryPlan.Config.Table, false)
 	}
 	return b.VerifySeededData(ctx)
 }
-func (b *Backend) verifyData(ctx context.Context, absent string) (*dataseed.Verification, error) {
+func (b *Backend) verifyData(ctx context.Context, absent string, absentRows bool) (*dataseed.Verification, error) {
 	if b.dataPlan == nil {
 		return nil, nil
 	}
@@ -39,6 +39,9 @@ func (b *Backend) verifyData(ctx context.Context, absent string) (*dataseed.Veri
 	}
 	executor := func(c context.Context, argv ...string) (string, error) {
 		name := "korix-data-check-" + b.RunID
+		if absentRows {
+			argv = append(argv, "absent-rows")
+		}
 		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "data-oracle"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: t.Volume, Target: t.Mount, ReadOnly: true, NoCopy: true}}, Command: argv})
 		if e != nil {
 			return "", e
@@ -63,4 +66,15 @@ func (b *Backend) verifyData(ctx context.Context, absent string) (*dataseed.Veri
 		v, e = dataseed.VerifyPolicy(ctx, t, p.Prepared, p.Config.VerificationPolicy, executor)
 	}
 	return &v, e
+}
+
+func (b *Backend) replayAbsence(c context.Context) (*dataseed.Verification, error) {
+	original := b.dataPlan.Prepared
+	b.dataPlan.Prepared = b.ackPlan.Prepared
+	defer func() { b.dataPlan.Prepared = original }()
+	v, e := b.verifyData(c, "", true)
+	if e != nil || v == nil || !v.Passed {
+		return nil, errors.New("replay requires all acknowledged identities absent; no partial retry")
+	}
+	return v, nil
 }
