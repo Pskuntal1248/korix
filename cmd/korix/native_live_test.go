@@ -54,6 +54,9 @@ func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, true)
 }
+func TestLiveNativeJSONIncidentCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, true)
+}
 func TestLiveNativeAcknowledgedWorkCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, false, true, true)
 }
@@ -64,6 +67,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	cpu := len(cpuMode) >= 1 && cpuMode[0]
 	composite := len(cpuMode) >= 2 && cpuMode[1]
 	ackWork := len(cpuMode) >= 4 && cpuMode[3]
+	jsonIncident := len(cpuMode) >= 5 && cpuMode[4]
 	fileConfig := len(cpuMode) >= 3 && cpuMode[2]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
@@ -200,6 +204,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if ackWork {
 		fixture = "test/multiservice/ack-work-scenario.yaml"
+	}
+	if jsonIncident {
+		fixture = "test/multiservice/json-incident-scenario.yaml"
 	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
