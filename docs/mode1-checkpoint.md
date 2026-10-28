@@ -92,3 +92,9 @@ Focused contracts: [diagnosis](diagnosis.md), [acknowledged work](acknowledged-w
 [runtime invariants](runtime-invariants.md),
 [runtime identities](runtime-identities.md),
 [private run history](private-run-history.md).
+
+Browser history exposes bounded independent verdict summaries for diagnosis,
+repair, direct data, accepted writes, selected runtime invariants and restart.
+Private labels/records/config values remain withheld. Early grading failures
+now explicitly report repair_passed=false, not an absent repair result. This
+projection does not finish raw evidence export or host-death recovery.
