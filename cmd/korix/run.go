@@ -14,6 +14,7 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
@@ -164,6 +165,24 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		}
 	}
 	res, runErr := runner.Run(ctx, s, be, ag, l)
+	if source, ok := be.(interface {
+		RuntimeImages() []dockercli.ImageIdentity
+	}); ok {
+		evidence := map[string]any{"api_version": "korix/runtime-images-v1alpha1", "images": source.RuntimeImages(), "caveat": "Observed local image identities; no source/build/registry reproducibility proof. Seed helper identity not yet captured."}
+		data, e := json.MarshalIndent(evidence, "", "  ")
+		if e == nil {
+			e = durableEvidence(filepath.Join(dir, "runtime-images.json"), append(data, '\n'))
+		}
+		if e != nil {
+			if res != nil {
+				res.Scored = false
+				res.Passed = false
+				res.Reason = "image_evidence_write_failed"
+			}
+			runErr = errors.Join(runErr, e)
+		}
+	}
+
 	if graph, ok := be.(*graphbackend.Backend); ok && graph.DataEvidence != nil {
 		data, e := json.MarshalIndent(graph.DataEvidence, "", "  ")
 		if e == nil {
