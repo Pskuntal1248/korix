@@ -20,11 +20,12 @@ type ComposeSubset struct {
 	Volumes  map[string]map[string]any `yaml:"volumes,omitempty"`
 }
 type composeService struct {
-	Environment map[string]string `yaml:"environment,omitempty"`
-	Readiness   string            `yaml:"x-korix-readiness,omitempty"`
-	Image       string            `yaml:"image,omitempty"`
-	Build       *BuildInput       `yaml:"build,omitempty"`
-	DependsOn   []string          `yaml:"depends_on,omitempty"`
+	ReadinessTCP bool              `yaml:"x-korix-readiness-tcp,omitempty"`
+	Environment  map[string]string `yaml:"environment,omitempty"`
+	Readiness    string            `yaml:"x-korix-readiness,omitempty"`
+	Image        string            `yaml:"image,omitempty"`
+	Build        *BuildInput       `yaml:"build,omitempty"`
+	DependsOn    []string          `yaml:"depends_on,omitempty"`
 	// Only explicit container ports, not caller-chosen host exposure.
 	Expose    []int     `yaml:"expose,omitempty"`
 	Volumes   []string  `yaml:"volumes,omitempty"`
@@ -112,6 +113,12 @@ func PrepareCompose(input []byte, p Policy, caps Capabilities) (ComposePlan, err
 	used := map[string]bool{}
 	for id, cs := range c.Services {
 		s := Service{Environment: cs.Environment, ID: id, Image: cs.Image, DependsOn: cs.DependsOn, State: "ephemeral", Resources: cs.Resources, ReadinessPath: cs.Readiness}
+		if cs.ReadinessTCP {
+			if cs.Readiness != "" {
+				return out, errors.New("choose HTTP or TCP readiness, not both")
+			}
+			s.ReadinessType = "tcp"
+		}
 		if len(cs.Expose) > 1 {
 			return out, fmt.Errorf("service %s: multiple ports need explicit endpoint mapping", id)
 		}
