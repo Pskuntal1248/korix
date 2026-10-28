@@ -728,6 +728,18 @@
           },
           "type": "object"
         },
+        "diagnosis": {
+          "additionalProperties": false,
+          "properties": {
+            "cause": {
+              "type": "string"
+            },
+            "component": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "incident": {
           "additionalProperties": false,
           "properties": {
