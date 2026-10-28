@@ -7,6 +7,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -68,6 +69,9 @@ func TestGraphSetupOrderAndEnforcedResources(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		calls = append(calls, strings.Join(args, " "))
@@ -128,6 +132,9 @@ func TestGraphRunnerIndependentRepairAndPreservedData(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		if args[0] == "port" {
@@ -203,6 +210,9 @@ func TestInternalNetworkUsesControlRelayNotAppPublishing(t *testing.T) {
 	calls := []string{}
 	b.Exec = func(ctx context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		line := strings.Join(args, " ")
@@ -265,6 +275,9 @@ func TestRecreationReadinessBarrierBeforePreservation(t *testing.T) {
 	recreates := 0
 	b.Exec = func(c context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		if args[0] == "port" {
@@ -341,6 +354,9 @@ func TestIndependentGraphServiceOracle(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		if args[0] == "port" {
@@ -394,6 +410,9 @@ func TestDataSeedBeforeAnyServiceAndRunOwnedNoCopy(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(ctx context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		line := strings.Join(args, " ")
@@ -457,6 +476,9 @@ func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
 			helperCalls := 0
 			b.Exec = func(_ context.Context, a ...string) (string, error) {
 				if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+					if a[3] == dockercli.InvariantFormat {
+						return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+					}
 					if mode == "identity-failed" {
 						return "", fmt.Errorf("unavailable")
 					}
@@ -514,6 +536,9 @@ func TestGraphProcessFaultAndRestartUseSameServiceStateAndPreserveVolumes(t *tes
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(_ context.Context, a ...string) (string, error) {
 		if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+			if a[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		events = append(events, strings.Join(a, " "))
@@ -558,6 +583,9 @@ func TestStoppedConfigGraphManifestationNotInfrastructureError(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(_ context.Context, a ...string) (string, error) {
 		if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+			if a[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		line := strings.Join(a, " ")
@@ -595,6 +623,9 @@ func TestDependencyStateRestartDoesNotTouchPrimaryOrVolumes(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(_ context.Context, a ...string) (string, error) {
 		if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+			if a[3] == dockercli.InvariantFormat {
+				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+			}
 			return "sha256:" + strings.Repeat("b", 64), nil
 		}
 		events = append(events, strings.Join(a, " "))
