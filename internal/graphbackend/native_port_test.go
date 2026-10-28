@@ -110,6 +110,12 @@ func TestNativePortSQLiteGraphWithFakeDocker(t *testing.T) {
 			return "127.0.0.1:" + apiPort, nil
 		case "inspect":
 			return fmt.Sprintf(`[{"State":{"Running":true},"Config":{"Env":[%q]}}]`, "RECORDS_MODE="+dbEnv), nil
+		case "restart", "start":
+			if a[len(a)-1] != "korix-app-run-native-dependency-db" {
+				return "", fmt.Errorf("wrong restart target")
+			}
+			stopDB()
+			dbProcess = startProcess("test/multiservice/tcp-db/app.py", dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv)
 		case "exec":
 			if a[1] != "korix-relay-run-native-dependency-db" || a[len(a)-2] != "db" || a[len(a)-1] != "8081" {
 				return "", fmt.Errorf("wrong fixed probe")
@@ -153,6 +159,7 @@ func TestNativePortSQLiteGraphWithFakeDocker(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		s.RestartProbe = []string{"db"}
 		s.App.Data.Seed.VerificationPolicy = ""
 		if mode == "new-record" || mode == "missing-original" {
 			s.App.Data.Seed.VerificationPolicy = "preserve-original"
@@ -264,7 +271,7 @@ func TestNativePortSQLiteGraphWithFakeDocker(t *testing.T) {
 			if e == nil || res.Passed || !res.Scored || res.Reason != "seeded_data_changed" || hits != 5 {
 				t.Fatalf("corrupt data false pass result=%+v err=%v", res, e)
 			}
-		} else if e != nil || !res.Passed || !res.Scored || hits != 5 || res.DataVerification == nil || !res.DataVerification.Passed || res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || res.Preservation == nil || !res.Preservation.Passed {
+		} else if e != nil || res.RestartProbe == nil || !res.RestartProbe.Verified || !res.RestartProbe.Passed || len(res.RestartProbe.Restarted) != 1 || !res.RestartProbe.BeforeVerdict.Passed || !res.Passed || !res.Scored || hits != 5 || res.DataVerification == nil || !res.DataVerification.Passed || res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || res.Preservation == nil || !res.Preservation.Passed {
 			t.Fatalf("repeat%d result=%+v err=%v hits=%d", repeat, res, e, hits)
 		}
 	}
