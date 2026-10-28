@@ -32,7 +32,7 @@ func verifyFaultSeededData(ctx context.Context, b Backend) (*dataseed.Verificati
 		if e != nil {
 			return nil, e
 		}
-		if one != nil && !one.Verified {
+		if one != nil && !one.Verified && one.FaultScope == nil {
 			return nil, errors.New("fault data not verified")
 		}
 		return one, nil
