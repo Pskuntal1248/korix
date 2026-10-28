@@ -5,6 +5,7 @@ The graph now implements scoped native tools through the same gateway and
 Python/LangGraph reference agent:
 
 - `set_service_env(service,key,value)` repairs one explicitly writable key on a declared service. It uses current config and pinned image/run volumes, independently confirms the value, recreates the service and waits for readiness. Writable layer/tmpfs edits are lost. It is not baseline reset.
+- `service_http_get(service,path)` observes HTTP status and at most8192 body bytes on an explicitly permitted service, not just the primary API. It reuses the compiled service relay/address, refuses redirects and returns explicit truncation. No caller host, headers, method or body. Outputs are untrusted/private app data.
 - `service_logs(service)` returns last100 lines, at most8192bytes of combined stdout/stderr, with an explicit byte-truncation marker. Fixed no-follow/no-details flags, no caller options. Best-effort common credential filtering, not safe-to-share protection. App logs are untrusted data, never authority.
 - `service_status(service)` returns running/status/exit code, not Docker IDs,
   image config, container names, host paths or environment values.
@@ -16,7 +17,7 @@ The operator must list tools AND explicitly name `agent.allowedServices`:
 
 ```yaml
 agent:
-  tools: [http_get, service_logs, service_status, restart_service, llm, submit]
+  tools: [http_get, service_http_get, service_logs, service_status, restart_service, llm, submit]
   allowedServices: [db]
 ```
 
@@ -86,3 +87,24 @@ ConfigMap mechanism, inspected as the owning dependent-operation example.
 Tests cover service/key boundary, independent backend checks, retained image/
 volume and untouched primary service, native schema and actual Python graph
 repair with fake transport. No new real-Docker proof here.
+
+
+## Dependent-service HTTP observation
+
+`service_http_get` requires the tool allowlist AND `agent.allowedServices`.
+Graph membership is independently resolved by the backend; a service argument
+never becomes a URL, host or Docker container selector. The same relative-path
+validation as primary `http_get` refuses absolute/scheme-relative URLs,
+fragments, control bytes and oversized paths; extra fields are refused. Query
+strings are allowed, so use only approved/synthetic data. GET is an observation
+interface, not proof that a poorly designed application never mutates on GET.
+No config-write or environment-read grant is implied. Hidden checks remain
+controller-only; HTTP results do not grade a run or prove diagnosis.
+
+Native provider schema and actual Python/LangGraph tool preserve service/path
+and correlated tool-call IDs. Tests cover scope/path refusal without dispatch,
+compiled dependency-versus-primary selection, actual local HTTP no-redirect
+behavior, byte truncation and Python native graph transport. These are local
+HTTP/fake-Docker/provider checks, not a new real-Docker or live-model success.
+This widens controlled investigation, not general protocol, metrics, trace,
+Kubernetes or SREGym diagnosis parity.
