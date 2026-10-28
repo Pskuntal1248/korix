@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/failure"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/plan"
@@ -54,15 +55,16 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
-	Scenario          string             `json:"scenario"`
-	Mode              string             `json:"mode"`
-	Passed            bool               `json:"passed"`
-	Scored            bool               `json:"scored"` // false when excluded (environment failure)
-	Class             failure.Class      `json:"class,omitempty"`
-	Reason            string             `json:"reason,omitempty"`
-	Verdict           *checks.Verdict    `json:"verdict,omitempty"`
-	RuntimeInvariants *RuntimeInvariants `json:"runtime_invariants,omitempty"`
-	Injections        []Injection        `json:"injections,omitempty"`
+	Scenario          string                 `json:"scenario"`
+	Mode              string                 `json:"mode"`
+	Passed            bool                   `json:"passed"`
+	Scored            bool                   `json:"scored"` // false when excluded (environment failure)
+	Class             failure.Class          `json:"class,omitempty"`
+	Reason            string                 `json:"reason,omitempty"`
+	Verdict           *checks.Verdict        `json:"verdict,omitempty"`
+	DataVerification  *dataseed.Verification `json:"data_verification,omitempty"`
+	RuntimeInvariants *RuntimeInvariants     `json:"runtime_invariants,omitempty"`
+	Injections        []Injection            `json:"injections,omitempty"`
 	// FaultManifested says whether any check failed after injection. In
 	// resilience mode false is a valid finding (the app absorbed the fault)
 	// only because every injection was confirmed Applied.
@@ -166,6 +168,13 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	if e := phase(ctx, l, plan.PhaseBaseline, baselineLimit(s), func(c context.Context) error {
 		if err := b.WaitHealthy(c, s); err != nil {
 			return failure.New(failure.Environment, "app_never_healthy", err)
+		}
+		data, e := verifySeededData(c, b)
+		if e != nil {
+			return failure.New(failure.Environment, "baseline_data_unverifiable", e)
+		}
+		if data != nil && !data.Passed {
+			return failure.New(failure.Environment, "baseline_data_mismatch", errors.New("seeded database did not match fixture"))
 		}
 		baselineInvariant, e := verifyRuntimeInvariants(c, b)
 		if e != nil {
@@ -308,6 +317,11 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// grade
 	var verdict checks.Verdict
 	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, func(c context.Context) error {
+		data, e := verifySeededData(c, b)
+		if e != nil {
+			return failure.New(failure.Environment, "data_verification_unavailable", e)
+		}
+		res.DataVerification = data
 		v, e := verifyRuntimeInvariants(c, b)
 		if e != nil {
 			return failure.New(failure.Environment, "runtime_invariants_unverifiable", e)
@@ -324,6 +338,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
 	}
 	res.Verdict = &verdict
+	if res.DataVerification != nil && !res.DataVerification.Passed {
+		return fail(failure.App, "seeded_data_changed", errors.New("direct database fixture preservation failed"))
+	}
 	if res.RuntimeInvariants != nil && !res.RuntimeInvariants.Passed {
 		return fail(failure.App, "runtime_invariant_violated", errors.New("selected runtime topology changed; no attribution to an actor"))
 	}
