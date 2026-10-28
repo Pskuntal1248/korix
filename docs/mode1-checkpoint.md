@@ -17,7 +17,7 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
 KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
 ```
 
-The local route runs formatting/vet/race/build, five actual Python graph unit tests,
+The local route runs formatting/vet/race/build, six actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
 Docker route additionally builds synthetic fixtures and runs five native CLI
@@ -35,7 +35,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | Apps | Explicit image/Dockerfile and controlled graph subset, HTTP readiness, resource policies | General own-app import; wider protocols/app catalog; Kubernetes runtime |
 | Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact-record oracle | PostgreSQL/MySQL, backups/journal/replica checks, acknowledged transaction workloads; direct SQLite oracle exact-seed only/WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes | Broad source-grounded catalog; network/resource/storage/source failures; app-specific faults |
-| Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs and explicitly service/key-scoped config repair | Source/file config edits/rebuild, metrics/traces, wider config/adapters, reversible action journal |
+| Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and explicitly service/key-scoped config repair | Source/file config edits/rebuild, metrics/traces, wider config/adapters, reversible action journal |
 | Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Independent diagnosis scoring, complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
 | Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, host-death crash recovery; filtering not universal secret stripping |
 
