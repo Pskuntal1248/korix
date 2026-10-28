@@ -108,3 +108,22 @@ behavior, byte truncation and Python native graph transport. These are local
 HTTP/fake-Docker/provider checks, not a new real-Docker or live-model success.
 This widens controlled investigation, not general protocol, metrics, trace,
 Kubernetes or SREGym diagnosis parity.
+
+
+## Readiness-breaking configuration faults
+
+Confirmed env injection does not demand functional readiness before the agent
+starts. The graph waits for post-recreation transport settling: any HTTP
+response, including failed readiness, or independently confirmed stopped state
+can complete that wait. A bounded no-response window can also be the intended
+fault; it proceeds only while the parent context is valid. The shared runner
+still requires the declared failing symptom and preserved data/topology before
+agent handoff. Unknown Docker state or parent cancellation remains unscored.
+No successful-recovery evidence is inferred from this wait. Agent repairs still
+require strict admitted readiness, and final hidden checks remain independent.
+
+This fixes the earlier requirement that a fault leave its own readiness healthy.
+It does not prove a response came from a semantically ready process, continuous
+availability or full root cause. Startup-gap, failed-readiness, stopped,
+unreachable, unknown-state and cancellation tests use local HTTP/fake Docker;
+new real-Docker execution remains unverified.
