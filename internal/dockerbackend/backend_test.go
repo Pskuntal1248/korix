@@ -45,6 +45,8 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 		return "", errFake
 	}
 	switch {
+	case len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect":
+		return "sha256:" + strings.Repeat("a", 64), nil
 	case args[0] == "port" && (f.portDies || f.portFails):
 		if f.portDies {
 			f.running = false
