@@ -176,3 +176,35 @@ func Execute(c context.Context, p Plan, base func() string, persist func(Event) 
 	}
 	return r, nil
 }
+
+// ValidateReceipts binds the immutable originally accepted work to each exact
+// declared request in order. A planned row is not an acknowledgment on its own.
+func ValidateReceipts(p Plan, r Report) error {
+	if !r.Verified || !r.Passed || r.Planned != p.Rows || r.Acknowledged != p.Rows || r.FixtureSHA256 != p.SHA256 || len(r.Events) != p.Rows*2 {
+		return errors.New("complete verified original acknowledgments required")
+	}
+	i := 0
+	for _, table := range p.Prepared.Fixture.Tables {
+		for _, row := range table.Rows {
+			body, _ := json.Marshal(struct {
+				Table string            `json:"table"`
+				Row   []json.RawMessage `json:"row"`
+			}{table.Name, row})
+			hash := fmt.Sprintf("%x", sha256.Sum256(body))
+			for offset, state := range []string{"intent", "acknowledged"} {
+				event := r.Events[i*2+offset]
+				if event.Sequence != i+1 || event.State != state || event.RequestSHA256 != hash {
+					return errors.New("original receipt binding mismatch")
+				}
+				if _, e := time.Parse(time.RFC3339Nano, event.Wall); e != nil {
+					return errors.New("receipt time invalid")
+				}
+			}
+			i++
+		}
+	}
+	if i != p.Rows {
+		return errors.New("receipt plan rows changed")
+	}
+	return nil
+}
