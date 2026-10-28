@@ -207,3 +207,15 @@ func TestDiagnosisNativeSchemaStrictAndSeparate(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteRestoreNativeSchemaCannotChooseFileOrSQL(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"restore_sqlite_backup"}}}
+	for _, args := range []string{`{"service":"db","sql":"anything"}`, `{"service":"db","archive":"/tmp/file"}`, `{"service":"../host"}`} {
+		if e := b.validCall(ToolCall{ID: "restore", Type: "function", Function: FunctionCall{Name: "restore_sqlite_backup", Arguments: args}}); e == nil {
+			t.Fatal("accepted", args)
+		}
+	}
+	if e := b.validCall(ToolCall{ID: "restore", Type: "function", Function: FunctionCall{Name: "restore_sqlite_backup", Arguments: `{"service":"db"}`}}); e != nil {
+		t.Fatal(e)
+	}
+}
