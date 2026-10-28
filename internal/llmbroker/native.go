@@ -58,7 +58,7 @@ func (b *Broker) nativeTools() []Tool {
 			props["key"] = map[string]any{"type": "string"}
 			props["value"] = map[string]any{"type": "string"}
 			required = []string{"key", "value"}
-		case "set_service_env":
+		case "set_service_config", "set_service_env":
 			desc = "Change only an explicitly writable key on a permitted graph service; recreates with current config, pinned image and run volumes. Value never echoed."
 			for _, k := range []string{"service", "key", "value"} {
 				props[k] = map[string]any{"type": "string"}
@@ -111,7 +111,7 @@ func (b *Broker) validCall(c ToolCall) error {
 		if len(a) != 2 || a["service"] == "" || len(a["service"]) > 63 || a["path"] == "" || len(a["path"]) > 2048 {
 			return errors.New("llmbroker: invalid service HTTP arguments")
 		}
-	} else if c.Function.Name == "set_service_env" {
+	} else if c.Function.Name == "set_service_config" || c.Function.Name == "set_service_env" {
 		if len(a) != 3 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
 			return errors.New("llmbroker: invalid service config arguments")
 		}
