@@ -20,6 +20,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
+	"github.com/Pskuntal1248/korix/internal/pglock"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
@@ -34,6 +35,12 @@ func TestNativePostgresAcknowledgedGraphWithFakeDocker(t *testing.T) {
 }
 func nativePostgresGraph(t *testing.T, source bool) { nativePostgresGraphACK(t, source, false) }
 func nativePostgresGraphACK(t *testing.T, source, ack bool) {
+	nativePostgresGraphAll(t, source, ack, false)
+}
+func TestNativePostgresLockGraphWithFakeDocker(t *testing.T) {
+	nativePostgresGraphAll(t, false, false, true)
+}
+func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -201,6 +208,14 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 		case "inspect":
 			return fmt.Sprintf(`[{"State":{"Running":true},"Config":{"Env":[%q]}}]`, "RECORDS_MODE="+apiEnv), nil
 		case "exec":
+			if a[1] == "-d" && lock {
+				cmd := exec.Command(filepath.Join(bin, "psql"), "-X", "-qAt", "-w", "-v", "ON_ERROR_STOP=1", "-h", sock, "-U", "postgres", "-d", "postgres", "-c", a[len(a)-1])
+				if e := cmd.Start(); e != nil {
+					return "", e
+				}
+				go cmd.Wait()
+				return "", nil
+			}
 			if a[1] == "korix-app-run-native-dependency-db" {
 				if len(a) != 16 || a[2] != "psql" || a[10] != "-U" || a[11] != "postgres" || a[14] != "-c" {
 					return "", fmt.Errorf("unbound PG command %v", a)
@@ -255,6 +270,9 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 	}
 	if ack {
 		modes = []string{"repair", "lost-accepted", "false-ack", "during-repair"}
+	}
+	if lock {
+		modes = []string{"repair", "no-repair", "wrong-target", "corrupt-data", "stable", "wrong-mount", "lost-receipt", "reacquired"}
 	}
 	for repeat, mode := range modes {
 		pgStop()
@@ -326,6 +344,33 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 			}
 			falseAck = mode == "false-ack"
 		}
+		if lock {
+			s.App.Source = nil
+			s.App.Data.Acknowledged = nil
+			seed, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-seed.json"))
+			var f map[string]any
+			json.Unmarshal(seed, &f)
+			tables := f["tables"].([]any)
+			other := map[string]any{}
+			original, _ := json.Marshal(tables[0])
+			json.Unmarshal(original, &other)
+			other["name"] = "unaffected"
+			f["tables"] = append(tables, other)
+			seed, _ = json.Marshal(f)
+			os.WriteFile(filepath.Join(root, "test/multiservice/postgres-seed.json"), seed, 0600)
+			s.Faults = []scenario.Fault{{ID: "db-lock", Type: scenario.FaultPostgresLock, Target: "db", Params: map[string]string{"table": "records"}, Expect: []string{"up"}}}
+			s.Agent.Tools = []string{"postgres_lock_status", "release_postgres_lock", "http_get", "llm", "submit"}
+			s.Agent.AllowedServices = []string{"db"}
+			s.Limits.Agent.Duration = 90 * time.Second
+			s.Limits.Grade.Duration = 30 * time.Second
+			s.Stability = &scenario.Stability{Samples: 3, Interval: scenario.Duration{Duration: time.Second}}
+			b.LockSink = func(ev pglock.Event) error {
+				if mode == "lost-receipt" && ev.State == "release_confirmed" {
+					return fmt.Errorf("disk unavailable")
+				}
+				return nil
+			}
+		}
 		apiEnv = ""
 		mountWrong = false
 		identityWrong = false
@@ -354,7 +399,18 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 					args[3] = `{"path":"app.py"}`
 				}
 			}
-			if mode == "no-repair" {
+			if lock {
+				names = []string{"postgres_lock_status", "release_postgres_lock", "http_get", "http_get", "submit"}
+				args = []string{`{"service":"db"}`, `{"service":"db"}`, `{"path":"/records"}`, `{"path":"/records"}`, `{}`}
+				if mode == "no-repair" || mode == "wrong-target" {
+					names[1] = "postgres_lock_status"
+					if mode == "wrong-target" {
+						names[1] = "release_postgres_lock"
+						args[1] = `{"service":"api"}`
+					}
+				}
+			}
+			if !lock && mode == "no-repair" {
 				names[2] = "http_get"
 				args[2] = `{"path":"/records"}`
 			}
@@ -440,6 +496,22 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 					return e
 				}
 			}
+			if lock && streamErr == nil && mode == "reacquired" {
+				contract := pglock.Contract{Run: b.RunID, Table: "records"}
+				sql, e := contract.HoldSQL(b.postgresPlan.Prepared)
+				if e != nil {
+					return e
+				}
+				if _, e = b.Exec(c, "exec", "-d", "korix-app-"+b.RunID+"-db", "psql", "-c", sql); e != nil {
+					return e
+				}
+				for i := 0; i < 100; i++ {
+					if _, e = contract.Inspect(c, b.postgresPlan.Prepared, sqlExec); e == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			if streamErr == nil && mode == "server-settings" {
 				if _, e := sqlExec(c, "ALTER SYSTEM SET synchronous_commit=off;"); e != nil {
 					return e
@@ -465,11 +537,25 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		res, e := runner.Run(ctx, s, b, agent, l)
 		cancel()
 		l.Close()
 		provider.Close()
+		if lock {
+			if mode == "repair" || mode == "stable" {
+				if e != nil || !res.Passed || !res.Scored || res.FaultDataVerification == nil || res.FaultDataVerification.Passed || res.FaultDataVerification.Verified || res.FaultDataVerification.FaultScope == nil || !res.FaultDataVerification.FaultScope.Passed || res.DataVerification == nil || !res.DataVerification.Passed || res.Stability == nil || !res.Stability.Passed {
+					t.Fatalf("lock repair %+v %v", res, e)
+				}
+			} else if mode == "wrong-mount" || mode == "lost-receipt" || mode == "reacquired" {
+				if e == nil || res.Passed || res.Scored {
+					t.Fatalf("uncertain lock %+v %v", res, e)
+				}
+			} else if e == nil || res.Passed || !res.Scored {
+				t.Fatalf("lock negative %s %+v %v", mode, res, e)
+			}
+			continue
+		}
 		if mode == "false-ack" {
 			if e == nil || res.Passed || res.Scored || hits != 0 {
 				t.Fatalf("false ACK accepted %+v %v", res, e)
