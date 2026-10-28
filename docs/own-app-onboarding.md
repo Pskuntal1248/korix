@@ -95,3 +95,22 @@ The same compiler is now available through an authenticated owner-local
 [discovery/register/start/history API workflow](own-app-api.md). It still needs
 explicit app-specific choices; it does not infer business correctness or turn
 arbitrary source into a runnable app. The CLI compiler remains effect-free.
+
+## Independent authored diagnosis through onboarding
+
+Graph profiles can now include `diagnosis: {component: db, cause:
+json-config-value-invalid}` and explicitly grant `submit_diagnosis` alongside
+repair tools. YAML and structured JSON preserve these controller-only labels
+through the same admission and scenario execution. The field is not copied into
+the agent task; authors must still avoid revealing answers in their own task.
+The exact cause vocabulary must be provided separately if an experiment needs
+it. Missing/wrong diagnosis fails combined scoring even when repair passes;
+correct diagnosis cannot excuse failed repair. Safe history/export includes only
+verified/submitted/passed/reason, not expected labels or raw diagnosis content.
+
+This is exact authored-label evaluation, not semantic diagnosis reasoning or
+an LLM judge. It requires the graph backend; single-container onboarding rejects
+it rather than accepting an unavailable submission adapter. The native Python
+HTTP/TCP/SQLite diagnosis suite now begins at the public onboarding CLI and
+covers wrong/missing diagnosis and correct-diagnosis/bad-repair outcomes. Docker
+and model responses remain simulated/scripted, with no new runtime/model proof.
