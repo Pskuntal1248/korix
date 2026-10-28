@@ -11,7 +11,7 @@ and `primary`. Primary HTTP port/readiness are taken from the declared Compose
 service, not guessed from a language manifest. It also requires the existing
 `agent` configuration, explicitly pinned `incident`, app-specific hidden
 `checks`, at least one unrelated `preserve` check and phase `limits`. Optional
-`config`, `data` and `restart` use the existing shared contracts. Unknown fields,
+`config`, `data` (including explicit SQLite retained archive recovery) and `restart` use the existing shared contracts. Unknown fields,
 aliases, multiple documents, unsupported Compose and missing/incompatible inputs
 fail before execution. There is no default model, provider, key, price or spend
 approval. Existing policies and tool/service/key grants remain required.
