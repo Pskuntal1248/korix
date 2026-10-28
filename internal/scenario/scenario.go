@@ -127,6 +127,7 @@ type Incident struct {
 type FaultType string
 
 const (
+	FaultConfigKeyMissing FaultType = "config_key_missing"
 	FaultCPUQuota         FaultType = "cpu_quota"
 	FaultNetworkIsolation FaultType = "network_isolation"
 	FaultNetworkBlock     FaultType = "network_block"
