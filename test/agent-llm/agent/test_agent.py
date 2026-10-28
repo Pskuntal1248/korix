@@ -135,5 +135,20 @@ class ReconnectGraphTests(unittest.TestCase):
         self.assertTrue(state["submitted"])
         self.assertEqual([x[0] for x in seen],["llm","reconnect_service","llm","submit"])
         self.assertEqual(seen[1][1],{"service":"db"})
+class CPUQuotaGraphTests(unittest.TestCase):
+    def test_native_scoped_cpu_restore(self):
+        seen=[]
+        def fake(name,args=None):
+            seen.append((name,args))
+            if name=="llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                return json.dumps({"role":"assistant","tool_calls":[{"id":str(n),"type":"function","function":{"name":"submit" if n else "restore_service_cpu","arguments":"{}" if n else json.dumps({"service":"db"})}}]})
+            return "restored" if name=="restore_service_cpu" else "submitted"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="restore permitted dependency attachment")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual([x[0] for x in seen],["llm","restore_service_cpu","llm","submit"])
+        self.assertEqual(seen[1][1],{"service":"db"})
 
 if __name__ == "__main__": unittest.main()
