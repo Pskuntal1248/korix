@@ -41,3 +41,7 @@ unsupported-fault rejection before output creation, missing service targets,
 unknown policies, generic-data refusal and relative-path regression. Existing
 shared-runner lifecycle/native-agent/6fresh-comparison tests run after refactor.
 These are automated proofs of contracts, not additional real Docker runs.
+
+The [onboarding compiler](own-app-onboarding.md) generates this same Scenario
+from explicit owned-app inputs and calls this admission, with no separate runtime
+support list or fixture fallback. It adds no execution or spending authority.
