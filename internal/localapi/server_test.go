@@ -117,3 +117,44 @@ func TestProviderPickerAuthFiltersAndNoSecretInput(t *testing.T) {
 		t.Fatal("selection bypassed grant", w.Code)
 	}
 }
+
+func TestFaultWorkCheckpointHistorySurvivesStoreReopenWithoutPrivateContent(t *testing.T) {
+	root := t.TempDir()
+	store, e := runstore.Open(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	svc, e := execution.New(store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := &Server{Service: svc, Token: "test-token", Host: "127.0.0.1:8080", Experiments: []Experiment{{ID: "test", Available: true}}, Execute: map[string]execution.Execute{"test": func(context.Context, string, string, execution.Emit) (json.RawMessage, error) {
+		return json.RawMessage(privateCheckpointResult), nil
+	}}}
+	w := req(s, "POST", "/v1/runs", `{"experiment_id":"test"}`, "Bearer test-token", "")
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var r runstore.Record
+	json.Unmarshal(w.Body.Bytes(), &r)
+	svc.Wait(context.Background())
+	if e = store.Close(); e != nil {
+		t.Fatal(e)
+	}
+	store, e = runstore.Open(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer store.Close()
+	s.Service, e = execution.New(store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, path := range []string{"/v1/runs", "/v1/runs/" + r.ID, "/v1/runs/" + r.ID + "/result"} {
+		w = req(s, "GET", path, "", "Bearer test-token", "")
+		b := w.Body.String()
+		if w.Code != 200 || (path != "/v1/runs" && (!strings.Contains(b, `"fault_work_checkpoint"`) || !strings.Contains(b, `"infrastructure_errors":1`))) || strings.Contains(b, "PRIVATE") || strings.Contains(b, "SECRET") {
+			t.Fatal(path, w.Code, b)
+		}
+	}
+}
