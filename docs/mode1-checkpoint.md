@@ -31,13 +31,13 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 
 | Capability | Implemented and automated | Remaining |
 | --- | --- | --- |
-| Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup; controller phase-boundary cancellation/deadline enforcement | New data/dependency/history/topology paths lack real Docker success here; crash/host death recovery incomplete |
+| Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup; controller phase-boundary cancellation/deadline enforcement | New data/dependency/history/topology paths lack real Docker success here; full host-death/concurrent-daemon recovery incomplete |
 | Apps | Explicit image/Dockerfile and controlled graph subset with bounded explicit non-secret initial env, HTTP primary/TCP dependency readiness, resource policies | General own-app import; wider protocol/business/data adapters and app catalog; Kubernetes runtime |
-| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | PostgreSQL/MySQL, general backup/journal replay/replicas, concurrent or fault-time transaction workloads; acknowledged synthetic pre-fault rows now independently checked, not general transactions; WAL limitations |
+| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | PostgreSQL/MySQL, general backup/journal replay/replicas, concurrent/general transaction workloads; bounded synthetic pre-fault or opt-in fault-time rows independently checked, not general transactions; WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes, dependent-operation config and declared dependency network isolation/CPU quota reduction | Broad source-grounded catalog; directional network policies/memory/disk/storage/source failures; app-specific faults |
 | Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and explicitly service/key-scoped config repair | Arbitrary source/file edits and rebuild, metrics/traces, wider config/adapters, reversible action journal; only declared flat JSON config edits supported |
 | Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Semantic/evidence-based diagnosis scoring; exact authored-label verdict implemented separately from repair; opt-in restart/regrade and accepted synthetic row preservation, not general transaction durability; complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
-| Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, host-death crash recovery; filtering not universal secret stripping |
+| Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, full host-death/concurrent-daemon crash recovery; filtering not universal secret stripping |
 
 SREGym source guide: [reference mechanisms and gaps](core-reference-map.md).
 Inspected 53c03e and fetched newer e382324; consulted data-owning files are
@@ -160,3 +160,10 @@ default. Fault-time writes reject snapshot recovery combinations. Native local
 HTTP/TCP/SQLite tests start from the public onboarding compiler and cover repair,
 missing accepted rows and uncertain effects. This is sequential traffic, not a
 concurrent workload; Docker/provider decisions remain simulated in these tests.
+
+Fault-time accepted-work results now retain their own post-write/pre-agent
+checkpoint, including independent functional/preservation/data/runtime evidence.
+Controller negatives ensure writes cannot clear the intended symptom or break
+unrelated constraints and then reach an agent. A checkpoint failure is unscored,
+not an agent repair failure. Native local success reopens the serialized result;
+this adds no real Docker/model evidence.
