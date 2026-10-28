@@ -80,6 +80,16 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			out["fault_work_checkpoint"] = summary
 		}
 	}
+	if b := source["service_liveness"]; len(b) > 0 && string(b) != "null" {
+		var v struct {
+			Verified        bool `json:"verified"`
+			Passed          bool `json:"passed"`
+			ServicesChecked int  `json:"services_checked"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.ServicesChecked >= 0 && v.ServicesChecked <= 4 {
+			out["service_liveness"], _ = json.Marshal(v)
+		}
+	}
 	if b := source["restart_probe"]; len(b) > 0 {
 		var v struct {
 			Verified  bool              `json:"verified"`
