@@ -89,3 +89,9 @@ functional/preservation checks and durable history reopen. Their local HTTP
 server supplies a deliberately unaffected path for preservation; this is not a
 real container process-crash survival claim. Docker/backend and provider decisions
 remain simulated. Real-Docker validation and general code-first import are open.
+
+
+The same compiler is now available through an authenticated owner-local
+[discovery/register/start/history API workflow](own-app-api.md). It still needs
+explicit app-specific choices; it does not infer business correctness or turn
+arbitrary source into a runnable app. The CLI compiler remains effect-free.
