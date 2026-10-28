@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/jsonoracle"
 	"net/url"
 	"path"
@@ -121,7 +122,7 @@ var requiredParams = map[FaultType][]string{
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 var allowedTools = map[string]bool{
-	"shell": true, "read_file": true, "write_file": true,
+	"submit_diagnosis": true, "shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
 	"set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
@@ -153,6 +154,20 @@ func (s *Scenario) Validate() error {
 	}
 	if len(s.RestartProbe) > 0 && s.Mode == ModeResilience {
 		add("restartProbe", "requires an agent repair mode")
+	}
+	if s.Diagnosis != nil {
+		if diagnosis.Valid(s.Diagnosis.Component, s.Diagnosis.Cause) != nil {
+			add("diagnosis", "bounded exact component/cause labels required")
+		}
+		found := false
+		if s.Agent != nil {
+			for _, tool := range s.Agent.Tools {
+				found = found || tool == "submit_diagnosis"
+			}
+		}
+		if s.Mode == ModeResilience || !found {
+			add("diagnosis", "requires agent submit_diagnosis tool")
+		}
 	}
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
 		add("app.data.acknowledged", "requires explicit graph seed")
