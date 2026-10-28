@@ -81,3 +81,5 @@ observations, not failures of final repair. This does not guarantee continuous
 availability during rebuild or implement a Kubernetes rolling rollout. These
 remain actual local Python process/native-tool tests with simulated Docker and
 scripted provider decisions, not real deployment or model-quality evidence.
+
+The confirmed [source preparation route](source-preparation.md#source-repair-from-the-confirmed-snapshot) can now supply a generated Dockerfile plus separately pinned private fixture inputs to this same repair contract. Fixtures are not app COPY inputs or agent-editable source. This does not infer setup or relax build trust.
