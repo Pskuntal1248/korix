@@ -71,3 +71,39 @@ private `runtime-recovery.jsonl` evidence. It never synthesizes missing phase
 endings or rewrites the original result/API cleanup status. Data is retained
 unless explicitly selected for deletion. Actual killed-process lock/reopen tests
 use simulated Docker, not new live-runtime success.
+
+## Correlated value-free action timeline
+
+New gateway action rows include a monotonic call sequence. The started row is
+persisted before dispatch, and the ended row keeps the same sequence. This also
+covers calls refused by policy, without retaining denied arguments. Private
+trace sequences use that same call sequence, but private trace bodies remain
+outside browser history. Sequence allocation plus start persistence is serialized;
+concurrent requests cannot reorder the recorded starts.
+
+After a run stops, authenticated `GET /v1/runs/{id}/actions` reopens only the
+bounded regular `tool-actions.jsonl`, not the private trajectory. It returns
+allowlisted tool names, sequence, start/end time, HTTP status, output byte count
+and explicit completed/uncertain counts. A completed call means the controller
+recorded a response boundary. It is not proof a mutation succeeded, the agent
+received the reply, or independent grading passed. A 502 may follow a partial
+effect. An unmatched start remains uncertain, with no retry or resume.
+
+Active runs receive 409 rather than a potentially half-written timeline.
+Missing journals are explicitly unavailable, not zero actions. Legacy rows
+without sequences remain uncorrelated: no guessed start/end pairing or
+completeness is reported. Invalid ordering, orphan/duplicate completions,
+mismatched tools, bad times/status/counts, truncated JSON and symlinks fail.
+The journal is bounded to 4MiB/10000 rows. Arguments, output text, target names,
+raw errors and model contents are omitted by construction, not by trying to
+scrub private strings. Unknown tool names become `unknown`.
+
+Terminal JSON history exports include the same timeline and uncertainty. Active
+exports remain point-in-time summaries without it. A corrupt action journal
+prevents a terminal export instead of silently claiming complete evidence.
+Existing pre-sequence history still reopens with an explicit legacy limitation.
+Actual killed-writer and service-reopen tests preserve an unmatched started
+mutation as uncertain and interrupted cleanup as unknown. Joined actual local
+PostgreSQL/app/Python authenticated pass/fail/cancel/reopen tests exercise the
+route and export. Docker/model choices remain simulated; this is not complete
+raw history, tamper-proof evidence or action recovery.
