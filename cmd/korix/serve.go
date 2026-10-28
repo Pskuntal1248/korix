@@ -184,6 +184,7 @@ func serveCmd(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, e)
 		return 3
 	}
+	svc.InspectRuntime = inspectAPIRuntime
 	token := make([]byte, 32)
 	if _, e = rand.Read(token); e != nil {
 		fmt.Fprintln(errw, e)
