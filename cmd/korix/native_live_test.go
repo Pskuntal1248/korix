@@ -50,8 +50,12 @@ func TestLiveNativeNetworkIsolationCLI(t *testing.T) {
 func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, false, false, true)
 }
+func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, true)
+}
 func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, config, nativePort, isolation bool, cpuMode ...bool) {
-	cpu := len(cpuMode) == 1 && cpuMode[0]
+	cpu := len(cpuMode) >= 1 && cpuMode[0]
+	composite := len(cpuMode) == 2 && cpuMode[1]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
 	}
@@ -175,6 +179,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if cpu {
 		fixture = "test/multiservice/cpu-quota-scenario.yaml"
+	}
+	if composite {
+		fixture = "test/multiservice/composite-scenario.yaml"
 	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
