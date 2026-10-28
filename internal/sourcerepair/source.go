@@ -17,6 +17,7 @@ import (
 )
 
 type Config struct {
+	Service  string   `yaml:"service,omitempty" json:"service,omitempty"`
 	Inputs   []string `yaml:"inputs" json:"inputs"`
 	Editable []string `yaml:"editable" json:"editable"`
 }
