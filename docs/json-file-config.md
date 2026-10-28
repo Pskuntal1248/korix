@@ -66,3 +66,24 @@ SREGym `configmap_drift.py` at 53c03e673fbddc97cd285755f9b37957f9ae6d94.
 It changes a value in declared flat JSON, not a Kubernetes ConfigMap key
 deletion, HotelReservation reproduction, root-cause score or new postmortem
 implementation. Hidden fault key/value are not copied into the agent task.
+
+## Missing-key drift
+
+`config_key_missing` removes one explicitly declared non-secret JSON key and
+confirms its absence. Only `params: {key: NAME}` is admitted; no caller path,
+file deletion, arbitrary JSON patch or extra parameter is accepted. An already
+missing key is not a successful injection. The controller records the exact
+missing key as a fault-only projection exception. Missing unrelated keys or
+extra/malformed fields still fail closed. Native `set_service_config` can put
+back only an original declared and granted key, preserving other present keys.
+Final grading requires the complete original declared projection.
+
+`missing-config-scenario.yaml` joins this fault to real local HTTP/TCP/SQLite
+accepted writes, diagnosis, native repair and restart. Missing/wrong repair,
+wrong/missing diagnosis, missing unrelated config keys, false acknowledgment
+and original/accepted data loss are negative cases. Docker lifecycle/volume/
+image replies and model responses remain fake; the real-Docker CLI gate only
+compiles here. The consulted SREGym `configmap_drift.py` and
+`missing_cm_key_mitigation.py` remove and grade required configuration keys.
+Korix implements that bounded causal shape in its own JSON volume, not their
+Kubernetes ConfigMap, HotelReservation application or full oracle/workload.
