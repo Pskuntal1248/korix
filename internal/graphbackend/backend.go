@@ -136,6 +136,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if !dockercli.ValidRunID(b.RunID) || s.App.Compose == nil {
 		return errors.New("graph runtime requires valid run and Compose app")
 	}
+	if e := scenario.RuntimeFaultCombinations(s.Faults); e != nil {
+		return e
+	}
 	if s.Agent != nil && s.Agent.Build != nil && !b.Policy.TrustedLocalBuild {
 		return errors.New("agent build requires explicit local-build trust")
 	}
