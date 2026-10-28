@@ -97,7 +97,13 @@ def restore_service_cpu(service: str) -> str:
     return call("restore_service_cpu", {"service": service})
 
 
-TOOLS = [restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
+@tool
+def set_service_config(service: str, key: str, value: str) -> str:
+    """Update only a declared non-secret JSON config key in a run-owned volume."""
+    return call("set_service_config", {"service": service, "key": key, "value": value})
+
+
+TOOLS = [set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
