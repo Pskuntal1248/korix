@@ -42,6 +42,15 @@ func (b *Backend) verifyConfigProjection(c context.Context, fault bool) error {
 		return e
 	}
 	for key, want := range b.configPlan.Config.Values {
+		if fault && b.configMissing[key] {
+			if _, exists := values[key]; exists {
+				return errConfigChanged
+			}
+			continue
+		}
+		if _, exists := values[key]; !exists {
+			return errConfigChanged
+		}
 		if fault {
 			if injected, ok := b.configFaultValues[key]; ok {
 				want = injected
