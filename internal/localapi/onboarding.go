@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/execution"
 	"github.com/Pskuntal1248/korix/internal/onboarding"
+	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"io"
 	"net/http"
 	"strings"
@@ -17,9 +18,11 @@ type Project struct {
 	Name string `json:"name"`
 }
 type OnboardRequest struct {
-	ProjectID   string          `json:"project_id"`
-	ProfileYAML string          `json:"profile_yaml,omitempty"`
-	Profile     json.RawMessage `json:"profile,omitempty"`
+	Source        *sourceprep.Spec `json:"source,omitempty"`
+	ConfirmSource string           `json:"confirm_source_digest,omitempty"`
+	ProjectID     string           `json:"project_id"`
+	ProfileYAML   string           `json:"profile_yaml,omitempty"`
+	Profile       json.RawMessage  `json:"profile,omitempty"`
 }
 type Registration struct {
 	Experiment Experiment `json:"experiment"`
@@ -28,9 +31,10 @@ type Registration struct {
 	Missing    []string   `json:"missing_evidence"`
 }
 type Onboarding struct {
-	Projects []Project
-	Discover func(context.Context, string) (any, error)
-	Register func(context.Context, OnboardRequest) (Registration, execution.Execute, error)
+	PrepareSource func(context.Context, string, sourceprep.Spec) (sourceprep.Plan, error)
+	Projects      []Project
+	Discover      func(context.Context, string) (any, error)
+	Register      func(context.Context, OnboardRequest) (Registration, execution.Execute, error)
 }
 
 func (s *Server) onboardRoute(w http.ResponseWriter, r *http.Request) bool {
@@ -57,6 +61,30 @@ func (s *Server) onboardRoute(w http.ResponseWriter, r *http.Request) bool {
 			fail(w, 422, "discovery_rejected", "project unavailable or discovery incomplete; inspect local operator configuration")
 		} else {
 			write(w, 200, v)
+		}
+		return true
+	}
+	if r.URL.Path == "/v1/source-plan" && r.Method == "POST" {
+		if s.Onboarding == nil || s.Onboarding.PrepareSource == nil {
+			fail(w, 422, "source_preparation_unavailable", "source preparation not configured")
+			return true
+		}
+		var input struct {
+			ProjectID string          `json:"project_id"`
+			Source    sourceprep.Spec `json:"source"`
+		}
+		d := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+		d.DisallowUnknownFields()
+		var extra any
+		if d.Decode(&input) != nil || d.Decode(&extra) != io.EOF {
+			fail(w, 400, "invalid_source_plan", "one explicit source spec required")
+			return true
+		}
+		p, e := s.Onboarding.PrepareSource(r.Context(), input.ProjectID, input.Source)
+		if e != nil {
+			fail(w, 422, "source_plan_rejected", "source spec requires explicit base image, selected safe files, literal argv and container agent files")
+		} else {
+			write(w, 200, p)
 		}
 		return true
 	}
