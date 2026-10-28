@@ -207,7 +207,12 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		if e != nil {
 			return localapi.Registration{}, nil, e
 		}
-		profile, e := onboarding.Parse(strings.NewReader(in.ProfileYAML))
+		var profile onboarding.Profile
+		if len(in.Profile) > 0 {
+			profile, e = onboarding.ParseJSON(in.Profile)
+		} else {
+			profile, e = onboarding.Parse(strings.NewReader(in.ProfileYAML))
+		}
 		if e != nil {
 			return localapi.Registration{}, nil, e
 		}
@@ -220,7 +225,11 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			return localapi.Registration{}, nil, e
 		}
 		sum := sha256.Sum256(plan)
-		binding := ownedBinding{ProjectID: in.ProjectID, Profile: in.ProfileYAML, ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
+		canonical, e := yaml.Marshal(profile)
+		if e != nil {
+			return localapi.Registration{}, nil, e
+		}
+		binding := ownedBinding{ProjectID: in.ProjectID, Profile: string(canonical), ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
 		exp, fn, e := compile(binding)
 		if e != nil {
 			return localapi.Registration{}, nil, e
