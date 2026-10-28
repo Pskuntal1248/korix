@@ -49,9 +49,10 @@ type Scenario struct {
 	Checks    []Check    `yaml:"checks"`
 	// Preserve names hidden HTTP checks that must continue to pass after the
 	// fault and at grading. These cannot be the incident's intended symptom.
-	Preserve []string  `yaml:"preserve,omitempty"`
-	Workload *Workload `yaml:"workload,omitempty"`
-	Limits   Limits    `yaml:"limits"`
+	Preserve     []string  `yaml:"preserve,omitempty"`
+	RestartProbe []string  `yaml:"restartProbe,omitempty"`
+	Workload     *Workload `yaml:"workload,omitempty"`
+	Limits       Limits    `yaml:"limits"`
 }
 
 type Metadata struct {
