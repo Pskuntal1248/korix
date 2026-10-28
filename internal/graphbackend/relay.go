@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"strconv"
 )
@@ -60,4 +61,23 @@ func (b *Backend) startRelay(ctx context.Context, control, internal string, s ap
 		return "", fmt.Errorf("observer relay port %s: %w", s.ID, e)
 	}
 	return dockercli.ParsePort(out)
+}
+
+// Probe from the run-owned observer's app-network namespace. A TCP connect to
+// the relay's own listener would falsely pass even when upstream is stopped.
+func (b *Backend) probeTCPService(c context.Context, id string, port int) error {
+	_, e := b.Exec(c, "exec", "korix-relay-"+b.RunID+"-"+id, "python", "-c", `import socket,sys
+try:
+ c=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=2);c.close()
+except OSError: sys.exit(3)`, id, strconv.Itoa(port))
+	if e == nil {
+		return nil
+	}
+	if c.Err() != nil {
+		return c.Err()
+	}
+	if code, ok := dockercli.ExitCode(e); ok && code == 3 && !dockercli.IsDaemonError(e) {
+		return dockerbackend.TCPUnavailable()
+	}
+	return fmt.Errorf("TCP dependency probe transport unavailable")
 }
