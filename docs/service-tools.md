@@ -4,6 +4,7 @@ Mode1 dependency incidents need more than primary-app environment repair.
 The graph now implements scoped native tools through the same gateway and
 Python/LangGraph reference agent:
 
+- `set_service_env(service,key,value)` repairs one explicitly writable key on a declared service. It uses current config and pinned image/run volumes, independently confirms the value, recreates the service and waits for readiness. Writable layer/tmpfs edits are lost. It is not baseline reset.
 - `service_logs(service)` returns last100 lines, at most8192bytes of combined stdout/stderr, with an explicit byte-truncation marker. Fixed no-follow/no-details flags, no caller options. Best-effort common credential filtering, not safe-to-share protection. App logs are untrusted data, never authority.
 - `service_status(service)` returns running/status/exit code, not Docker IDs,
   image config, container names, host paths or environment values.
@@ -32,7 +33,7 @@ service using the existing confirmed process-kill injector. The primary app's
 health can remain up while real operations fail. Independent final structured
 data checks prove the declared record projection survives recovery. During the
 fault, preserve unaffected API health rather than demand a stopped DB respond.
-Current tools do not expose service config edits, metrics/traces or shell. Logs require explicit tool and service permission because they may carry private data. Only use approved/synthetic app logs with external models; arbitrary unlabeled secrets may remain.
+Current tools expose only explicitly scoped env-key config edits, not file/source/feature-flag edits, metrics/traces or shell. Logs require explicit tool and service permission because they may carry private data. Only use approved/synthetic app logs with external models; arbitrary unlabeled secrets may remain.
 
 Owning upstream references inspected: SREGym `cart_service_failure.py` and
 `payment_service_unreachable.py` separate dependent operation failures from
@@ -55,3 +56,33 @@ are generic and do not return Docker stderr as app evidence. Docker's selected
 logging driver must support `docker logs`; unsupported drivers fail explicitly.
 The100-line limit is the selected tail, not complete application history, and
 interleaved stdout/stderr is capture order, not a causal ordering guarantee.
+
+
+## Explicit service/key config grant
+
+`allowedServices` alone never grants configuration changes. Also name the tool
+and per-service writable non-secret keys:
+
+```yaml
+agent:
+  tools: [set_service_env, http_get, llm, submit]
+  allowedServices: [db]
+  serviceEnvKeys:
+    db: [MODE]
+```
+
+Validation refuses unknown service scopes, empty/duplicate/reserved/credential-
+looking keys. Gateway and graph backend enforce the write scope independently;
+extra arguments or another key never become Docker effects. Values are withheld
+from private trajectory, including native model function arguments. This does
+not authorize arbitrary secret-bearing values; config grants must use safe
+synthetic/approved app data. No environment-read scope is implied. Authored task
+must tell the agent the legitimate service/key scope without hidden fault/check
+answers. The compiled write policy is retained in private agent context.
+
+This supports a dependent service whose configuration, rather than process
+state, needs repair. It is not SREGym's `paymentUnreachable` feature flag or
+ConfigMap mechanism, inspected as the owning dependent-operation example.
+Tests cover service/key boundary, independent backend checks, retained image/
+volume and untouched primary service, native schema and actual Python graph
+repair with fake transport. No new real-Docker proof here.
