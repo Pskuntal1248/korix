@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -20,6 +21,9 @@ import (
 )
 
 type Backend struct {
+	configFaultValues   map[string]string
+	configPlan          *configfile.Plan
+	configKeys          map[string]bool
 	cpuFault            map[string]int64
 	originalCPU         map[string]int64
 	isolated            map[string]bool
@@ -159,6 +163,18 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if f.Type == scenario.FaultNetworkIsolation && (f.Target == s.App.Compose.Service || len(f.Params) != 0) {
 			return errors.New("isolation requires nonprimary target and no params")
 		}
+		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "file" {
+			if s.App.Config == nil || s.App.Config.Service != f.Target || f.Params["file"] != "declared-json" {
+				return errors.New("file fault outside declared JSON config")
+			}
+			if application.ValidateEnvironment(map[string]string{f.Params["key"]: f.Params["value"]}) != nil {
+				return errors.New("file fault key/value outside scope")
+			}
+			if _, ok := s.App.Config.Values[f.Params["key"]]; !ok {
+				return errors.New("file key undeclared")
+			}
+			continue
+		}
 		if f.Type != scenario.FaultCPUQuota && f.Type != scenario.FaultNetworkIsolation && f.Type != scenario.FaultProcessKill && (f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env") {
 			return errors.New("graph supports declared config-env and process-kill faults")
 		}
@@ -199,6 +215,35 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			b.serviceEnvKeys[id] = map[string]bool{}
 			for _, key := range keys {
 				b.serviceEnvKeys[id][key] = true
+			}
+		}
+	}
+	var configPlan *configfile.Plan
+	if s.App.Config != nil {
+		p, e := configfile.Prepare(*s.App.Config, plan)
+		if e != nil {
+			return e
+		}
+		if dataPlan != nil && dataPlan.Config.Volume == p.Config.Volume {
+			return errors.New("separate config/data volumes required")
+		}
+		configPlan = &p
+	}
+	b.configKeys = map[string]bool{}
+	if s.Agent != nil {
+		for service, keys := range s.Agent.ServiceConfigKeys {
+			allowed := false
+			for _, id := range s.Agent.AllowedServices {
+				allowed = allowed || id == service
+			}
+			if !allowed || configPlan == nil || service != configPlan.Config.Service {
+				return errors.New("config grant outside declaration")
+			}
+			for _, key := range keys {
+				if _, ok := configPlan.Config.Values[key]; !ok {
+					return errors.New("config key undeclared")
+				}
+				b.configKeys[key] = true
 			}
 		}
 	}
@@ -247,6 +292,13 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		evidence, e := b.seedData(ctx, *dataPlan)
 		b.DataEvidence = &evidence
 		if e != nil {
+			return e
+		}
+	}
+	b.configPlan = configPlan
+	b.configFaultValues = map[string]string{}
+	if configPlan != nil {
+		if _, e := b.configOperation(ctx, "seed", "", ""); e != nil {
 			return e
 		}
 	}
@@ -312,6 +364,40 @@ func (b *Backend) WaitHealthy(c context.Context, s *scenario.Scenario) error {
 	return b.primary.WaitHealthy(c, s)
 }
 func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection, error) {
+	if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "file" {
+		v := runner.Injection{FaultID: f.ID}
+		if b.configPlan == nil || f.Target != b.configPlan.Config.Service || f.Params["file"] != "declared-json" {
+			return v, errors.New("file fault outside declaration")
+		}
+		key, value := f.Params["key"], f.Params["value"]
+		original, exists := b.configPlan.Config.Values[key]
+		_, alreadyInjected := b.configFaultValues[key]
+		if !exists || original == value || alreadyInjected {
+			return v, errors.New("file fault must change declared key once")
+		}
+		before, e := b.configOperation(c, "read", "", "")
+		if e != nil {
+			return v, e
+		}
+		for k, want := range b.configPlan.Config.Values {
+			if injected, ok := b.configFaultValues[k]; ok {
+				want = injected
+			}
+			if before[k] != want {
+				return v, errors.New("pre-injection JSON config mismatch")
+			}
+		}
+		values, e := b.configOperation(c, "set", key, value)
+		if e != nil {
+			return v, e
+		}
+		v.Applied = values[key] == value
+		if v.Applied {
+			b.configFaultValues[key] = value
+		}
+		v.Evidence = "declared JSON config key matches injected value; value withheld"
+		return v, nil
+	}
 	if f.Type == scenario.FaultCPUQuota {
 		return b.injectCPU(c, f)
 	}
