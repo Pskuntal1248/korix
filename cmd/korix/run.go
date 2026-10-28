@@ -177,6 +177,20 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			return 3
 		}
 	}
+	if admitted.Config != nil || admitted.Acknowledged != nil {
+		raw, e := json.MarshalIndent(struct {
+			APIVersion   string `json:"api_version"`
+			Config       any    `json:"config,omitempty"`
+			Acknowledged any    `json:"acknowledged,omitempty"`
+		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Acknowledged}, "", "  ")
+		if e == nil {
+			e = durableEvidence(filepath.Join(dir, "run-contract.json"), append(raw, '\n'))
+		}
+		if e != nil {
+			fmt.Fprintln(errw, "cannot persist explicit run contract")
+			return 3
+		}
+	}
 	res, runErr := runner.Run(ctx, s, be, ag, l)
 	if source, ok := be.(interface {
 		RuntimeImages() []dockercli.ImageIdentity
