@@ -184,6 +184,7 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 	}
 
 	helperDrift := ""
+	runtimeDrift := ""
 	originalExec := b.Exec
 	b.Exec = func(c context.Context, a ...string) (string, error) {
 		if len(a) > 0 && a[0] == "run" {
@@ -198,6 +199,13 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				}
 			}
 		}
+		if runtimeDrift != "" && len(a) > 3 && a[0] == "container" && a[3] == dockercli.InvariantFormat {
+			out, e := originalExec(c, a...)
+			if runtimeDrift == "runtime-unavailable-after-action" {
+				return "not-json", nil
+			}
+			return strings.Replace(out, `"memory":1`, `"memory":2`, 1), e
+		}
 		if helperDrift != "" && len(a) == 5 && a[0] == "container" && a[1] == "inspect" && a[3] == "{{.Image}}" && strings.HasPrefix(a[4], "korix-config-") {
 			if helperDrift == "helper-image-missing" {
 				return "", errors.New("injected identity failure")
@@ -207,12 +215,13 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		return originalExec(c, a...)
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
+	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "transient-runtime-drift", "runtime-unavailable-after-action", "transient-config-drift", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
 		}
 		helperDrift = ""
+		runtimeDrift = ""
 		s.App.Data.Acknowledged.Timing = ""
 		if strings.HasPrefix(mode, "fault-time-") {
 			s.App.Data.Acknowledged.Timing = "after-fault"
@@ -258,6 +267,22 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&req) != nil {
 				t.Error("decode")
 				return
+			}
+			if hits == 2 && (mode == "transient-runtime-drift" || mode == "runtime-unavailable-after-action") {
+				runtimeDrift = mode
+			}
+			if hits == 2 && mode == "transient-config-drift" {
+				if e := os.WriteFile(configPath, []byte(`{"RECORDS_MODE":"broken","FEATURE_MODE":"changed"}`), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if hits == 3 && mode == "transient-config-drift" {
+				if e := os.WriteFile(configPath, []byte(`{"RECORDS_MODE":"ok","FEATURE_MODE":"stable"}`), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if hits == 3 {
+				runtimeDrift = ""
 			}
 			names := []string{"http_get", "service_status", "set_service_config", "http_get", "submit"}
 			args := []string{`{"path":"/records"}`, `{"service":"db"}`, `{"service":"db","key":"RECORDS_MODE","value":"ok"}`, `{"path":"/records"}`, `{}`}
@@ -402,7 +427,17 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("checkpoint roundtrip", err)
 			}
 		}
-		if mode == "helper-image-drift" || mode == "helper-image-missing" {
+		if mode == "transient-runtime-drift" || mode == "runtime-unavailable-after-action" || mode == "transient-config-drift" {
+			reason := "action_constraint_violated"
+			scored := true
+			if mode == "runtime-unavailable-after-action" {
+				reason = "action_constraints_unverified"
+				scored = false
+			}
+			if e == nil || res.Passed || res.Scored != scored || res.Reason != reason || b.ActionConstraintError() == nil || hits < 3 {
+				t.Fatal(mode, res, e, hits)
+			}
+		} else if mode == "helper-image-drift" || mode == "helper-image-missing" {
 			if e == nil || res.Scored || res.Passed || res.Reason != "helper_image_evidence_unavailable" || b.EvidenceError() == nil || hits != 5 {
 				t.Fatal("helper drift passed", res, e, hits)
 			}
@@ -420,7 +455,7 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 			}
 		} else if mode == "no-repair" || mode == "wrong-repair" {
 			if res.DataVerification == nil || !res.DataVerification.Passed {
-				t.Fatal("failed operation lost data evidence")
+				t.Fatal("failed operation lost data evidence", mode, res, e)
 			}
 			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" || hits != 5 {
 				t.Fatalf("no-repair false pass result=%+v err=%v", res, e)
