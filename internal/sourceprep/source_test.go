@@ -77,3 +77,42 @@ func TestSourcePlanRejectsUnsafeOrImplicitInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestFixtureInputsPinnedButNeverCopiedIntoAppBuild(t *testing.T) {
+	root, s := source(t)
+	os.WriteFile(filepath.Join(root, "broken.py"), []byte("broken fixture"), 0600)
+	s.FixtureFiles = []string{"broken.py"}
+	p, e := Prepare(context.Background(), root, s)
+	if e != nil || strings.Contains(p.Dockerfile, "broken.py") {
+		t.Fatal(p, e)
+	}
+	out := filepath.Join(t.TempDir(), "snapshot")
+	if e = Materialize(context.Background(), root, out, p); e != nil {
+		t.Fatal(e)
+	}
+	if e = VerifySnapshot(out, p); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Stat(filepath.Join(out, "app/broken.py")); !os.IsNotExist(e) {
+		t.Fatal("hidden fixture leaked into app context")
+	}
+	if _, e = os.Stat(filepath.Join(out, "fixtures/broken.py")); e != nil {
+		t.Fatal(e)
+	}
+	os.WriteFile(filepath.Join(root, "broken.py"), []byte("changed"), 0600)
+	next, e := Prepare(context.Background(), root, s)
+	if e != nil || next.Digest == p.Digest {
+		t.Fatal("fixture change not pinned", e)
+	}
+	if e = Materialize(context.Background(), root, filepath.Join(t.TempDir(), "new"), p); e == nil {
+		t.Fatal("stale fixture accepted")
+	}
+	os.WriteFile(filepath.Join(out, "fixtures/broken.py"), []byte("changed"), 0600)
+	if e = VerifySnapshot(out, p); e == nil {
+		t.Fatal("snapshot fixture change accepted")
+	}
+	s.FixtureFiles = []string{"server.py"}
+	if _, e = Prepare(context.Background(), root, s); e == nil {
+		t.Fatal("overlapping source/fixture accepted")
+	}
+}
