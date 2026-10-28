@@ -170,3 +170,12 @@ func (l *Ledger) Sample(sequence, requests, failed int, infra bool) error {
 	}
 	return l.write(Record{Run: l.run, Phase: "during-workload-sample", Event: "sample", Wall: l.now().UTC().Format(time.RFC3339Nano), MonoMS: time.Since(l.start).Milliseconds(), Sample: sequence, Requests: requests, Failed: failed, Status: status})
 }
+
+// StabilitySample records only independent outcome counts, not app data or labels.
+func (l *Ledger) StabilitySample(sequence, checks, failed int) error {
+	status := "ok"
+	if failed > 0 {
+		status = "regressed"
+	}
+	return l.write(Record{Run: l.run, Phase: "repair-stability-sample", Event: "sample", Wall: l.now().UTC().Format(time.RFC3339Nano), MonoMS: time.Since(l.start).Milliseconds(), Sample: sequence, Requests: checks, Failed: failed, Status: status})
+}
