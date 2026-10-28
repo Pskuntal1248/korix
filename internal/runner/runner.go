@@ -54,14 +54,15 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
-	Scenario   string          `json:"scenario"`
-	Mode       string          `json:"mode"`
-	Passed     bool            `json:"passed"`
-	Scored     bool            `json:"scored"` // false when excluded (environment failure)
-	Class      failure.Class   `json:"class,omitempty"`
-	Reason     string          `json:"reason,omitempty"`
-	Verdict    *checks.Verdict `json:"verdict,omitempty"`
-	Injections []Injection     `json:"injections,omitempty"`
+	Scenario          string             `json:"scenario"`
+	Mode              string             `json:"mode"`
+	Passed            bool               `json:"passed"`
+	Scored            bool               `json:"scored"` // false when excluded (environment failure)
+	Class             failure.Class      `json:"class,omitempty"`
+	Reason            string             `json:"reason,omitempty"`
+	Verdict           *checks.Verdict    `json:"verdict,omitempty"`
+	RuntimeInvariants *RuntimeInvariants `json:"runtime_invariants,omitempty"`
+	Injections        []Injection        `json:"injections,omitempty"`
 	// FaultManifested says whether any check failed after injection. In
 	// resilience mode false is a valid finding (the app absorbed the fault)
 	// only because every injection was confirmed Applied.
@@ -165,6 +166,13 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	if e := phase(ctx, l, plan.PhaseBaseline, baselineLimit(s), func(c context.Context) error {
 		if err := b.WaitHealthy(c, s); err != nil {
 			return failure.New(failure.Environment, "app_never_healthy", err)
+		}
+		baselineInvariant, e := verifyRuntimeInvariants(c, b)
+		if e != nil {
+			return failure.New(failure.Environment, "baseline_invariants_unverifiable", e)
+		}
+		if baselineInvariant != nil && !baselineInvariant.Passed {
+			return failure.New(failure.Environment, "baseline_invariants_changed", errors.New("runtime projection changed before fault"))
 		}
 		base = checks.Evaluate(c, b.CheckEnv(), s.Checks)
 		if ie := infraErr(base); ie != nil {
@@ -300,6 +308,11 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// grade
 	var verdict checks.Verdict
 	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, func(c context.Context) error {
+		v, e := verifyRuntimeInvariants(c, b)
+		if e != nil {
+			return failure.New(failure.Environment, "runtime_invariants_unverifiable", e)
+		}
+		res.RuntimeInvariants = v
 		verdict = checks.Evaluate(c, b.CheckEnv(), s.Checks)
 		if err := infraErr(verdict); err != nil {
 			return err
@@ -311,6 +324,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
 	}
 	res.Verdict = &verdict
+	if res.RuntimeInvariants != nil && !res.RuntimeInvariants.Passed {
+		return fail(failure.App, "runtime_invariant_violated", errors.New("selected runtime topology changed; no attribution to an actor"))
+	}
 	if len(s.Preserve) > 0 {
 		v := preservationVerdict(s, verdict)
 		res.Preservation = &v
