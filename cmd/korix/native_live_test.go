@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/dataseed"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
+	"github.com/Pskuntal1248/korix/internal/runner"
 )
 
 // Real Docker + real native Python graph + local scripted provider. No external
@@ -136,13 +139,36 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 		t.Fatal(err)
 	}
 	var res struct {
-		Passed          bool   `json:"passed"`
-		Scored          bool   `json:"scored"`
-		FaultManifested bool   `json:"fault_manifested"`
-		CleanupError    string `json:"cleanup_error"`
+		Passed            bool                      `json:"passed"`
+		Scored            bool                      `json:"scored"`
+		FaultManifested   bool                      `json:"fault_manifested"`
+		CleanupError      string                    `json:"cleanup_error"`
+		RuntimeInvariants *runner.RuntimeInvariants `json:"runtime_invariants"`
+		DataVerification  *dataseed.Verification    `json:"data_verification"`
 	}
 	if json.Unmarshal(raw, &res) != nil || !res.Passed || !res.Scored || !res.FaultManifested || res.CleanupError != "" {
 		t.Fatalf("bad result: %s", raw)
+	}
+	if res.RuntimeInvariants == nil || !res.RuntimeInvariants.Checked || !res.RuntimeInvariants.Passed {
+		t.Fatalf("runtime topology evidence absent: %s", raw)
+	}
+	images, e := os.ReadFile(filepath.Join(outDir, "runtime-images.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var imageEvidence struct {
+		Images []dockercli.ImageIdentity `json:"images"`
+	}
+	if json.Unmarshal(images, &imageEvidence) != nil || len(imageEvidence.Images) < 2 {
+		t.Fatal("app/agent actual image evidence missing")
+	}
+	for _, im := range imageEvidence.Images {
+		if len(im.LocalID) != 71 || !strings.HasPrefix(im.LocalID, "sha256:") {
+			t.Fatal("invalid actual image evidence", im)
+		}
+	}
+	if explicitSeed && (res.DataVerification == nil || !res.DataVerification.Verified || !res.DataVerification.Passed || res.DataVerification.TablesChecked != 1) {
+		t.Fatalf("direct database oracle evidence missing: %s", raw)
 	}
 	if hits != 5 {
 		t.Fatalf("wanted5 actual native tool cycles got%d", hits)
@@ -182,6 +208,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency bo
 		raw, e := os.ReadFile(filepath.Join(second, "result.json"))
 		if e != nil || !strings.Contains(string(raw), `"passed": true`) {
 			t.Fatal("repeat evidence", e, string(raw))
+		}
+		if json.Unmarshal(raw, &res) != nil || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || (explicitSeed && (res.DataVerification == nil || !res.DataVerification.Verified || !res.DataVerification.Passed)) {
+			t.Fatal("repeat independent oracle evidence absent", string(raw))
 		}
 	}
 	// runner already checks scoped leftovers and fails scoring on cleanup errors.
