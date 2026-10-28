@@ -551,6 +551,11 @@ for q in json.loads(sys.argv[1]):
 				}
 			}
 			if continuity {
+				timeline := request("GET", "/v1/runs/"+row.ID+"/actions", nil)
+				var calls localapi.ActionTimeline
+				if timeline.Code != 200 || json.Unmarshal(timeline.Body.Bytes(), &calls) != nil || !calls.Available || !calls.Correlated || mode != "cancelled" && (calls.Completed == 0 || calls.Uncertain != 0) {
+					t.Fatal("action history unavailable", timeline.Code, timeline.Body.String())
+				}
 				code, view, se := do("inspect-run", "--out", filepath.Join(history, row.ID))
 				if code != 0 || !strings.Contains(view, `"fresh_recovery"`) || !strings.Contains(view, `"acknowledged_recovery"`) {
 					t.Fatal("separate recovery histories lost", code, view, se)
@@ -570,7 +575,7 @@ for q in json.loads(sys.argv[1]):
 			if e = configureOnboarding(restored, []serverProject{project}, history); e != nil || restored.Execute[reg.Experiment.ID] == nil {
 				t.Fatal("registration lost", e)
 			}
-			for _, suffix := range []string{"result", "export"} {
+			for _, suffix := range []string{"result", "export", "actions"} {
 				w = request("GET", "/v1/runs/"+row.ID+"/"+suffix, nil)
 				if continuity && mode == "passed" {
 					freshReceipts, e := os.ReadFile(filepath.Join(history, row.ID, "fresh-write-receipts.jsonl"))
@@ -578,7 +583,7 @@ for q in json.loads(sys.argv[1]):
 						t.Fatal("fresh receipts lost", string(freshReceipts), e)
 					}
 				}
-				if fresh && mode == "passed" && !strings.Contains(w.Body.String(), `"fresh_work"`) {
+				if suffix != "actions" && fresh && mode == "passed" && !strings.Contains(w.Body.String(), `"fresh_work"`) {
 					t.Fatal("fresh summary lost on reopen", w.Body.String())
 				}
 				if w.Code != 200 || strings.Contains(w.Body.String(), root) || strings.Contains(w.Body.String(), "system_identifier") || strings.Contains(w.Body.String(), "fixture_sha256") {
