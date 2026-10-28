@@ -52,7 +52,8 @@ snapshot before execution and reopening. Original source changes need a new
 plan/digest to register; they do not mutate an already prepared snapshot. This
 freezes selected bytes only. Mutable base image tags, package resolution,
 external build inputs and reproducible deployment remain unsolved. Snapshot
-creation uses private files but is not a power-loss transaction.
+publication now stages/fsyncs/verifies before atomic rename as described below;
+whole-host power-loss/registration transactions remain incomplete.
 
 The joined API test now goes from source-plan review/confirmation to source
 snapshot registration, shared runner, actual local HTTP fault/repair and reopened
@@ -97,3 +98,30 @@ The selected-source route is also exercised with an actual dependency-free Node
 HTTP app using `command: [node, server.js]` and selected immutable `records.json`.
 Its native repair and production API/history evidence remain simulated at the
 Docker/provider layer. See [explicit Node compatibility](node-source-compatibility.md).
+
+
+## Interrupted preparation and exact snapshot closure
+
+Prepared digest snapshots are now built in private sibling staging directories,
+with selected file fsync, complete hash verification, directory fsync and atomic
+publication to the digest destination. An actual killed-copy process leaves no
+partial published digest path. A new attempt with the same approved digest can
+complete without adopting or deleting the abandoned staging directory. Normal
+error/cancel paths remove their own staging. Existing published snapshots are
+refused for overwrite. The existing API reuses a verified snapshot.
+
+Snapshot verification now rejects unselected files and symlinks anywhere in app,
+agent or fixture trees, with a bounded traversal. Hashing selected files alone
+would miss an unexpected build/agent input. Reopen and execution recheck the
+same exact file closure. If an extra file appears, restored registration is
+disabled and an already bound execution refuses effects until fresh valid input
+is supplied. No automatic source execution, repair, salvage or cleanup occurs.
+
+Killed-writer/same-digest retry, cancelled copy, retained-work refusal and extra
+app/agent/fixture/symlink negatives run locally. The production Node confirmed-
+source API lifecycle now starts with abandoned staging, verifies successful
+registration/history, then verifies added agent input disables reopen and stale
+execution. Real Node/Python components run; Docker replies remain simulated.
+Test boot markers are outside the source snapshot, as runtime output should be.
+This closes partial prepared-directory publication and extra-file blind spots,
+not complete registration/whole-host crash recovery or automatic resume.
