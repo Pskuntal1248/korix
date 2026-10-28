@@ -127,3 +127,8 @@ It does not prove a response came from a semantically ready process, continuous
 availability or full root cause. Startup-gap, failed-readiness, stopped,
 unreachable, unknown-state and cancellation tests use local HTTP/fake Docker;
 new real-Docker execution remains unverified.
+
+Opt-in `service_metrics(service)` adds one numeric CPU/memory/process/thread and
+selected-current-limit observation through the same graph scope and native
+Python tool path. See [numeric resource observations](service-metrics.md).
+It is not Prometheus, history, throttling proof or actual-Docker validation.
