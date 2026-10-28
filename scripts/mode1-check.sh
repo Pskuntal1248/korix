@@ -15,6 +15,11 @@ fi
 command -v node >/dev/null || { echo 'Node runtime is required for the explicit Node own-app compatibility gate. No installation is attempted.' >&2; exit 2; }
 node -e "require('node:sqlite')" || { echo 'Node with built-in node:sqlite required; no installation is attempted.' >&2; exit 2; }
 "$KORIX_NATIVE_PYTHON" -c 'import langgraph, langchain_core' || exit 2
+if [[ -z "${KORIX_NATIVE_POSTGRES:-}" || ! -x "$KORIX_NATIVE_POSTGRES/postgres" || ! -x "$KORIX_NATIVE_POSTGRES/initdb" || ! -x "$KORIX_NATIVE_POSTGRES/psql" ]]; then
+  echo 'Set KORIX_NATIVE_POSTGRES to PostgreSQL16 binaries; required PG component checks cannot silently skip. No installation attempted.' >&2
+  exit 2
+fi
+"$KORIX_NATIVE_POSTGRES/postgres" --version | grep -Eq 'PostgreSQL\) 16\.' || { echo 'Explicit PostgreSQL16 required.' >&2; exit 2; }
 make check
 (
   cd test/agent-llm/agent
@@ -24,6 +29,7 @@ go test -race -count=1 -v ./cmd/korix -run '^TestNativeLangGraph.*FakeProviderAn
 go test -race -count=1 -v ./cmd/korix -run '^Test(OwnedAppAPI|SourceAPI|GraphSourceAPI|NodeSourceAPI|NodeSQLiteGraphSourceAPI|ConfirmedProjectGraphSourceAPI)'
 go test -race -count=1 -v ./internal/dockerbackend -run '^TestNative(Node)?SourceRepairWithFakeDocker$'
 go test -race -count=1 -v ./internal/graphbackend -run '^TestNative(SourceRepair|NodeSQLiteSource|DependencyConfig|PortSQLite|NetworkIsolation|CPUQuota|SQLiteReplay|SQLiteRecovery|CompositeSQLite|FileConfig|AcknowledgedWork|JSONIncident|Diagnosis|MissingConfig)GraphWithFakeDocker$'
+go test -race -count=1 -v ./internal/pglock ./internal/postgresdata ./internal/graphbackend ./cmd/korix -run Postgres
 go test -tags dockerlive ./cmd/korix -run '^$'
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/seed-scenario.yaml
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/process-scenario.yaml
