@@ -12,6 +12,7 @@ policy = sys.argv[3] if len(sys.argv) > 3 else "exact"
 if policy not in ("exact", "preserve-original"):
     raise ValueError("verification policy")
 absent = sys.argv[4] if len(sys.argv)>4 else ""
+require_absent_rows = len(sys.argv)>5 and sys.argv[5]=="absent-rows"
 identifier = re.compile(r'^[a-z][a-z0-9_]{0,62}$')
 def quoted(name):
     if not identifier.fullmatch(name) or name.startswith('sqlite_'):
@@ -52,7 +53,7 @@ try:
             # New identities are allowed but NOT asserted to be correct work.
             for expected_row in table['rows']:
                 rows = con.execute('SELECT * FROM ' + quoted(table['name']) + ' WHERE ' + keys + ' LIMIT 2', tuple(expected_row[i] for i in indices)).fetchall()
-                passed = passed and len(rows) == 1 and normalized(rows[0]) == normalized(expected_row)
+                passed = passed and (len(rows)==0 if require_absent_rows else len(rows) == 1 and normalized(rows[0]) == normalized(expected_row))
         else:
             rows = con.execute('SELECT * FROM ' + quoted(table['name']) + ' LIMIT ?', (len(table['rows']) + 1,)).fetchall()
             passed = passed and sorted(map(normalized, rows), key=repr) == sorted(map(normalized, table['rows']), key=repr)
