@@ -12,6 +12,7 @@ import (
 var VerifyScript string
 
 type Verification struct {
+	Policy        string `json:"policy"`
 	Verified      bool   `json:"verified"`
 	Passed        bool   `json:"passed"`
 	TablesChecked int    `json:"tables_checked"`
@@ -19,7 +20,66 @@ type Verification struct {
 }
 
 func Verify(ctx context.Context, t Target, p Prepared, exec Exec) (Verification, error) {
-	v := Verification{FixtureSHA256: p.SHA256}
+	return VerifyPolicy(ctx, t, p, "exact", exec)
+}
+
+func ValidateVerificationPolicy(policy string, p Prepared) error {
+	if policy == "" || policy == "exact" {
+		return nil
+	}
+	if policy != "preserve-original" {
+		return errors.New("unsupported data verification policy")
+	}
+	for _, table := range p.Fixture.Tables {
+		pk := 0
+		seen := map[string]bool{}
+		col := -1
+		for i, c := range table.Columns {
+			if c.PrimaryKey {
+				pk++
+				col = i
+				if c.Type == "REAL" {
+					return errors.New("preserved identity must be TEXT or INTEGER")
+				}
+			}
+		}
+		if pk != 1 {
+			return errors.New("preserve-original needs one primary key per table")
+		}
+		for _, row := range table.Rows {
+			var identity any
+			if table.Columns[col].Type == "INTEGER" {
+				var n int64
+				if json.Unmarshal(row[col], &n) != nil {
+					return errors.New("invalid preserved identity")
+				}
+				identity = n
+			} else {
+				var text string
+				if json.Unmarshal(row[col], &text) != nil {
+					return errors.New("invalid preserved identity")
+				}
+				identity = text
+			}
+			encoded, _ := json.Marshal(identity)
+			key := string(encoded)
+			if seen[key] {
+				return errors.New("duplicate preserved identity")
+			}
+			seen[key] = true
+		}
+	}
+	return nil
+}
+
+func VerifyPolicy(ctx context.Context, t Target, p Prepared, policy string, exec Exec) (Verification, error) {
+	if policy == "" {
+		policy = "exact"
+	}
+	v := Verification{FixtureSHA256: p.SHA256, Policy: policy}
+	if e := ValidateVerificationPolicy(policy, p); e != nil {
+		return v, e
+	}
 	if e := t.Validate(); e != nil {
 		return v, e
 	}
@@ -34,7 +94,7 @@ func Verify(ctx context.Context, t Target, p Prepared, exec Exec) (Verification,
 	if e != nil || checked.SHA256 != p.SHA256 || checked.Rows != p.Rows {
 		return v, errors.New("verification fixture changed")
 	}
-	out, e := exec(ctx, "python3", "-c", VerifyScript, t.Database, string(b))
+	out, e := exec(ctx, "python3", "-c", VerifyScript, t.Database, string(b), policy)
 	if e != nil || len(out) > 4096 {
 		return v, errors.New("direct database verification unavailable")
 	}
