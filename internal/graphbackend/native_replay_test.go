@@ -116,12 +116,17 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 	b.Policy.TrustedLocalBuild = true
 	falseAck := ""
 	unrelatedLoss := false
+	envDrift := false
+	envUnavailable := false
 	modeRestoreFailure := false
 	partialTail := false
 	b.Exec = func(c context.Context, a ...string) (string, error) {
 		line := strings.Join(a, " ")
 		switch a[0] {
 		case "container", "image":
+			if len(a) > 3 && strings.HasPrefix(a[3], "{{range .Config.Env}}") && envUnavailable {
+				return "", fmt.Errorf("environment unavailable")
+			}
 			if a[1] != "inspect" {
 				return "", nil
 			}
@@ -208,7 +213,22 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
-	for repeat, mode := range []string{"repair", "repair", "no-repair", "restore-intent-failure", "restore-receipt-failure", "restore-helper-failure", "corrupt-data", "missing-original", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "archive-sink-failure", "corrupt-archive", "unrelated-missing-key", "unrelated-loss-before-agent", "restore-only", "replay-sink-failure", "partial-tail-before-replay", "repeat-replay", "tampered-original-receipt", "partial-replay-failure"} {
+	trackDeclaredEnvironmentFake(b)
+	tracked := b.Exec
+	b.Exec = func(c context.Context, a ...string) (string, error) {
+		if len(a) > 3 && a[0] == "container" && strings.HasPrefix(a[3], "{{range .Config.Env}}") {
+			if envUnavailable {
+				return "", fmt.Errorf("unavailable selected env")
+			}
+			out, e := tracked(c, a...)
+			if envDrift {
+				out = strings.Replace(out, "DB_HOST=db", "DB_HOST=wrong", 1)
+			}
+			return out, e
+		}
+		return tracked(c, a...)
+	}
+	for repeat, mode := range []string{"repair", "repair", "unrelated-env", "env-unavailable", "no-repair", "restore-intent-failure", "restore-receipt-failure", "restore-helper-failure", "corrupt-data", "missing-original", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "archive-sink-failure", "corrupt-archive", "unrelated-missing-key", "unrelated-loss-before-agent", "restore-only", "replay-sink-failure", "partial-tail-before-replay", "repeat-replay", "tampered-original-receipt", "partial-replay-failure"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
@@ -229,6 +249,8 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 		os.Remove(archive)
 		stopDB()
 		falseAck = ""
+		envDrift = false
+		envUnavailable = false
 		modeRestoreFailure = mode == "restore-helper-failure"
 		partialTail = mode == "partial-tail-before-replay"
 		unrelatedLoss = mode == "unrelated-loss-before-agent"
@@ -380,6 +402,10 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 					return fmt.Errorf("test mutation failed %s: %w", out, e)
 				}
 			}
+			if streamErr == nil {
+				envDrift = mode == "unrelated-env"
+				envUnavailable = mode == "env-unavailable"
+			}
 			return streamErr
 		})
 		l, e := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"), b.RunID)
@@ -443,7 +469,15 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 		if res.Mode != "incident_library" {
 			t.Fatal("requested mode lost", res.Mode)
 		}
-		if strings.HasPrefix(mode, "restore-") && mode != "restore-only" {
+		if mode == "unrelated-env" {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" {
+				t.Fatal(res, e)
+			}
+		} else if mode == "env-unavailable" {
+			if e == nil || res.Passed || res.Scored {
+				t.Fatal(res, e)
+			}
+		} else if strings.HasPrefix(mode, "restore-") && mode != "restore-only" {
 			// handled above; no scored result despite submit
 		} else if mode == "unrelated-loss-before-agent" {
 			if e == nil || res.Scored || res.Passed || hits != 0 || res.Reason != "fault_changed_preserved_data" {
