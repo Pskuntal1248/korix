@@ -3,6 +3,7 @@ package ackwork
 import (
 	"context"
 
+	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,7 @@ func TestFreshReadTypedRowsAndBounds(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	plan := Plan{Config: Config{Timing: "after-repair", ReadPath: "/records"}, Combined: p}
+	plan := Plan{Config: Config{Timing: "after-repair", ReadPath: "/records"}, Prepared: p, Combined: p}
 	for _, test := range []struct {
 		body string
 		ok   bool
@@ -41,5 +42,38 @@ func TestFreshReadTypedRowsAndBounds(t *testing.T) {
 	defer srv.Close()
 	if VerifyFreshRead(context.Background(), plan, srv.URL) == nil {
 		t.Fatal("redirect passed")
+	}
+}
+
+func TestFreshReadSelectsWriteTableAndRequiresSingleWriteTable(t *testing.T) {
+	seed := `{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"unaffected","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[99]]},{"name":"records","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[1],[2]]}]}`
+	combined, e := dataseed.Parse(strings.NewReader(seed))
+	if e != nil {
+		t.Fatal(e)
+	}
+	fixture := combined.Fixture
+	fixture.Tables = fixture.Tables[1:]
+	raw, _ := json.Marshal(fixture)
+	write, e := dataseed.Parse(strings.NewReader(string(raw)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	plan := Plan{Config: Config{Timing: "after-repair", ReadPath: "/records"}, Prepared: write, Combined: combined}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`[[2],[1]]`)) }))
+	defer srv.Close()
+	if e := VerifyFreshRead(context.Background(), plan, srv.URL); e != nil {
+		t.Fatal(e)
+	}
+	plan.Prepared = combined
+	if VerifyFreshRead(context.Background(), plan, srv.URL) == nil {
+		t.Fatal("multiple write tables accepted")
+	}
+	plan.Prepared = write
+	fixture = combined.Fixture
+	fixture.Tables = fixture.Tables[:1]
+	raw, _ = json.Marshal(fixture)
+	plan.Combined, _ = dataseed.Parse(strings.NewReader(string(raw)))
+	if VerifyFreshRead(context.Background(), plan, srv.URL) == nil {
+		t.Fatal("missing write table accepted")
 	}
 }
