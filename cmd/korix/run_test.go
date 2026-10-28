@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -135,5 +136,22 @@ func TestRunUsageAndCleanupFailureIsReported(t *testing.T) {
 	c, stdout, _ := do("run", "--out", out, p)
 	if c != 3 || !strings.Contains(stdout, "cleanup error") {
 		t.Fatalf("code=%d out=%q", c, stdout)
+	}
+}
+
+func TestDurableAckJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ack.jsonl")
+	for _, state := range []string{"intent", "acknowledged"} {
+		if e := appendAckEvidence(path, ackwork.Event{Sequence: 1, State: state, RequestSHA256: "digest"}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	raw, e := os.ReadFile(path)
+	if e != nil || len(strings.Split(strings.TrimSpace(string(raw)), "\n")) != 2 {
+		t.Fatal(string(raw), e)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0600 {
+		t.Fatal(info.Mode())
 	}
 }
