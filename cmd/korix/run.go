@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/pglock"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"io"
@@ -142,6 +143,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			graph.ReplaySink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-replay.jsonl"), event)
 			}
+			graph.LockSink = func(event pglock.Event) error {
+				return appendLockEvidence(filepath.Join(dir, "postgres-lock.jsonl"), event)
+			}
 			graph.RecoverySink = func(event sqliterecovery.Event) error {
 				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
 			}
@@ -195,6 +199,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			}
 			graph.ReplaySink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-replay.jsonl"), event)
+			}
+			graph.LockSink = func(event pglock.Event) error {
+				return appendLockEvidence(filepath.Join(dir, "postgres-lock.jsonl"), event)
 			}
 			graph.RecoverySink = func(event sqliterecovery.Event) error {
 				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
@@ -362,6 +369,25 @@ func appendRecoveryEvidence(path string, event sqliterecovery.Event) error {
 }
 
 func appendSourceEvidence(path string, ev sourcerepair.Event) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(f).Encode(ev); e == nil {
+		e = f.Sync()
+	}
+	e = errors.Join(e, f.Close())
+	if e != nil {
+		return e
+	}
+	d, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+func appendLockEvidence(path string, ev pglock.Event) error {
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if e != nil {
 		return e
