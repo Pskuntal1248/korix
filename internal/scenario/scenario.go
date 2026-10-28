@@ -120,12 +120,13 @@ type Incident struct {
 type FaultType string
 
 const (
-	FaultNetworkBlock   FaultType = "network_block"
-	FaultConfigFailure  FaultType = "config_failure"
-	FaultSourceOverlay  FaultType = "source_overlay"
-	FaultProcessKill    FaultType = "process_kill"
-	FaultResourceLimit  FaultType = "resource_limit"
-	FaultDependencyDown FaultType = "dependency_down"
+	FaultNetworkIsolation FaultType = "network_isolation"
+	FaultNetworkBlock     FaultType = "network_block"
+	FaultConfigFailure    FaultType = "config_failure"
+	FaultSourceOverlay    FaultType = "source_overlay"
+	FaultProcessKill      FaultType = "process_kill"
+	FaultResourceLimit    FaultType = "resource_limit"
+	FaultDependencyDown   FaultType = "dependency_down"
 )
 
 // Fault is one injection step.
