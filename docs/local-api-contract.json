@@ -693,6 +693,27 @@
             "fixtures": {
               "type": "string"
             },
+            "postgres": {
+              "additionalProperties": false,
+              "properties": {
+                "fixture": {
+                  "type": "string"
+                },
+                "mount": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "verification_policy": {
+                  "type": "string"
+                },
+                "volume": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
             "recovery": {
               "additionalProperties": false,
               "properties": {
