@@ -57,7 +57,8 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
-	ServiceLiveness *ServiceLiveness `json:"service_liveness,omitempty"`
+	ServiceReadiness *ServiceReadiness `json:"service_readiness,omitempty"`
+	ServiceLiveness  *ServiceLiveness  `json:"service_liveness,omitempty"`
 	// FaultWorkCheckpoint is independent evidence collected after fault-time
 	// accepted writes and before agent handoff. It is not a repair verdict.
 	FaultWorkCheckpoint    *FaultWorkCheckpoint   `json:"fault_work_checkpoint,omitempty"`
@@ -492,6 +493,14 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		if e != nil {
 			return failure.New(failure.Environment, "service_liveness_unverifiable", e)
 		}
+		res.ServiceReadiness = nil
+		if live == nil || live.Passed {
+			ready, e := verifyServiceReadiness(c, b)
+			res.ServiceReadiness = ready
+			if e != nil {
+				return failure.New(failure.Environment, "service_readiness_unverifiable", e)
+			}
+		}
 
 		data, e := verifySeededData(c, b)
 		if e != nil {
@@ -518,6 +527,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	if res.ServiceLiveness != nil && !res.ServiceLiveness.Passed {
 		return fail(failure.App, "required_service_stopped", errors.New("declared service is not running"))
 	}
+	if res.ServiceReadiness != nil && !res.ServiceReadiness.Passed {
+		return fail(failure.App, "required_service_unready", errors.New("declared service readiness failed"))
+	}
 	if res.DataVerification != nil && !res.DataVerification.Passed {
 		return fail(failure.App, "seeded_data_changed", errors.New("direct database fixture preservation failed"))
 	}
@@ -541,7 +553,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}
 	if res.Passed && len(s.RestartProbe) > 0 {
 		beforeVerdict := *res.Verdict
-		probe := &RestartProbeReport{Services: append([]string(nil), s.RestartProbe...), BeforeVerdict: &beforeVerdict, BeforeWorkload: res.RepairWorkload, BeforeData: res.DataVerification, BeforeInvariants: res.RuntimeInvariants, BeforeLiveness: res.ServiceLiveness}
+		probe := &RestartProbeReport{Services: append([]string(nil), s.RestartProbe...), BeforeVerdict: &beforeVerdict, BeforeWorkload: res.RepairWorkload, BeforeData: res.DataVerification, BeforeInvariants: res.RuntimeInvariants, BeforeReadiness: res.ServiceReadiness, BeforeLiveness: res.ServiceLiveness}
 		res.RestartProbe = probe
 		if e := phase(ctx, l, "restart-probe", s.Limits.Grade.Duration, func(c context.Context) error {
 			for _, id := range s.RestartProbe {
@@ -559,7 +571,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 		res.Verdict = &verdict
 		probe.Verified = true
-		probe.Passed = (res.ServiceLiveness == nil || res.ServiceLiveness.Passed) && verdict.Passed && (res.DataVerification == nil || res.DataVerification.Passed) && (res.RuntimeInvariants == nil || res.RuntimeInvariants.Passed) && (res.RepairWorkload == nil || res.RepairWorkload.Passed)
+		probe.Passed = (res.ServiceReadiness == nil || res.ServiceReadiness.Passed) && (res.ServiceLiveness == nil || res.ServiceLiveness.Passed) && verdict.Passed && (res.DataVerification == nil || res.DataVerification.Passed) && (res.RuntimeInvariants == nil || res.RuntimeInvariants.Passed) && (res.RepairWorkload == nil || res.RepairWorkload.Passed)
 		if len(s.Preserve) > 0 {
 			v := preservationVerdict(s, verdict)
 			res.Preservation = &v
