@@ -31,9 +31,10 @@ type Single struct {
 	WritablePaths []string             `yaml:"writable_paths,omitempty"`
 }
 type Profile struct {
-	Diagnosis *diagnosis.Expected `yaml:"diagnosis,omitempty"`
-	Workload  *scenario.Workload  `yaml:"workload,omitempty"`
-	Single    *Single             `yaml:"single,omitempty"`
+	Source    *sourcerepair.Config `yaml:"source,omitempty"`
+	Diagnosis *diagnosis.Expected  `yaml:"diagnosis,omitempty"`
+	Workload  *scenario.Workload   `yaml:"workload,omitempty"`
+	Single    *Single              `yaml:"single,omitempty"`
 
 	APIVersion string             `yaml:"apiVersion"`
 	Name       string             `yaml:"name"`
@@ -115,8 +116,11 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 		return result, errors.New("at least one explicit unrelated preservation check required")
 	}
 
-	app := scenario.App{Config: p.Config, Data: p.Data}
+	app := scenario.App{Config: p.Config, Data: p.Data, Source: p.Source}
 	if p.Single != nil {
+		if p.Source != nil {
+			return result, errors.New("single source belongs in single.source")
+		}
 		if p.Diagnosis != nil {
 			return result, errors.New("authored diagnosis currently requires graph backend")
 		}
