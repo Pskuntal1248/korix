@@ -39,3 +39,17 @@ func TestInspectRuntimeIdentitiesAndMissingRemainDistinct(t *testing.T) {
 		t.Fatal(code, view, se)
 	}
 }
+
+func TestInspectAckIntentsWithoutResultNeverInventsCompletion(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "acknowledged-work.jsonl"), []byte(`{"sequence":1,"state":"intent","request_sha256":"test-digest"}`+"\n"), 0600)
+	os.WriteFile(filepath.Join(d, "run-contract.json"), []byte(`{"api_version":"korix/run-contract-v1alpha1","acknowledged":{"rows":2,"sha256":"fixture-digest"}}`), 0600)
+	code, view, se := do("inspect-run", "--out", d)
+	if code != 0 || !strings.Contains(view, "test-digest") || !strings.Contains(view, "fixture-digest") || !strings.Contains(view, "result.json") {
+		t.Fatal(code, view, se)
+	}
+	os.WriteFile(filepath.Join(d, "acknowledged-work.jsonl"), []byte("{torn"), 0600)
+	if code, _, _ := do("inspect-run", "--out", d); code != 3 {
+		t.Fatal("torn receipt claimed readable", code)
+	}
+}
