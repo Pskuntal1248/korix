@@ -49,3 +49,23 @@ func TestCPURestoreScope(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func (f *reconnectFake) SetServiceConfig(context.Context, string, string, string) (string, error) {
+	f.calls++
+	return "changed", nil
+}
+func TestJSONConfigRequiresKeyGrant(t *testing.T) {
+	f := &reconnectFake{}
+	p, _ := NewPolicy([]string{ToolSetServiceConfig}, nil, Limits{})
+	s := &Server{Policy: p, Exec: f, AllowedServices: map[string]bool{"db": true}, ServiceConfigKeys: map[string]map[string]bool{"db": {"MODE": true}}}
+	for _, args := range []map[string]string{{"service": "db", "key": "OTHER", "value": "x"}, {"service": "outside", "key": "MODE", "value": "x"}} {
+		_, v := s.Do(context.Background(), Request{Tool: ToolSetServiceConfig, Args: args})
+		if v.OK || f.calls != 0 {
+			t.Fatal(v)
+		}
+	}
+	_, v := s.Do(context.Background(), Request{Tool: ToolSetServiceConfig, Args: map[string]string{"service": "db", "key": "MODE", "value": "ok"}})
+	if !v.OK || f.calls != 1 {
+		t.Fatal(v)
+	}
+}
