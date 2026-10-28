@@ -233,8 +233,8 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 	}
 
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
-		if e := phase(ctx, l, "acknowledged-work", s.Limits.Grade.Duration, func(c context.Context) error {
+	createAcknowledged := func(phaseName string) error {
+		return phase(ctx, l, phaseName, s.Limits.Grade.Duration, func(c context.Context) error {
 			v, ok := b.(interface {
 				CreateAcknowledgedWork(context.Context) (*ackwork.Report, error)
 			})
@@ -243,11 +243,22 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			}
 			var e error
 			res.AcknowledgedWork, e = v.CreateAcknowledgedWork(c)
-			return e
-		}); e != nil {
+			if e != nil {
+				return e
+			}
+			if res.AcknowledgedWork == nil || !res.AcknowledgedWork.Verified || !res.AcknowledgedWork.Passed {
+				return errors.New("acknowledged backing rows not verified")
+			}
+			return nil
+		})
+	}
+	faultTimeWork := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-fault"
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork {
+		if e := createAcknowledged("acknowledged-work"); e != nil {
 			return fail(failure.Environment, "acknowledged_work_unverified", e)
 		}
 	}
+
 	// inject
 	if e := phase(ctx, l, plan.PhaseInject, 0, func(c context.Context) error {
 		for _, f := range s.FaultsInOrder() {
@@ -354,6 +365,50 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return nil
 	}); e != nil {
 		return fail(failure.Environment, reasonOf(e, "fault_preservation_failed"), e)
+	}
+
+	// Writes happen only after the original fault-preservation checkpoint. Recheck
+	// symptom/constraints after work so writes cannot silently clear the exercise.
+	if faultTimeWork {
+		if e := createAcknowledged("fault-acknowledged-work"); e != nil {
+			return fail(failure.Environment, "fault_acknowledged_work_unverified", e)
+		}
+		if e := phase(ctx, l, "fault-work-preservation", s.Limits.Grade.Duration, func(c context.Context) error {
+			v := checks.EvaluateOnce(c, b.CheckEnv(), s.Checks)
+			if e := infraErr(v); e != nil {
+				return e
+			}
+			if c.Err() != nil {
+				return c.Err()
+			}
+			if !symptomShown(v, expected) {
+				return errors.New("fault-time work removed expected symptom")
+			}
+			pv := preservationVerdict(s, v)
+			if e := infraErr(pv); e != nil {
+				return e
+			}
+			if !pv.Passed {
+				return errors.New("fault-time work broke preserved behavior")
+			}
+			data, e := verifyFaultSeededData(c, b)
+			if e != nil {
+				return e
+			}
+			if data != nil && !data.Passed {
+				return errors.New("fault-time work changed preserved data")
+			}
+			inv, e := verifyFaultRuntimeInvariants(c, b)
+			if e != nil {
+				return e
+			}
+			if inv != nil && !inv.Passed {
+				return errors.New("fault-time work changed runtime contract")
+			}
+			return nil
+		}); e != nil {
+			return fail(failure.Environment, "fault_work_constraints_unverified", e)
+		}
 	}
 	// agent (or observe)
 	if s.Mode == scenario.ModeResilience {
