@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
@@ -21,6 +22,7 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
+	Acknowledged    *ackwork.Plan            `json:"acknowledged,omitempty"`
 	Config          *configfile.Plan         `json:"config,omitempty"`
 	Data            *dataseed.Plan           `json:"data,omitempty"`
 	APIVersion      string                   `json:"api_version"`
@@ -139,6 +141,13 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, e
 		}
 		p.Data = &d
+		if s.App.Data.Acknowledged != nil {
+			a, e := ackwork.Prepare(root, *s.App.Data.Acknowledged, d)
+			if e != nil {
+				return p, e
+			}
+			p.Acknowledged = &a
+		}
 	}
 
 	if s.App.Config != nil {
