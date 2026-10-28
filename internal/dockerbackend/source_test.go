@@ -13,7 +13,7 @@ import (
 )
 
 func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
-	for _, mode := range []string{"ok", "sink", "wrong-image", "runtime-change", "immutable-edit", "build-fails", "fixture-drift"} {
+	for _, mode := range []string{"ok", "sink", "wrong-image", "runtime-change", "immutable-edit", "build-fails", "fixture-drift", "extra-input", "extra-during-build", "late-extra-input"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			os.Mkdir(filepath.Join(root, "app"), 0700)
@@ -48,6 +48,9 @@ func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
 			image := "sha256:" + strings.Repeat("b", 64)
 			switched := false
 			b.Exec = func(c context.Context, a ...string) (string, error) {
+				if a[0] == "build" && mode == "extra-during-build" {
+					os.WriteFile(filepath.Join(dest, "extra.py"), []byte("unexpected"), 0600)
+				}
 				if a[0] == "build" && mode == "build-fails" {
 					return "", errors.New("build")
 				}
@@ -91,7 +94,24 @@ func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
 			if mode == "immutable-edit" {
 				os.WriteFile(filepath.Join(dest, "Dockerfile"), []byte("changed"), 0600)
 			}
+			if mode == "extra-input" {
+				os.WriteFile(filepath.Join(dest, "extra.py"), []byte("unexpected"), 0600)
+			}
 			_, e = b.RebuildApp(context.Background())
+			if mode == "late-extra-input" {
+				if e != nil {
+					t.Fatal(e)
+				}
+				os.WriteFile(filepath.Join(dest, "extra.py"), []byte("unexpected"), 0600)
+				if _, e = b.VerifyRuntimeInvariants(context.Background()); e == nil {
+					t.Fatal("late candidate input passed")
+				}
+				os.Remove(filepath.Join(dest, "extra.py"))
+				if _, e = b.VerifyRuntimeInvariants(context.Background()); e == nil {
+					t.Fatal("candidate evidence failure not latched")
+				}
+				return
+			}
 			if mode == "ok" {
 				if e != nil {
 					t.Fatal(e)
