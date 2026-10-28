@@ -378,6 +378,8 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		v := diagnosis.Evaluate(*s.Diagnosis, source.DiagnosisSubmission())
 		res.Diagnosis = &v
 	}
+	repairPassed := false
+	res.RepairPassed = &repairPassed
 	// grade
 	var verdict checks.Verdict
 	grade := func(c context.Context) error {
@@ -454,8 +456,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return fail(failure.App, "repair_not_restart_resistant", errors.New("declared restart probe did not preserve repair and constraints"))
 		}
 	}
-	repairPassed := res.Passed
-	res.RepairPassed = &repairPassed
+	repairPassed = res.Passed
 	if res.Diagnosis != nil && !res.Diagnosis.Passed {
 		res.Passed = false
 		if res.Reason == "" {
