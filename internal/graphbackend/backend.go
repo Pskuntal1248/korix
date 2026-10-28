@@ -20,6 +20,7 @@ import (
 )
 
 type Backend struct {
+	isolated            map[string]bool
 	dataPlan            *dataseed.Plan
 	serviceEnvKeys      map[string]map[string]bool
 	Images              []dockercli.ImageIdentity
@@ -147,7 +148,10 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if _, ok := definitions[f.Target]; !ok {
 			return errors.New("fault target missing from graph")
 		}
-		if f.Type != scenario.FaultProcessKill && (f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env") {
+		if f.Type == scenario.FaultNetworkIsolation && (f.Target == s.App.Compose.Service || len(f.Params) != 0) {
+			return errors.New("isolation requires nonprimary target and no params")
+		}
+		if f.Type != scenario.FaultNetworkIsolation && f.Type != scenario.FaultProcessKill && (f.Type != scenario.FaultConfigFailure || f.ConfigSource() != "env") {
 			return errors.New("graph supports declared config-env and process-kill faults")
 		}
 	}
@@ -195,6 +199,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.services = map[string]*dockerbackend.Backend{}
 	b.readiness = map[string]*scenario.Scenario{}
 	b.order = nil
+	b.isolated = map[string]bool{}
 	control := "korix-control-" + b.RunID
 	controlArgs, e := dockercli.NetworkCreateArgs(b.RunID, control)
 	if e != nil {
@@ -294,6 +299,9 @@ func (b *Backend) WaitHealthy(c context.Context, s *scenario.Scenario) error {
 	return b.primary.WaitHealthy(c, s)
 }
 func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection, error) {
+	if f.Type == scenario.FaultNetworkIsolation {
+		return b.isolate(c, f)
+	}
 	be := b.services[f.Target]
 	if be == nil {
 		return runner.Injection{}, errors.New("unknown service")
