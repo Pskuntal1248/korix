@@ -206,6 +206,7 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
+	trackDeclaredEnvironmentFake(b)
 	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
