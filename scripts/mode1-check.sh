@@ -19,15 +19,17 @@ make check
   "$KORIX_NATIVE_PYTHON" -m unittest -v
 )
 go test -race -count=1 -v ./cmd/korix -run '^TestNativeLangGraph.*FakeProviderAndBackend$'
+go test -race -count=1 -v ./internal/graphbackend -run '^TestNativeDependencyConfigGraphWithFakeDocker$'
 go test -tags dockerlive ./cmd/korix -run '^$'
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/seed-scenario.yaml
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/process-scenario.yaml
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/dependency-scenario.yaml
+./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/dependency-config-scenario.yaml
 if [[ "$mode" == --docker ]]; then
   echo 'Real-Docker synthetic mode1 gates: builds public images/packages and creates labeled test resources.'
   echo 'No external model/provider key is used. This is not a model-intelligence test.'
   docker info >/dev/null
-  go test -tags dockerlive -count=1 -v ./cmd/korix -run '^TestLiveNative(Incident|MultiService|ExplicitSeed|ProcessDataPreservation|DependencyDataRecovery)CLI$'
+  go test -tags dockerlive -count=1 -v ./cmd/korix -run '^TestLiveNative(Incident|MultiService|ExplicitSeed|ProcessDataPreservation|DependencyDataRecovery|DependencyConfigRecovery)CLI$'
   echo 'PASS: the selected synthetic real-Docker mode1 gates completed.'
 else
   echo 'PASS: local contracts/native Python/fake-backend checks completed; real Docker NOT executed.'
