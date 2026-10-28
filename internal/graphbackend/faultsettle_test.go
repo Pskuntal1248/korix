@@ -3,6 +3,7 @@ package graphbackend
 import (
 	"context"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
@@ -38,6 +39,9 @@ func TestConfirmedConfigFaultCanBreakReadinessAndStillReachRepair(t *testing.T) 
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
 		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			if args[3] == dockerbackend.RunningStateFormat {
+				return `{"running":true}`, nil
+			}
 			if args[3] == dockercli.InvariantFormat {
 				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
 			}
