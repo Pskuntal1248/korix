@@ -445,7 +445,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return a.Run(c)
 	}); e != nil {
 		if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
-			return fail(failure.Environment, "recovery_evidence_unavailable", evidence.EvidenceError())
+			return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
 		}
 		if errors.Is(e, context.DeadlineExceeded) {
 			return fail(failure.Agent, "agent_timeout", e)
@@ -462,7 +462,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Agent, "agent_error", e)
 	}
 	if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
-		return fail(failure.Environment, "recovery_evidence_unavailable", evidence.EvidenceError())
+		return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
 	}
 
 	if s.Diagnosis != nil {
