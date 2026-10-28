@@ -23,7 +23,8 @@ class Handler(socketserver.StreamRequestHandler):
                 while time.process_time() < deadline:
                     pass
                 with sqlite3.connect("file:" + DATABASE + "?mode=ro", uri=True) as c:
-                    rows = c.execute("select id,value from records order by id limit 101").fetchall()
+                    query = "select tenant,id,value from records order by tenant,id limit 101" if os.environ.get("RECORD_LAYOUT") == "tenant" else "select id,value from records order by id limit 101"
+                    rows = c.execute(query).fetchall()
                 reply = {"records": rows}
             self.wfile.write(json.dumps(reply).encode() + b"\n")
         except (OSError, sqlite3.Error):
