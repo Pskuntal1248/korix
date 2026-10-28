@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"os"
 	"path/filepath"
@@ -205,5 +206,25 @@ func TestJSONIncidentUsesSameEffectFreeAdmission(t *testing.T) {
 	s.Agent.ServiceConfigKeys = nil
 	if _, e = Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
 		t.Fatal("implicit repair scope")
+	}
+}
+
+func TestDiagnosisAdmissionDoesNotExposeHiddenTruth(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	s, e := scenario.Load(filepath.Join(root, "test/multiservice/diagnosis-scenario.yaml"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := json.Marshal(p)
+	if strings.Contains(string(raw), s.Diagnosis.Cause) {
+		t.Fatal("truth exposed")
+	}
+	s.Diagnosis.Component = "absent"
+	if _, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+		t.Fatal("unknown expected component")
 	}
 }
