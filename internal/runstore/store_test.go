@@ -79,3 +79,43 @@ func TestExclusiveStoreOwner(t *testing.T) {
 	}
 	s.Close()
 }
+
+func TestSnapshotKeepsCompleteOrderedEventsDuringAppend(t *testing.T) {
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	id := "run-12345678"
+	if e = s.Create(Record{ID: id}); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; i < 40; i++ {
+			if _, e := s.Append(id, "phase.started", map[string]int{"n": i}); e != nil {
+				done <- e
+				return
+			}
+		}
+		done <- nil
+	}()
+	for i := 0; i < 40; i++ {
+		r, events, e := s.Snapshot(id)
+		if e != nil || r.ID != id {
+			t.Fatal(r, e)
+		}
+		for j, ev := range events {
+			if ev.Seq != uint64(j+1) || ev.RunID != id {
+				t.Fatal(events)
+			}
+		}
+	}
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+	_, events, e := s.Snapshot(id)
+	if e != nil || len(events) != 40 {
+		t.Fatal(len(events), e)
+	}
+}
