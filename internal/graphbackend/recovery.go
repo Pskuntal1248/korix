@@ -262,5 +262,5 @@ func (b *Backend) ReplayAcknowledgedWork(c context.Context, id string) (string, 
 }
 
 func (b *Backend) EvidenceError() error {
-	return errors.Join(b.recoveryEvidenceError, b.helperEvidenceError)
+	return errors.Join(b.lockErr, b.postgresEvidenceError, b.recoveryEvidenceError, b.helperEvidenceError)
 }
