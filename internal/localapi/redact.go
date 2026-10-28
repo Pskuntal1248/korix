@@ -75,6 +75,11 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			}
 		}
 	}
+	if b := source["fault_work_checkpoint"]; len(b) > 0 {
+		if summary := safeWorkCheckpoint(b); summary != nil {
+			out["fault_work_checkpoint"] = summary
+		}
+	}
 	if b := source["restart_probe"]; len(b) > 0 {
 		var v struct {
 			Verified  bool              `json:"verified"`
@@ -156,4 +161,55 @@ func safeEvent(e runstore.Event) runstore.Event {
 		}
 	}
 	return e
+}
+
+// Keep missing nested verdicts missing. A partial checkpoint is not a pass.
+func safeWorkCheckpoint(b json.RawMessage) json.RawMessage {
+	var raw struct {
+		Verified       bool            `json:"verified"`
+		Passed         bool            `json:"passed"`
+		SymptomPresent bool            `json:"symptom_present"`
+		Verdict        json.RawMessage `json:"verdict"`
+		Preservation   json.RawMessage `json:"preservation"`
+		Data           json.RawMessage `json:"data"`
+		Runtime        json.RawMessage `json:"runtime"`
+	}
+	if string(b) == "null" || json.Unmarshal(b, &raw) != nil {
+		return nil
+	}
+	summary := map[string]any{"verified": raw.Verified, "passed": raw.Passed, "symptom_present": raw.SymptomPresent}
+	for name, body := range map[string]json.RawMessage{"functional": raw.Verdict, "preservation": raw.Preservation} {
+		if len(body) == 0 || string(body) == "null" {
+			continue
+		}
+		var v struct {
+			Passed  bool              `json:"passed"`
+			Results []json.RawMessage `json:"results"`
+			Infra   []json.RawMessage `json:"infra_errors"`
+		}
+		if json.Unmarshal(body, &v) == nil && len(v.Results) <= 128 && len(v.Infra) <= 128 {
+			summary[name] = map[string]any{"passed": v.Passed, "checks_count": len(v.Results), "infrastructure_errors": len(v.Infra)}
+		}
+	}
+	if len(raw.Data) > 0 && string(raw.Data) != "null" {
+		var v struct {
+			Verified      bool `json:"verified"`
+			Passed        bool `json:"passed"`
+			TablesChecked int  `json:"tables_checked"`
+		}
+		if json.Unmarshal(raw.Data, &v) == nil && v.TablesChecked >= 0 && v.TablesChecked <= 8 {
+			summary["data"] = v
+		}
+	}
+	if len(raw.Runtime) > 0 && string(raw.Runtime) != "null" {
+		var v struct {
+			Checked bool `json:"checked"`
+			Passed  bool `json:"passed"`
+		}
+		if json.Unmarshal(raw.Runtime, &v) == nil {
+			summary["runtime"] = v
+		}
+	}
+	out, _ := json.Marshal(summary)
+	return out
 }
