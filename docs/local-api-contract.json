@@ -2,6 +2,11 @@
   "api_version": "korix/local-api-v1alpha1",
   "routes": [
     {
+      "method": "POST",
+      "path": "/v1/source-plan",
+      "implemented": true
+    },
+    {
       "method": "GET",
       "path": "/v1/onboarding/schema",
       "implemented": true
@@ -735,6 +740,9 @@
     "onboarding_request": {
       "additionalProperties": false,
       "properties": {
+        "confirm_source_digest": {
+          "type": "string"
+        },
         "profile": {
           "description": "structured JSON; raw private engine evidence withheld by browser projection"
         },
@@ -743,7 +751,8 @@
         },
         "project_id": {
           "type": "string"
-        }
+        },
+        "source": {}
       },
       "required": [
         "project_id"
@@ -815,6 +824,165 @@
         "cancel_requested",
         "cleanup",
         "missing_evidence"
+      ],
+      "type": "object"
+    },
+    "source_plan": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "dockerfile": {
+          "type": "string"
+        },
+        "executed": {
+          "type": "boolean"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "sha256",
+              "bytes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "agent_context": {
+              "type": "string"
+            },
+            "agent_files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "base_image": {
+              "type": "string"
+            },
+            "command": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "install": {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "port": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "base_image",
+            "files",
+            "command",
+            "port",
+            "agent_files",
+            "agent_context"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "api_version",
+        "digest",
+        "dockerfile",
+        "files",
+        "spec",
+        "executed",
+        "limits"
+      ],
+      "type": "object"
+    },
+    "source_spec": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_context": {
+          "type": "string"
+        },
+        "agent_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base_image": {
+          "type": "string"
+        },
+        "command": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "install": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "port": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base_image",
+        "files",
+        "command",
+        "port",
+        "agent_files",
+        "agent_context"
       ],
       "type": "object"
     },
