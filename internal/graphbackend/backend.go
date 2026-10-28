@@ -24,40 +24,45 @@ import (
 )
 
 type Backend struct {
-	recoveryGrant       bool
-	RecoverySink        func(sqliterecovery.Event) error
-	recoveryPlan        *sqliterecovery.Plan
-	recoveryHash        string
-	recoveryLost        bool
-	recoveryUsed        bool
-	diagnosisEnabled    bool
-	diagnosisSubmission *diagnosis.Submission
-	ExpectedAckSHA256   string
-	ackStarted          bool
-	ackPlan             *ackwork.Plan
-	AckReport           *ackwork.Report
-	AckSink             func(ackwork.Event) error
-	configMissing       map[string]bool
-	configFaultValues   map[string]string
-	configPlan          *configfile.Plan
-	configKeys          map[string]bool
-	cpuFault            map[string]int64
-	originalCPU         map[string]int64
-	isolated            map[string]bool
-	dataPlan            *dataseed.Plan
-	serviceEnvKeys      map[string]map[string]bool
-	Images              []dockercli.ImageIdentity
-	DataEvidence        *dataseed.Evidence
-	ExpectedDataSHA256  string
-	ExpectedInputDigest string
-	RunID, ProjectDir   string
-	Exec                dockercli.Exec
-	Policy              application.Policy
-	Prepared            *application.ComposePlan
-	primary             *dockerbackend.Backend
-	services            map[string]*dockerbackend.Backend
-	order               []string
-	readiness           map[string]*scenario.Scenario
+	recoveryEvidenceError error
+	replayGrant           bool
+	replayUsed            bool
+	recoveryRestored      bool
+	ReplaySink            func(ackwork.Event) error
+	recoveryGrant         bool
+	RecoverySink          func(sqliterecovery.Event) error
+	recoveryPlan          *sqliterecovery.Plan
+	recoveryHash          string
+	recoveryLost          bool
+	recoveryUsed          bool
+	diagnosisEnabled      bool
+	diagnosisSubmission   *diagnosis.Submission
+	ExpectedAckSHA256     string
+	ackStarted            bool
+	ackPlan               *ackwork.Plan
+	AckReport             *ackwork.Report
+	AckSink               func(ackwork.Event) error
+	configMissing         map[string]bool
+	configFaultValues     map[string]string
+	configPlan            *configfile.Plan
+	configKeys            map[string]bool
+	cpuFault              map[string]int64
+	originalCPU           map[string]int64
+	isolated              map[string]bool
+	dataPlan              *dataseed.Plan
+	serviceEnvKeys        map[string]map[string]bool
+	Images                []dockercli.ImageIdentity
+	DataEvidence          *dataseed.Evidence
+	ExpectedDataSHA256    string
+	ExpectedInputDigest   string
+	RunID, ProjectDir     string
+	Exec                  dockercli.Exec
+	Policy                application.Policy
+	Prepared              *application.ComposePlan
+	primary               *dockerbackend.Backend
+	services              map[string]*dockerbackend.Backend
+	order                 []string
+	readiness             map[string]*scenario.Scenario
 }
 
 func NewOS(id, root string, p application.Policy) *Backend {
@@ -151,6 +156,10 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		dataPlan = &p
 	}
+	b.recoveryEvidenceError = nil
+	b.replayGrant = false
+	b.replayUsed = false
+	b.recoveryRestored = false
 	b.recoveryPlan = nil
 	b.recoveryHash = ""
 	b.recoveryLost = false
@@ -322,8 +331,24 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 	}
 	b.recoveryGrant = false
+	if b.recoveryPlan != nil && b.recoveryPlan.Config.Snapshot == "before-acknowledged" && (b.ackPlan == nil || b.ReplaySink == nil) {
+		return errors.New("stale snapshot needs declared acknowledged work and durable replay sink")
+	}
 	if s.Agent != nil {
 		for _, tool := range s.Agent.Tools {
+			if tool == "replay_acknowledged_work" {
+				if b.recoveryPlan == nil || b.recoveryPlan.Config.Snapshot != "before-acknowledged" {
+					return errors.New("replay outside stale recovery")
+				}
+				allowed := false
+				for _, id := range s.Agent.AllowedServices {
+					allowed = allowed || id == b.recoveryPlan.Config.Service
+				}
+				if !allowed {
+					return errors.New("replay service not allowed")
+				}
+				b.replayGrant = true
+			}
 			if tool == "restore_sqlite_backup" {
 				allowed := false
 				for _, id := range s.Agent.AllowedServices {
