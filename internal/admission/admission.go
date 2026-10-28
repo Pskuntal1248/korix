@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
+	"github.com/Pskuntal1248/korix/internal/pglock"
 	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
@@ -61,7 +62,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"postgres_lock_status": true, "release_postgres_lock": true, "replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -259,6 +260,15 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			if (tool == "read_source" || tool == "write_source" || tool == "rebuild_app") && p.Source == nil {
 				return p, errors.New("source tool requires explicit source repair contract")
 			}
+			if tool == "postgres_lock_status" || tool == "release_postgres_lock" {
+				allowed := false
+				for _, id := range s.Agent.AllowedServices {
+					allowed = allowed || (p.Postgres != nil && id == p.Postgres.Config.Service)
+				}
+				if !allowed {
+					return p, errors.New("PG lock tools require declared PG service scope")
+				}
+			}
 			if tool == "replay_acknowledged_work" && (p.Recovery == nil || p.Recovery.Config.Snapshot != "before-acknowledged") {
 				return p, errors.New("replay requires stale archive contract")
 			}
@@ -313,6 +323,18 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	for _, f := range resolved.Faults {
 		if !ids[f.Target] {
 			return p, errors.New("fault target missing from admitted app")
+		}
+		if f.Type == scenario.FaultPostgresLock {
+			if p.Postgres == nil || f.Target != p.Postgres.Config.Service || len(resolved.Faults) != 1 || len(f.Params) != 1 {
+				return p, errors.New("lock fault outside admitted PG")
+			}
+			if e := (pglock.Contract{Run: "run-admission-lock", Table: f.Params["table"]}).Validate(p.Postgres.Prepared); e != nil {
+				return p, e
+			}
+			if len(p.Postgres.Prepared.Fixture.Tables) < 2 {
+				return p, errors.New("lock requires separate declared unaffected table")
+			}
+			continue
 		}
 		if f.Type == scenario.FaultSQLiteTableLoss {
 			if p.Recovery == nil || f.Target != p.Recovery.Config.Service || f.Target == s.App.Compose.Service || len(f.Params) != 0 || len(resolved.Faults) != 1 {
