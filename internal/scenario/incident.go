@@ -41,6 +41,7 @@ func IncidentCatalog() []IncidentRecipe {
 	graphSource.Title = "Declared service source regression breaks a dependent operation"
 	graphSource.Requirements = []string{"policy-admitted graph with one explicit source.service default-Dockerfile build", "allowedServices grants the same target", "fixed source tools address only that service", "independent symptom, unrelated data/runtime preservation and restart"}
 	all = append(all, graphSource)
+	all = append(all, IncidentRecipe{ID: "dependency-postgres-lock", Version: "1", Title: "Run-owned PostgreSQL table lock blocks business reads", SourceURL: "https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/problems/postgres_lock_contention_product_catalog.py", Fidelity: "Inspired exact run-owned ACCESS EXCLUSIVE holder only. No Kubernetes, external credentials, replicas or arbitrary SQL. Fault-boundary rows of locked table explicitly deferred, complete direct contents required after release.", Requirements: []string{"reviewed PG adapter with locked and unaffected declared tables", "explicit release_postgres_lock service grant", "independent business symptom and unrelated preservation; bounded90s agent/30s grade"}})
 	return all
 }
 
@@ -68,6 +69,29 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "dependency-postgres-lock" {
+		if s.App.Compose == nil || s.App.Data == nil || s.App.Data.Postgres == nil || i.Target != s.App.Data.Postgres.Service || i.Key == "" || i.Value != "" || s.Agent == nil || len(s.Preserve) == 0 {
+			return nil, nil, fmt.Errorf("lock incident requires declared PG table and preservation")
+		}
+		allowed, tool, found := false, false, false
+		for _, id := range s.Agent.AllowedServices {
+			allowed = allowed || id == i.Target
+		}
+		for _, t := range s.Agent.Tools {
+			tool = tool || t == "release_postgres_lock"
+		}
+		for _, c := range s.Checks {
+			found = found || c.ID == i.ExpectedCheck
+		}
+		if !allowed || !tool || !found {
+			return nil, nil, fmt.Errorf("lock incident needs scoped release and symptom")
+		}
+		clone := *s
+		clone.Mode = ModeCustomFault
+		clone.Incident = nil
+		clone.Faults = []Fault{{ID: "incident-pg-lock", Type: FaultPostgresLock, Target: i.Target, Params: map[string]string{"table": i.Key}, Expect: []string{i.ExpectedCheck}}}
+		return &clone, recipe, nil
 	}
 	if i.ID == "source-behavior-regression" {
 		found := false
