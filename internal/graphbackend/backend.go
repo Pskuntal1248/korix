@@ -20,6 +20,7 @@ import (
 )
 
 type Backend struct {
+	dataPlan            *dataseed.Plan
 	serviceEnvKeys      map[string]map[string]bool
 	Images              []dockercli.ImageIdentity
 	DataEvidence        *dataseed.Evidence
@@ -218,6 +219,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 	}
 	if dataPlan != nil {
+		b.dataPlan = dataPlan
 		evidence, e := b.seedData(ctx, *dataPlan)
 		b.DataEvidence = &evidence
 		if e != nil {
