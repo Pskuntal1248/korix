@@ -29,3 +29,23 @@ func TestReconnectRequiresAllowlistAndServiceScope(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func (f *reconnectFake) RestoreServiceCPU(context.Context, string) (string, error) {
+	f.calls++
+	return "original quota", nil
+}
+func TestCPURestoreScope(t *testing.T) {
+	f := &reconnectFake{}
+	p, _ := NewPolicy([]string{ToolRestoreServiceCPU}, nil, Limits{})
+	s := &Server{Policy: p, Exec: f, AllowedServices: map[string]bool{"db": true}}
+	for _, r := range []Request{{Tool: ToolRestoreServiceCPU, Args: map[string]string{"service": "other"}}, {Tool: ToolRestoreServiceCPU, Args: map[string]string{"service": "db", "cpu": "0"}}} {
+		_, v := s.Do(context.Background(), r)
+		if v.OK || f.calls != 0 {
+			t.Fatal(v)
+		}
+	}
+	_, v := s.Do(context.Background(), Request{Tool: ToolRestoreServiceCPU, Args: map[string]string{"service": "db"}})
+	if !v.OK || f.calls != 1 {
+		t.Fatal(v)
+	}
+}
