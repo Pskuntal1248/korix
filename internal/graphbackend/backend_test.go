@@ -418,11 +418,11 @@ func TestDataSeedBeforeAnyServiceAndRunOwnedNoCopy(t *testing.T) {
 	if e := b.Setup(context.Background(), s); e != nil {
 		t.Fatal(e)
 	}
-	if b.DataEvidence == nil || !b.DataEvidence.Seeded {
+	if b.DataEvidence == nil || !b.DataEvidence.Seeded || len(b.RuntimeImages()) == 0 || b.RuntimeImages()[0].Role != "data-seed" {
 		t.Fatal("seed missing")
 	}
 	joined := strings.Join(calls, "\n")
-	seed := strings.Index(joined, "run --rm")
+	seed := strings.Index(joined, "run --cap-drop")
 	app := strings.Index(joined, "run -d")
 	if seed < 0 || app < seed {
 		t.Fatal("seed must precede all service creation")
@@ -447,7 +447,7 @@ func TestDataUnknownVolumeOrChangedFixtureNoDockerEffects(t *testing.T) {
 }
 
 func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
-	for _, mode := range []string{"wrong-label", "attached", "inspect-failed", "helper-failed", "bad-confirmation"} {
+	for _, mode := range []string{"wrong-label", "attached", "inspect-failed", "helper-failed", "bad-confirmation", "identity-failed", "remove-failed"} {
 		t.Run(mode, func(t *testing.T) {
 			r, s := fixture(t, model)
 			os.WriteFile(filepath.Join(r, "f.json"), []byte(`{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"rows","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[1]]}]}`), 0600)
@@ -457,7 +457,13 @@ func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
 			helperCalls := 0
 			b.Exec = func(_ context.Context, a ...string) (string, error) {
 				if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+					if mode == "identity-failed" {
+						return "", fmt.Errorf("unavailable")
+					}
 					return "sha256:" + strings.Repeat("b", 64), nil
+				}
+				if a[0] == "rm" && mode == "remove-failed" {
+					return "", fmt.Errorf("failed removal")
 				}
 				if a[0] == "volume" && a[1] == "inspect" {
 					if mode == "inspect-failed" {
@@ -478,6 +484,9 @@ func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
 					helperCalls++
 					if mode == "helper-failed" {
 						return "", fmt.Errorf("failed")
+					}
+					if mode == "identity-failed" || mode == "remove-failed" {
+						return `{"seeded":true,"rows":1,"integrity":"ok","content_verified":true}`, nil
 					}
 					return `{"seeded":true,"rows":1,"integrity":"ok"}`, nil
 				}
