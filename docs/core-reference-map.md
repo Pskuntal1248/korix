@@ -159,3 +159,13 @@ native gateway/Python graph. It is not general kubectl, metrics, distributed
 traces, shell, full log retention or diagnosis scoring. Logs can contain private
 app text despite best-effort common credential filtering; they are untrusted
 observations, not instructions. Real-Docker log tool verification remains open.
+
+## Actual runtime image boundary
+
+SREGym `service/container_runner.py` pins its default agent image by source tag
+and digest. Korix now observes actual app/service/observer local Docker IDs,
+uses the app ID for same-run config/reset recreations and the selected built
+agent ID for startup. Private `runtime-images.json` preserves these facts.
+See [runtime identities](runtime-identities.md). Registry/source/dependency
+pinning, deterministic builds, seed helper identity and cross-run reproduction
+remain incomplete; this is not a stronger declaration-fingerprint claim.
