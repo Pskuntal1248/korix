@@ -401,7 +401,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return failure.New(failure.Environment, "fault_data_unverifiable", e)
 		}
 		res.FaultDataVerification = data
-		if data != nil && !data.Passed {
+		if !faultDataAccepted(s, data) {
 			return failure.New(failure.Environment, "fault_changed_preserved_data", errors.New("seeded fixture changed before agent handoff"))
 		}
 		v, e := verifyFaultRuntimeInvariants(c, b)
@@ -451,7 +451,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			if e != nil {
 				return e
 			}
-			if data != nil && !data.Passed {
+			if !faultDataAccepted(s, data) {
 				return errors.New("fault-time work changed preserved data")
 			}
 			inv, e := verifyFaultRuntimeInvariants(c, b)
@@ -541,6 +541,17 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}
 	if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
 		return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
+	}
+	if ready, ok := b.(interface {
+		RepairReady(context.Context) (bool, error)
+	}); ok {
+		v, e := ready.RepairReady(ctx)
+		if e != nil {
+			return fail(failure.Environment, "repair_constraint_unverifiable", e)
+		}
+		if !v {
+			return fail(failure.App, "database_lock_not_released", errors.New("confirmed run-owned lock remains; full table rows not claimed"))
+		}
 	}
 
 	if pending != nil {
@@ -817,4 +828,17 @@ func infraErr(v checks.Verdict) error {
 		return nil
 	}
 	return failure.New(failure.Environment, "check_infrastructure_error", errors.New(strings.Join(v.Infra, "; ")))
+}
+
+// Only this declared fault boundary may accept scoped observation. Normal
+// grading and every stability/restart check still require complete data proof.
+func faultDataAccepted(s *scenario.Scenario, v *dataseed.Verification) bool {
+	if v == nil {
+		return true
+	}
+	if v.FaultScope == nil {
+		return v.Verified && v.Passed
+	}
+	f := v.FaultScope
+	return !v.Verified && !v.Passed && v.Reason == "confirmed_postgres_lock_rows_deferred" && len(s.Faults) == 1 && s.Faults[0].Type == scenario.FaultPostgresLock && f.Verified && f.Passed && f.TablesChecked > 0 && f.TemporarilyUnobserved == 1
 }
