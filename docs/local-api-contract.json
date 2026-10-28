@@ -3,6 +3,11 @@
   "routes": [
     {
       "method": "POST",
+      "path": "/v1/project-plan",
+      "implemented": true
+    },
+    {
+      "method": "POST",
       "path": "/v1/source-plan",
       "implemented": true
     },
@@ -994,6 +999,9 @@
     "onboarding_request": {
       "additionalProperties": false,
       "properties": {
+        "confirm_project_digest": {
+          "type": "string"
+        },
         "confirm_source_digest": {
           "type": "string"
         },
@@ -1006,6 +1014,7 @@
         "project_id": {
           "type": "string"
         },
+        "project_snapshot": {},
         "source": {}
       },
       "required": [
@@ -1026,6 +1035,82 @@
       "required": [
         "id",
         "name"
+      ],
+      "type": "object"
+    },
+    "project_snapshot_plan": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "executed": {
+          "type": "boolean"
+        },
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "sha256",
+              "bytes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "spec": {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "files"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "api_version",
+        "digest",
+        "files",
+        "spec",
+        "executed"
+      ],
+      "type": "object"
+    },
+    "project_snapshot_spec": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
       ],
       "type": "object"
     },
