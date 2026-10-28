@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"net/url"
 	"path"
 	"regexp"
@@ -23,6 +24,7 @@ import (
 // Tool names the gateway can serve. A scenario's agent.tools allowlist selects
 // among them; anything else is refused.
 const (
+	ToolSubmitDiagnosis   = "submit_diagnosis"
 	ToolSetServiceConfig  = "set_service_config"
 	ToolRestoreServiceCPU = "restore_service_cpu"
 	ToolReconnectService  = "reconnect_service"
@@ -46,7 +48,7 @@ const (
 	ToolLLM = "llm"
 )
 
-var known = map[string]bool{
+var known = map[string]bool{ToolSubmitDiagnosis: true,
 	ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
@@ -214,6 +216,10 @@ func (p *Policy) Check(r Request) error {
 	case ToolRestoreServiceCPU, ToolReconnectService, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		if len(r.Args) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) {
 			return deny("service tool requires one declared service ID")
+		}
+	case ToolSubmitDiagnosis:
+		if len(r.Args) != 2 || diagnosis.Valid(r.Args["component"], r.Args["cause"]) != nil {
+			return deny("diagnosis requires component/cause labels")
 		}
 	case ToolGetEnv, ToolRestartApp, ToolSubmit:
 		if len(r.Args) != 0 {
