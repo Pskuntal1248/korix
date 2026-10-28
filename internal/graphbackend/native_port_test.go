@@ -154,6 +154,7 @@ func TestNativePortSQLiteGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
+	trackDeclaredEnvironmentFake(b)
 	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
@@ -264,7 +265,7 @@ func TestNativePortSQLiteGraphWithFakeDocker(t *testing.T) {
 			if res.DataVerification == nil || !res.DataVerification.Passed {
 				t.Fatal("failed operation lost data evidence")
 			}
-			if e != nil || res.Passed || !res.Scored || res.Reason != "checks_failed" || hits != 5 {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" || hits != 5 {
 				t.Fatalf("no-repair false pass result=%+v err=%v", res, e)
 			}
 		} else if mode == "corrupt-data" || mode == "missing-original" {
