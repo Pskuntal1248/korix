@@ -55,6 +55,9 @@ func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, true)
 }
+func TestLiveNativeMissingConfigCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, false, true, true)
+}
 func TestLiveNativeDiagnosisCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, true, true)
 }
@@ -73,6 +76,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	ackWork := len(cpuMode) >= 4 && cpuMode[3]
 	jsonIncident := len(cpuMode) >= 5 && cpuMode[4]
 	diagnosisMode := len(cpuMode) >= 6 && cpuMode[5]
+	missingConfig := len(cpuMode) >= 7 && cpuMode[6]
 	fileConfig := len(cpuMode) >= 3 && cpuMode[2]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
@@ -166,6 +170,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		}
 		if diagnosisMode && hits == 4 {
 			args = `{"component":"db","cause":"json-config-value-invalid"}`
+			if missingConfig {
+				args = `{"component":"db","cause":"json-config-key-missing"}`
+			}
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: string(rune('a' + hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
 		hits++
@@ -224,6 +231,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if diagnosisMode {
 		fixture = "test/multiservice/diagnosis-scenario.yaml"
+	}
+	if missingConfig {
+		fixture = "test/multiservice/missing-config-scenario.yaml"
 	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
