@@ -18,9 +18,9 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docke
 ```
 
 The local route runs formatting/vet/race/build, six actual Python graph unit tests,
-both actual native-Python CLI/fake-provider/backend flows, joined dependency-config graph/SQLite/native-agent success and negative cases, Docker-gate compile
+both actual native-Python CLI/fake-provider/backend flows, joined dependency-config and actual native-port API/SQLite/native-agent success and negative cases, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
-Docker route additionally builds synthetic fixtures and runs six native CLI
+Docker route additionally builds synthetic fixtures and runs seven native CLI
 gates, including fresh two-repeat graph/seed/process/dependency deployments.
 No `.env` or external model key is read. Docker may download public images and
 Python packages. It touches only generated labeled test resources, although
