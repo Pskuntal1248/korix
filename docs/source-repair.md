@@ -66,3 +66,18 @@ operations in this API plumbing test are simulated; the separate actual
 Python/LangGraph production-backend source test owns candidate/image semantics
 with simulated Docker replies. These evidence layers are not a real Docker API
 end-to-end proof. API model execution remains disabled.
+
+
+## Restart and traffic validation
+
+The production-backend native source test now enables the existing admitted
+`restart: [app]` probe. Repaired source must still satisfy business/unrelated
+checks and selected runtime constraints after its process restarts. A synthetic
+candidate that serves correctly once but changes on second boot fails independent
+restart grading, rather than passing on its first healthy response. The positive
+case also records bounded read-only business traffic during the fault/repair
+interval and verifies its stopped/verified summary. Expected failure samples are
+observations, not failures of final repair. This does not guarantee continuous
+availability during rebuild or implement a Kubernetes rolling rollout. These
+remain actual local Python process/native-tool tests with simulated Docker and
+scripted provider decisions, not real deployment or model-quality evidence.
