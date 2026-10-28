@@ -81,3 +81,39 @@ engine and selected/duplicate/missing/private-extra fixtures. New real-Docker
 proof remains open. Source basis inspected: SREGym env_variable_shadowing.py and
 its mitigation oracle independently verify declared configuration alongside
 functional content. This is not Kubernetes duplicate-env or rollout reproduction.
+
+## Mutating-tool boundary guard (graph runtime)
+
+The gateway now runs a controller-only constraint check after every scoped
+set-env/config, restart, reconnect, CPU restore, SQLite restore or accepted-work
+replay call, even when that call reports an error. App running state/HTTP health
+and data contents are deliberately excluded from this guard: allowed repair may
+restart processes or restore data. Independent data/functional grading remains
+separate. The guard checks original image/resource/security/network/mount
+projections, permitting the exact confirmed injected CPU reduction or network
+detachment until restored. It preserves declared non-writable env/config keys
+at original or exact injected state. Expressly writable keys may take candidate
+values while the agent investigates; final strict original projection still
+applies at grading. Primary environment is writable only if set_env is offered.
+
+A confirmed violation latches an agent-class scored failure. An unavailable or
+malformed observation latches an environment-class unscored failure. Later
+restoration and submit cannot erase either result, and subsequent mutations
+are refused before effects. Read-only investigation/submit remains available;
+the agent sees a generic refusal, never hidden values or oracle detail. Existing
+durable started/ended tool evidence retains the refused action status.
+
+This is not continuous enforcement: changes entirely between observations,
+changes outside this projection, helper/host/network-policy integrity and
+arbitrary app-code behavior remain unproven. Direct backend methods are not a
+public untrusted-agent API; the restricted gateway owns this boundary. Repeated
+full inspect/config-helper reads add latency inside the existing call deadline.
+A deadline that prevents observation is uncertainty, never an assumed pass.
+
+Automated controller tests latch a temporary resource change even after its
+later restoration, distinguish malformed observation, and block another effect
+after the latch. The native own-app Python/HTTP/TCP/SQLite repair path covers
+transient runtime and unrelated JSON-config drift restored before submit, plus
+observation failure. Docker/provider responses are simulated. Existing network,
+CPU, missing-key, full/stale snapshot restore and replay native paths pass the
+guard; no new actual Docker or model-quality evidence follows.
