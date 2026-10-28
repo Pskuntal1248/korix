@@ -92,3 +92,15 @@ func TestDuringWorkloadProjectionWithholdsChecksAndRows(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestSourceRepairProjectionWithholdsSourceAndImage(t *testing.T) {
+	raw := json.RawMessage(`{"source_repair":{"configured":true,"snapshot":true,"builds":2,"deployments":2,"last_deployment_confirmed":true,"evidence_failed":false,"source":"PRIVATE","image":"SECRET","path":"SECRET"}}`)
+	b := safeResult(raw)
+	if !strings.Contains(string(b), `"source_repair"`) || strings.Contains(string(b), "PRIVATE") || strings.Contains(string(b), "SECRET") {
+		t.Fatal(string(b))
+	}
+	b = safeResult(json.RawMessage(`{"source_repair":{"builds":99,"deployments":0}}`))
+	if strings.Contains(string(b), "source_repair") {
+		t.Fatal("unbounded summary", string(b))
+	}
+}
