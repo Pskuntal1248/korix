@@ -163,6 +163,7 @@ func TestNativeDiagnosisGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
+	trackDeclaredEnvironmentFake(b)
 	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt", "wrong-diagnosis", "missing-diagnosis", "correct-diagnosis-bad-repair"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
