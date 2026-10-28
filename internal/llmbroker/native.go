@@ -77,7 +77,7 @@ func (b *Broker) nativeTools() []Tool {
 				required = append(required, "content")
 			}
 		case "rebuild_app":
-			desc = "Build current explicit private source candidate and recreate with current scoped runtime; independent checks determine success. Four candidate builds maximum."
+			desc = "Build current explicit private source candidate for the fixed declared source target and recreate with current scoped runtime; independent checks determine success. Four candidate builds maximum."
 		case "service_metrics":
 			desc = "Read one numeric Docker CPU/memory/process/thread and configured-limit sample for a permitted service. Not CFS throttling evidence or Prometheus."
 			props["service"] = map[string]any{"type": "string"}
