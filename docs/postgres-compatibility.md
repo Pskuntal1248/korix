@@ -99,3 +99,37 @@ https://raw.githubusercontent.com/docker-library/postgres/master/docker-entrypoi
 
 Official source release:
 https://www.postgresql.org/ftp/source/v16.10/
+
+## Bounded table-lock incident
+
+`dependency-postgres-lock` version1 (or custom `postgres_table_lock`) selects one
+existing fixture table on the declared PG service. Incident `key` is the table;
+`value` is empty. Require at least one other declared unaffected table, a scoped
+`release_postgres_lock` grant, independent business symptom and preserved health.
+The adapter refuses ACK-write combinations and limits agent/grade phases to90s/30s.
+A fixed controller session holds ACCESS EXCLUSIVE for at most600s. It records
+private fsynced intent and confirmation, including exact run application name,
+PID/backend-start, table and granted lock. No agent-selected SQL or PID is exposed.
+
+During the fault the locked table cannot truthfully be read. Public
+`fault_data_verification.fault_scope` therefore reports checks of unaffected
+tables and `temporarily_unobserved:1`; top-level `verified`/`passed` stay false.
+Only this confirmed lock fault boundary accepts that scope. It is not full row
+integrity proof. A confirmed still-held lock after repair is a scored failure;
+unavailable or changed evidence is unscored. Full direct original data, runtime,
+business, restart and selected stability checks must pass after release.
+
+`postgres_lock_status(service)` reads only the confirmed declared holder/effect.
+`release_postgres_lock(service)` reinspects volume, cluster/settings and exact
+PID/backend-start before one termination attempt. Missing receipts or uncertain
+termination latch failure and forbid retry. Teardown removes the run-owned app
+container, including its holder; timeout also bounds the holder if the controller
+is interrupted. Ordinary API results/exports omit PID, table, timestamps and row
+values. Private `postgres-lock.jsonl` survives reopening success/failure/cancelled
+runs. Actual local PostgreSQL/app/LangGraph tests cover release, unreleased and
+wrong-target failures, row loss, three post-repair samples, reacquired lock,
+wrong mount and lost receipt. These still simulate Docker identities and use a
+scripted provider, not a real model or real container validation.
+
+Reference mechanism inspected, not embedded:
+https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/problems/postgres_lock_contention_product_catalog.py
