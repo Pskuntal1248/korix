@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/ledger"
@@ -52,7 +53,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 	}
 	repo := root
 	root = t.TempDir()
-	for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py", "test/multiservice/node-sqlite/server.js", "test/multiservice/node-sqlite/Dockerfile"} {
+	for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/ack-work.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py", "test/multiservice/node-sqlite/server.js", "test/multiservice/node-sqlite/Dockerfile"} {
 		b, e := os.ReadFile(filepath.Join(repo, p))
 		if e != nil {
 			t.Fatal(e)
@@ -72,7 +73,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		os.WriteFile(composePath, []byte(strings.Replace(string(b), "context: tcp-db", "context: node-sqlite", 1)), 0600)
+		os.WriteFile(composePath, []byte(strings.ReplaceAll(strings.Replace(string(b), "context: tcp-db", "context: node-sqlite", 1), "environment: {", "environment: {ACK_WRITES: \"enabled\", ")), 0600)
 	}
 	good, _ := os.ReadFile(filepath.Join(root, sourcePath))
 	bad := strings.Replace(string(good), `mode = os.environ.get("RECORDS_MODE", "ok")`, `mode = "broken"`, 1)
@@ -92,6 +93,16 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 	s.Agent.Task = "The application operation is failing. Investigate using available tools, repair the cause, then submit."
 	s.Agent.Tools = []string{"http_get", "service_status", "read_source", "write_source", "rebuild_app", "llm", "submit"}
 	s.RestartProbe = []string{"db"}
+	if nodeDB {
+		s.App.Data.Seed.VerificationPolicy = "preserve-original"
+		s.App.Data.Acknowledged = &ackwork.Config{Path: "/synthetic-write", Fixture: "test/multiservice/ack-work.json", Timing: "after-fault"}
+		for i := range s.Checks {
+			if s.Checks[i].ID == "declared-data" {
+				s.Checks[i].JSONEquals = ""
+				s.Checks[i].Body = "declared-second-record"
+			}
+		}
+	}
 	cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", sourceFile}, Editable: []string{sourceFile}}
 	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: sourceFile, Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 	if e != nil {
@@ -141,7 +152,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 			appRuntime = node
 		}
 		cmd := exec.Command(appRuntime, path)
-		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1"}, env...)...)
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1", "ACK_WRITES=enabled"}, env...)...)
 		if e := cmd.Start(); e != nil {
 			t.Fatal(e)
 		}
@@ -167,6 +178,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 	candidateScript := ""
 	buildSequence := 0
 	otherRuntimeDrift := false
+	falseAck := ""
 	b.ResourceReader = nil
 	b.Policy.TrustedLocalBuild = true
 	b.Exec = func(c context.Context, a ...string) (string, error) {
@@ -251,7 +263,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 				if candidateScript != "" {
 					script = candidateScript
 				}
-				dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv)
+				dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv, "TEST_FALSE_ACK="+falseAck)
 			}
 		case "run":
 			if strings.Contains(line, "--name korix-app-") && strings.Contains(line, "-db ") {
@@ -272,7 +284,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 				if candidateScript != "" {
 					script = candidateScript
 				}
-				dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv)
+				dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv, "TEST_FALSE_ACK="+falseAck)
 			}
 			// Run only the FIXED controller SQLite helper against this test's temp DB.
 			// Only these authored test app processes and the fixed helper execute locally.
@@ -288,13 +300,36 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 		return "", nil
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "wrong-repair", "no-rebuild", "corrupt-data", "other-runtime-drift", "evidence-failure", "stable", "stability-data", "stability-runtime", "stability-readiness"} {
+	for repeat, mode := range []string{"repair", "wrong-repair", "no-rebuild", "corrupt-data", "other-runtime-drift", "evidence-failure", "stable", "stability-data", "stability-runtime", "stability-readiness", "lost-accepted-row", "false-ack", "during-source-repair"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
 		}
 		if mode == "stable" || strings.HasPrefix(mode, "stability-") {
 			s.Stability = &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}
+		}
+		if !nodeDB && (mode == "lost-accepted-row" || mode == "false-ack" || mode == "during-source-repair") {
+			continue
+		}
+		receiptFile := filepath.Join(t.TempDir(), "receipts.jsonl")
+		b.AckSink = func(ev ackwork.Event) error {
+			f, e := os.OpenFile(receiptFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			if e != nil {
+				return e
+			}
+			defer f.Close()
+			if e = json.NewEncoder(f).Encode(ev); e != nil {
+				return e
+			}
+			return f.Sync()
+		}
+		falseAck = ""
+		if mode == "false-ack" {
+			falseAck = "enabled"
+		}
+		if mode == "during-source-repair" {
+			s.App.Data.Acknowledged.Timing = "during-repair"
+			s.App.Data.Acknowledged.IntervalMS = 1000
 		}
 		otherRuntimeDrift = false
 		candidateScript = ""
@@ -317,6 +352,24 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 		dbEnv = ""
 		hits := 0
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if mode == "during-source-repair" && (hits == 0 || hits == 4) {
+				want := 2
+				if hits == 4 {
+					want = 4
+				}
+				deadline := time.Now().Add(4 * time.Second)
+				for {
+					body, _ := os.ReadFile(receiptFile)
+					if strings.Count(string(body), "\n") >= want {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Error("accepted writes did not span source rebuild")
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			var req struct {
 				Messages []llmbroker.Message `json:"messages"`
 			}
@@ -385,8 +438,12 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 			if e != nil {
 				return e
 			}
-			if streamErr == nil && mode == "corrupt-data" {
-				out, e := exec.CommandContext(c, python, "-c", `import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute("UPDATE records SET value='changed' WHERE id=1");c.commit();c.close()`, database).CombinedOutput()
+			if streamErr == nil && (mode == "corrupt-data" || mode == "lost-accepted-row") {
+				sql := "UPDATE records SET value='changed' WHERE id=1"
+				if mode == "lost-accepted-row" {
+					sql = "DELETE FROM records WHERE id=11"
+				}
+				out, e := exec.CommandContext(c, python, "-c", `import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute(sys.argv[2]);c.commit();c.close()`, database, sql).CombinedOutput()
 				if e != nil {
 					return fmt.Errorf("test mutation %s %w", out, e)
 				}
@@ -418,7 +475,24 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 		cancel()
 		l.Close()
 		provider.Close()
-		if mode == "repair" || mode == "stable" {
+		if mode == "false-ack" {
+			if e == nil || res.Passed || res.Scored || res.Reason != "fault_acknowledged_work_unverified" || hits != 0 {
+				t.Fatalf("false ack accepted %+v %v", res, e)
+			}
+		} else if mode == "lost-accepted-row" {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "seeded_data_changed" {
+				t.Fatalf("accepted row lost %+v %v", res, e)
+			}
+		} else if mode == "repair" || mode == "stable" || mode == "during-source-repair" {
+			if nodeDB {
+				receipt, e := os.ReadFile(receiptFile)
+				if e != nil || strings.Count(string(receipt), `"state":"acknowledged"`) != 2 {
+					t.Fatalf("durable receipt evidence %s %v", receipt, e)
+				}
+			}
+			if nodeDB && (res.AcknowledgedWork == nil || res.AcknowledgedWork.Acknowledged != 2 || !res.AcknowledgedWork.Verified || !res.AcknowledgedWork.Passed) {
+				t.Fatalf("ACK evidence %+v", res.AcknowledgedWork)
+			}
 			if e != nil || !res.Passed || !res.Scored || res.DataVerification == nil || !res.DataVerification.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed || res.SourceRepair == nil || res.SourceRepair.Deployments != 2 {
 				t.Fatalf("repeat%d %+v %v", repeat, res, e)
 			}
