@@ -301,6 +301,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if b.ExpectedAckSHA256 != "" && p.SHA256 != b.ExpectedAckSHA256 {
 			return errors.New("ack fixture changed after admission")
 		}
+		if p.Config.Timing == "after-fault" && b.recoveryPlan != nil {
+			return errors.New("fault-time work incompatible with recovery")
+		}
 		b.ackPlan = &p
 		b.ackStarted = false
 	}
