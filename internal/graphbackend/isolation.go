@@ -95,7 +95,12 @@ func (b *Backend) VerifyFaultRuntimeInvariants(c context.Context) (runner.Runtim
 	for _, id := range b.order {
 		var one runner.RuntimeInvariants
 		var e error
-		if b.isolated[id] {
+		if b.cpuFault[id] != 0 && b.isolated[id] {
+			return v, errors.New("combined topology/quota fault unsupported")
+		}
+		if b.cpuFault[id] != 0 {
+			one, e = b.services[id].VerifyCPUFaultInvariant(c, b.cpuFault[id])
+		} else if b.isolated[id] {
 			one, e = b.services[id].VerifyDetachedInvariant(c, "korix-net-"+b.RunID)
 		} else {
 			one, e = b.services[id].VerifyRuntimeInvariants(c)
