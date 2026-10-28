@@ -130,4 +130,4 @@ func Prepare(root string, c Config, g application.ComposePlan, primary string) (
 	p.FixtureSHA256 = hex.EncodeToString(h[:])
 	p.Rows = p.Prepared.Rows
 	return p, nil
-    }
+}
