@@ -682,6 +682,31 @@
             }
           },
           "type": "object"
+        },
+        "workload": {
+          "additionalProperties": false,
+          "properties": {
+            "checks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "duringRepair": {
+              "type": "boolean"
+            },
+            "interval": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            },
+            "maxDuringSamples": {
+              "type": "integer"
+            },
+            "samples": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -1037,4 +1062,4 @@
     "responses202accepted,400invalid input,401auth,403host/origin,404missing run,409busy/cursor/result,422unavailable experiment",
     "source-generated JSON schemas, not an existing frontend or full OpenAPI document"
   ]
-}
+        }
