@@ -717,3 +717,46 @@ func TestGraphLogsOnlyDeclaredBackend(t *testing.T) {
 		t.Fatal("before setup")
 	}
 }
+
+// macOS /var temporary paths and an explicit symlinked project root must use
+// the same canonical base for containment. Child symlink escapes still fail.
+func TestPrepareCanonicalProjectRootAndEscapingBuild(t *testing.T) {
+	root := t.TempDir()
+	if e := os.Mkdir(filepath.Join(root, "app"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(root, "app", "Dockerfile"), []byte("FROM scratch\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	text := "services:\n  api:\n    build: {context: ./app}\n    expose: [8080]\n    x-korix-readiness: /health\n"
+	if e := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(text), 0600); e != nil {
+		t.Fatal(e)
+	}
+	alias := filepath.Join(t.TempDir(), "project")
+	if e := os.Symlink(root, alias); e != nil {
+		t.Fatal(e)
+	}
+	p := pol()
+	p.TrustedLocalBuild = true
+	a, e := Prepare(root, "compose.yaml", p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := Prepare(alias, "compose.yaml", p)
+	if e != nil || a.Application.Fingerprint != b.Application.Fingerprint {
+		t.Fatal("canonical root rejected", e)
+	}
+	if e := os.RemoveAll(filepath.Join(root, "app")); e != nil {
+		t.Fatal(e)
+	}
+	outside := t.TempDir()
+	if e := os.WriteFile(filepath.Join(outside, "Dockerfile"), []byte("FROM scratch\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(outside, filepath.Join(root, "app")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Prepare(alias, "compose.yaml", p); e == nil {
+		t.Fatal("external build-context symlink admitted")
+	}
+}

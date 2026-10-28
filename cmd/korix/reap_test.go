@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -30,18 +31,33 @@ func TestAbandonedProcessLockHelper(t *testing.T) {
 		os.Exit(7)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "ready"), nil, 0600)
-	select {}
+	// Keep a timer runnable: select {} can terminate the helper as a runtime
+	// deadlock in non-cgo builds, releasing the lock before the parent kills it.
+	for {
+		time.Sleep(time.Second)
+	}
 }
 func TestKilledControllerReopenPlanCleanupAndEvidence(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestAbandonedProcessLockHelper$")
 	cmd.Env = append(os.Environ(), "KORIX_TEST_ABANDON_DIR="+dir)
+	var childOutput bytes.Buffer
+	cmd.Stdout = &childOutput
+	cmd.Stderr = &childOutput
 	if e := cmd.Start(); e != nil {
 		t.Fatal(e)
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	exited := make(chan struct{})
+	var childErr error
+	go func() { childErr = cmd.Wait(); close(exited) }()
+	defer func() { _ = cmd.Process.Kill(); <-exited }()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
+		select {
+		case <-exited:
+			t.Fatalf("lock helper exited before kill: %v\n%s", childErr, childOutput.String())
+		default:
+		}
 		if _, e := os.Stat(filepath.Join(dir, "ready")); e == nil {
 			break
 		}
@@ -77,10 +93,12 @@ func TestKilledControllerReopenPlanCleanupAndEvidence(t *testing.T) {
 		return "", nil
 	}
 	if code, _, _ := do("recover-run", "--out", dir); code != 3 || calls != 0 {
-		t.Fatal("active run inspected", code, calls)
+		_ = cmd.Process.Kill()
+		<-exited
+		t.Fatalf("active run inspected: code=%d daemon_calls=%d child=%v\n%s", code, calls, childErr, childOutput.String())
 	}
 	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	<-exited
 	code, out, errw := do("recover-run", "--out", dir)
 	if code != 0 {
 		t.Fatal(code, out, errw)

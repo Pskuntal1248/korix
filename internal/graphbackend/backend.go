@@ -109,6 +109,13 @@ func Prepare(root, file string, p application.Policy) (application.ComposePlan, 
 	if e != nil {
 		return empty, e
 	}
+	// Resolve the project base as well as its children. On macOS /var is a
+	// symlink to /private/var; comparing a resolved child to the lexical base
+	// falsely rejects a contained build. Descendant escapes remain denied.
+	root, e = filepath.EvalSymlinks(root)
+	if e != nil {
+		return empty, e
+	}
 	r, e := os.OpenRoot(root)
 	if e != nil {
 		return empty, e
@@ -143,11 +150,7 @@ func Prepare(root, file string, p application.Policy) (application.ComposePlan, 
 				if e != nil {
 					return empty, e
 				}
-				abs, e := filepath.Abs(root)
-				if e != nil {
-					return empty, e
-				}
-				rel, e := filepath.Rel(abs, real)
+				rel, e := filepath.Rel(root, real)
 				if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 					return empty, errors.New("build path escapes project")
 				}

@@ -20,7 +20,7 @@ import (
 // Production registration/reload/start provenance for a fixed graph source
 // target. Does not claim graph execution, Docker, models or completed lifecycle.
 func TestGraphSourceAPIRegistrationReopenAndStaleStart(t *testing.T) {
-	for _, changed := range []string{"replacement", "selected-source"} {
+	for _, changed := range []string{"replacement", "selected-source", "symlinked-project"} {
 		t.Run(changed, func(t *testing.T) {
 			repo, e := filepath.Abs("../..")
 			if e != nil {
@@ -66,7 +66,14 @@ func TestGraphSourceAPIRegistrationReopenAndStaleStart(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			project := serverProject{ID: "owned", Name: "Owned", Project: root, Policy: filepath.Join(root, "test/multiservice/runtime-policy.json")}
+			projectRoot := root
+			if changed == "symlinked-project" {
+				projectRoot = filepath.Join(t.TempDir(), "project")
+				if e := os.Symlink(root, projectRoot); e != nil {
+					t.Fatal(e)
+				}
+			}
+			project := serverProject{ID: "owned", Name: "Owned", Project: projectRoot, Policy: filepath.Join(root, "test/multiservice/runtime-policy.json")}
 			makeAPI := func() *localapi.Server {
 				a := &localapi.Server{Service: svc, Host: "127.0.0.1:8080", Token: "test", Execute: map[string]execution.Execute{}}
 				if e := configureOnboarding(a, []serverProject{project}, history); e != nil {
