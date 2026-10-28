@@ -142,3 +142,24 @@ Source snapshot publication is now staged/fsynced/verified before atomic rename.
 `inspect-run` separately classifies retained source/journal state after an
 interruption; pending deployment never becomes success. No automatic resume or
 source overwrite. See [source crash recovery](source-crash-recovery.md).
+
+
+## Exact per-run candidate closure
+
+Per-run source candidates now reject every unselected file and symlink, including
+nested inputs. Selected editable files can change; immutable Dockerfile/modules
+must match the original admitted bytes. Read/write source checks the candidate,
+and rebuild checks before Docker build and again after build before any deploy.
+The independent runtime oracle also rechecks candidate closure after agent work,
+restart and stability. Observed candidate failure latches as unscored evidence
+loss even if the extra file is removed or the agent submits healthy HTTP output.
+Retained candidate inspection refuses unexpected input rather than reporting it
+as verified source. Original whole-project selection may contain more reviewed
+files; the smaller per-run candidate still contains only its source allowlist.
+
+Unit negatives add input before/during/after build, reject nested/symlink/missing
+inputs and check latched failure after removal. The actual Python/Node graph
+source path also adds an unexpected candidate file after the agent, then requires
+unscored independent evidence failure. Docker remains simulated. These checks
+observe filesystem state at boundaries, not continuous monitoring or hostile
+host/build isolation; races between inspection and external mutation remain.
