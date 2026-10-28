@@ -52,3 +52,12 @@ func (b *Backend) SetServiceEnv(c context.Context, id, key, value string) (strin
 	}
 	return note, nil
 }
+
+// ServiceHTTPGet resolves a compiled service identity, never a caller URL.
+func (b *Backend) ServiceHTTPGet(c context.Context, id, path string) (string, error) {
+	be := b.services[id]
+	if be == nil {
+		return "", errors.New("service outside graph")
+	}
+	return be.HTTPGet(c, path)
+}
