@@ -152,6 +152,14 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}()
 
 	fail := func(c failure.Class, reason string, cause error) (*Result, error) {
+		// The run owner's cancellation/deadline is not evidence of agent or
+		// application failure, even when an adapter returns another error.
+		if ctx.Err() != nil {
+			c, reason, cause = failure.Environment, "run_cancelled", ctx.Err()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				reason = "run_deadline_exceeded"
+			}
+		}
 		res.Passed, res.Class, res.Reason = false, c, reason
 		res.Scored = c.Counts()
 		return res, failure.New(c, reason, cause)
@@ -265,7 +273,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			select {
 			case <-c.Done():
 				if s.Mode == scenario.ModeResilience && errors.Is(c.Err(), context.DeadlineExceeded) {
-					return nil
+					return errWindowComplete
 				}
 				return failure.New(failure.Environment, "fault_not_manifested", errors.New(missingSymptom(v, expected)))
 			case <-time.After(manifestPoll):
@@ -317,10 +325,12 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// agent (or observe)
 	if s.Mode == scenario.ModeResilience {
 		// Wait out the grade window with the fault active, then grade.
-		_ = phase(ctx, l, plan.PhaseObserve, s.Limits.Grade.Duration, func(c context.Context) error {
+		if e := phase(ctx, l, plan.PhaseObserve, s.Limits.Grade.Duration, func(c context.Context) error {
 			<-c.Done()
-			return nil
-		})
+			return c.Err()
+		}); e != nil {
+			return fail(failure.Environment, "observe_failed", e)
+		}
 	} else if e := phase(ctx, l, plan.PhaseAgent, s.Limits.Agent.Duration, func(c context.Context) error {
 		return a.Run(c)
 	}); e != nil {
@@ -387,6 +397,8 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	return res, nil
 }
 
+var errWindowComplete = errors.New("controller observation window complete")
+
 // phase runs fn under a timeout and records it in the ledger. limit <= 0
 // means no extra limit beyond ctx.
 func phase(ctx context.Context, l *ledger.Ledger, name string, limit time.Duration, fn func(context.Context) error) error {
@@ -400,9 +412,19 @@ func phase(ctx context.Context, l *ledger.Ledger, name string, limit time.Durati
 		c, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	err := fn(c)
-	// The observe phase ends by its own timeout; that is its normal exit.
-	if name == plan.PhaseObserve && errors.Is(c.Err(), context.DeadlineExceeded) {
+	// Do not invoke an adapter after the controller context already ended.
+	// Adapters are still required to honor context while executing: this is
+	// enforcement at boundaries, not forced termination of a stuck goroutine.
+	err := c.Err()
+	if err == nil {
+		err = fn(c)
+	}
+	if err == nil && c.Err() != nil {
+		err = c.Err()
+	}
+	// Only the observation phase's OWN timer is a normal completed window.
+	// Parent cancellation/deadline must never be swallowed as observation.
+	if ((name == plan.PhaseObserve && errors.Is(err, context.DeadlineExceeded)) || errors.Is(err, errWindowComplete)) && ctx.Err() == nil && limit > 0 && errors.Is(c.Err(), context.DeadlineExceeded) {
 		err = nil
 	}
 	if err != nil {
