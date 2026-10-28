@@ -3,6 +3,7 @@ package plan
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
@@ -142,5 +143,31 @@ func TestDuringRepairAcceptedWorkPlan(t *testing.T) {
 	}
 	if _, ok := positions["acknowledged-work"]; ok {
 		t.Fatal("also executes prefault writes")
+	}
+}
+
+func TestStabilityPlanOccursAfterRestartBeforeTeardown(t *testing.T) {
+	s := load(t, "custom-fault.yaml")
+	s.RestartProbe = []string{"app"}
+	s.Stability = &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}
+	s.Limits.Grade = scenario.Duration{Duration: 5 * time.Second}
+	p, e := Build(s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	stable, teardown, restart := -1, -1, -1
+	for i, step := range p.Steps {
+		if step.Phase == "restart-probe" {
+			restart = i
+		}
+		if step.Phase == "repair-stability" {
+			stable = i
+		}
+		if step.Phase == PhaseTeardown {
+			teardown = i
+		}
+	}
+	if stable < 0 || stable >= teardown || restart < 0 || restart >= stable {
+		t.Fatal(p)
 	}
 }
