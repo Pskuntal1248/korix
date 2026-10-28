@@ -83,6 +83,10 @@ func Once(ctx context.Context, env *Env, c scenario.Check) Result {
 	start := time.Now()
 	r := Result{ID: c.ID, Weight: weight(c)}
 	reason, detail := attempt(ctx, env, c)
+	if reason == "" && c.MaxElapsed.Duration > 0 && time.Since(start) > c.MaxElapsed.Duration {
+		reason = "elapsed_exceeded"
+		detail = "HTTP attempt exceeded declared elapsed bound"
+	}
 	r.Passed = reason == ""
 	r.Reason, r.Detail = reason, detail
 	r.Elapsed = time.Since(start).Round(time.Millisecond).String()
