@@ -55,16 +55,18 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
-	Scenario          string                 `json:"scenario"`
-	Mode              string                 `json:"mode"`
-	Passed            bool                   `json:"passed"`
-	Scored            bool                   `json:"scored"` // false when excluded (environment failure)
-	Class             failure.Class          `json:"class,omitempty"`
-	Reason            string                 `json:"reason,omitempty"`
-	Verdict           *checks.Verdict        `json:"verdict,omitempty"`
-	DataVerification  *dataseed.Verification `json:"data_verification,omitempty"`
-	RuntimeInvariants *RuntimeInvariants     `json:"runtime_invariants,omitempty"`
-	Injections        []Injection            `json:"injections,omitempty"`
+	Scenario               string                 `json:"scenario"`
+	Mode                   string                 `json:"mode"`
+	Passed                 bool                   `json:"passed"`
+	Scored                 bool                   `json:"scored"` // false when excluded (environment failure)
+	Class                  failure.Class          `json:"class,omitempty"`
+	Reason                 string                 `json:"reason,omitempty"`
+	Verdict                *checks.Verdict        `json:"verdict,omitempty"`
+	DataVerification       *dataseed.Verification `json:"data_verification,omitempty"`
+	FaultDataVerification  *dataseed.Verification `json:"fault_data_verification,omitempty"`
+	FaultRuntimeInvariants *RuntimeInvariants     `json:"fault_runtime_invariants,omitempty"`
+	RuntimeInvariants      *RuntimeInvariants     `json:"runtime_invariants,omitempty"`
+	Injections             []Injection            `json:"injections,omitempty"`
 	// FaultManifested says whether any check failed after injection. In
 	// resilience mode false is a valid finding (the app absorbed the fault)
 	// only because every injection was confirmed Applied.
@@ -234,10 +236,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(fe.Class, fe.Reason, e)
 	}
 
-	// manifest: wait for at least one check to fail after injection. This is
-	// a weak signal: it shows the app changed, not that the intended symptom
-	// appeared (an unrelated failure also passes the gate). A per-fault
-	// expected symptom would be stronger and is not implemented yet.
+	// manifest: wait for declared expected checks to fail after confirmed
+	// injection. Legacy custom faults without expect retain any-failure semantics;
+	// this is still symptom evidence, not root-cause diagnosis.
 	//
 	// Agent modes: no failing check means the run says nothing about the
 	// agent, so it ends as an unscored environment problem.
@@ -288,6 +289,30 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		if !v.Passed {
 			return fail(failure.Environment, "fault_broke_preserved_behavior", errors.New(firstFailure(v)))
 		}
+	}
+	// Preserved backing data and selected topology are fault constraints too.
+	// Refuse attribution to repair when already broken before agent handoff.
+	// These controller-only oracles do not require HTTP service recovery.
+	if e := phase(ctx, l, plan.PhaseFaultPreservation, s.Limits.Grade.Duration, func(c context.Context) error {
+		data, e := verifySeededData(c, b)
+		if e != nil {
+			return failure.New(failure.Environment, "fault_data_unverifiable", e)
+		}
+		res.FaultDataVerification = data
+		if data != nil && !data.Passed {
+			return failure.New(failure.Environment, "fault_changed_preserved_data", errors.New("seeded fixture changed before agent handoff"))
+		}
+		v, e := verifyRuntimeInvariants(c, b)
+		if e != nil {
+			return failure.New(failure.Environment, "fault_invariants_unverifiable", e)
+		}
+		res.FaultRuntimeInvariants = v
+		if v != nil && !v.Passed {
+			return failure.New(failure.Environment, "fault_changed_runtime_invariants", errors.New("selected runtime projection changed before agent handoff"))
+		}
+		return nil
+	}); e != nil {
+		return fail(failure.Environment, reasonOf(e, "fault_preservation_failed"), e)
 	}
 	// agent (or observe)
 	if s.Mode == scenario.ModeResilience {
