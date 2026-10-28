@@ -76,3 +76,18 @@ func TestPostgresContinuityRejectsOldAcceptedIdentity(t *testing.T) {
 		t.Fatal(fresh, e)
 	}
 }
+
+func TestPostgresFreshPlanRetainsUnrelatedTables(t *testing.T) {
+	raw := `{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"records","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[1]]},{"name":"unaffected","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[99]]}]}`
+	seed, e := dataseed.Parse(strings.NewReader(raw))
+	if e != nil {
+		t.Fatal(e)
+	}
+	root := t.TempDir()
+	write := `{"api_version":"korix/postgres-fixture-v1alpha1","tables":[{"name":"records","columns":[{"name":"id","type":"INTEGER","primary_key":true}],"rows":[[2]]}]}`
+	os.WriteFile(filepath.Join(root, "fresh.json"), []byte(write), 0600)
+	p, e := PreparePostgres(root, Config{Fixture: "fresh.json", Path: "/write", Timing: "after-repair", ReadPath: "/records"}, seed, "preserve-original")
+	if e != nil || len(p.Prepared.Fixture.Tables) != 1 || len(p.Combined.Fixture.Tables) != 2 || p.Combined.Rows != 3 {
+		t.Fatal(p, e)
+	}
+}
