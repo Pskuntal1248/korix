@@ -144,3 +144,14 @@ error/endpoint details. Missing evidence remains absent. Private result files
 retain the full selected evidence, including pre-restart readiness; this does
 not make them safe to share. Readiness is independent final/restart evidence,
 not a new API for observing arbitrary services.
+
+
+## Explicit owned-project onboarding
+
+The backend now supports discovery and explicit-profile registration for
+operator-allowlisted local projects, followed by the same Start/history routes.
+See [own-app API workflow](own-app-api.md) and the generated contract for routes,
+operator configuration, restart behavior and limits. This does not enable public
+uploads, code-only inference or model execution. Earlier statements limiting
+Start to startup-preconfigured experiments are superseded for these admitted
+private registrations; all execution and evidence boundaries remain in force.
