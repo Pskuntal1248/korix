@@ -532,6 +532,12 @@ for q in json.loads(sys.argv[1]):
 			if mode == "passed" && (result.Stability == nil || !result.Stability.Verified || !result.Stability.Passed || result.Stability.Samples != 2 || !result.Passed || !result.Scored || !result.FaultManifested || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed || result.Restart == nil || !result.Restart.Passed) {
 				t.Fatal(string(exp.Run.Result))
 			}
+			if nodeDB {
+				code, view, se := do("inspect-run", "--out", filepath.Join(history, row.ID))
+				if code != 0 || !strings.Contains(view, `"state": "receipts_complete_backing_unverified"`) || !strings.Contains(view, `"retry_allowed": false`) {
+					t.Fatal("receipt assessment reopen", code, view, se)
+				}
+			}
 			original, _ := os.ReadFile(filepath.Join(root, sourcePath))
 			if string(original) != string(good) {
 				t.Fatal("original mutated")
