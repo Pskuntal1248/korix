@@ -88,6 +88,9 @@ func (b *Backend) ReconnectService(c context.Context, id string) (string, error)
 	return "declared run network attachment restored; functional recovery requires independent checks", nil
 }
 func (b *Backend) VerifyFaultRuntimeInvariants(c context.Context) (runner.RuntimeInvariants, error) {
+	if e := b.verifyConfigProjection(c, true); e != nil {
+		return runner.RuntimeInvariants{}, e
+	}
 	v := runner.RuntimeInvariants{Checked: true, Passed: true, Scope: "all original app projections except only confirmed injected dependency network detachment"}
 	if len(b.order) == 0 {
 		return v, errors.New("graph unavailable")
