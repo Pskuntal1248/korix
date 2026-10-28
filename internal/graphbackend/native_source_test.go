@@ -25,9 +25,12 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Actual Python graph + broker/gateway + graph runner + local SQLite oracle.
+// Actual Python API + Python or Node SQLite dependency + native Python agent
+// + broker/gateway + graph runner + independent local SQLite oracle.
 // Container/network/image selection is simulated, NOT real Docker or model quality.
-func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
+func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T)     { nativeSourceGraph(t, false) }
+func TestNativeNodeSQLiteSourceGraphWithFakeDocker(t *testing.T) { nativeSourceGraph(t, true) }
+func nativeSourceGraph(t *testing.T, nodeDB bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -36,9 +39,20 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	node := ""
+	if nodeDB {
+		var e error
+		node, e = exec.LookPath("node")
+		if e != nil {
+			t.Fatal("Node with node:sqlite required")
+		}
+		if out, e := exec.Command(node, "-e", `require('node:sqlite')`).CombinedOutput(); e != nil {
+			t.Fatalf("node:sqlite unavailable: %s %v", out, e)
+		}
+	}
 	repo := root
 	root = t.TempDir()
-	for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py"} {
+	for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py", "test/multiservice/node-sqlite/server.js", "test/multiservice/node-sqlite/Dockerfile"} {
 		b, e := os.ReadFile(filepath.Join(repo, p))
 		if e != nil {
 			t.Fatal(e)
@@ -46,8 +60,25 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0700)
 		os.WriteFile(filepath.Join(root, p), b, 0600)
 	}
-	good, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
+	sourcePath := "test/multiservice/tcp-db/app.py"
+	sourceFile := "app.py"
+	sourceContext := "test/multiservice/tcp-db"
+	if nodeDB {
+		sourcePath = "test/multiservice/node-sqlite/server.js"
+		sourceFile = "server.js"
+		sourceContext = "test/multiservice/node-sqlite"
+		composePath := filepath.Join(root, "test/multiservice/cpu-quota-compose.yaml")
+		b, e := os.ReadFile(composePath)
+		if e != nil {
+			t.Fatal(e)
+		}
+		os.WriteFile(composePath, []byte(strings.Replace(string(b), "context: tcp-db", "context: node-sqlite", 1)), 0600)
+	}
+	good, _ := os.ReadFile(filepath.Join(root, sourcePath))
 	bad := strings.Replace(string(good), `mode = os.environ.get("RECORDS_MODE", "ok")`, `mode = "broken"`, 1)
+	if nodeDB {
+		bad = strings.Replace(string(good), "const mode = process.env.RECORDS_MODE || 'ok';", "const mode = 'broken';", 1)
+	}
 	os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
 	raw, e := os.ReadFile(filepath.Join(root, "test/multiservice/cpu-quota-scenario.yaml"))
 	if e != nil {
@@ -61,8 +92,8 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 	s.Agent.Task = "The application operation is failing. Investigate using available tools, repair the cause, then submit."
 	s.Agent.Tools = []string{"http_get", "service_status", "read_source", "write_source", "rebuild_app", "llm", "submit"}
 	s.RestartProbe = []string{"db"}
-	cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}
-	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+	cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", sourceFile}, Editable: []string{sourceFile}}
+	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: sourceFile, Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -105,7 +136,11 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(root, path)
 		}
-		cmd := exec.Command(python, path)
+		appRuntime := python
+		if nodeDB && strings.HasSuffix(path, ".js") {
+			appRuntime = node
+		}
+		cmd := exec.Command(appRuntime, path)
 		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1"}, env...)...)
 		if e := cmd.Start(); e != nil {
 			t.Fatal(e)
@@ -146,7 +181,7 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 				}
 			}
 			if strings.HasSuffix(a[len(a)-1], "candidate") {
-				candidateScript = filepath.Join(a[len(a)-1], "app.py")
+				candidateScript = filepath.Join(a[len(a)-1], sourceFile)
 			}
 		case "network":
 			if a[1] == "inspect" {
@@ -212,7 +247,7 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		case "restart", "start":
 			if strings.HasSuffix(a[len(a)-1], "-db") {
 				stopDB()
-				script := "test/multiservice/tcp-db/app.py"
+				script := sourcePath
 				if candidateScript != "" {
 					script = candidateScript
 				}
@@ -233,7 +268,7 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 					image = id
 				}
 				sourceImage = image
-				script := "test/multiservice/tcp-db/app.py"
+				script := sourcePath
 				if candidateScript != "" {
 					script = candidateScript
 				}
@@ -264,7 +299,7 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		otherRuntimeDrift = false
 		candidateScript = ""
 		sourceImage = "sha256:" + strings.Repeat("b", 64)
-		sourcePlan, e := sourcerepair.Prepare(filepath.Join(root, "test/multiservice/tcp-db"), *cfg)
+		sourcePlan, e := sourcerepair.Prepare(filepath.Join(root, sourceContext), *cfg)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -295,8 +330,8 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 			if mode == "wrong-repair" {
 				content = bad
 			}
-			encoded, _ := json.Marshal(map[string]string{"path": "app.py", "content": content})
-			args := []string{`{"path":"/records"}`, `{"path":"app.py"}`, string(encoded), `{}`, `{"path":"/records"}`, `{}`}
+			encoded, _ := json.Marshal(map[string]string{"path": sourceFile, "content": content})
+			args := []string{`{"path":"/records"}`, fmt.Sprintf(`{"path":%q}`, sourceFile), string(encoded), `{}`, `{"path":"/records"}`, `{}`}
 			if mode == "no-rebuild" {
 				names[3] = "service_status"
 				args[3] = `{"service":"db"}`
@@ -405,7 +440,7 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		} else if res.Passed || !res.Scored || res.DataVerification == nil || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || (mode == "corrupt-data" && (e == nil || res.Reason != "seeded_data_changed")) || (mode != "corrupt-data" && (e != nil || res.Reason != "checks_failed" || !res.DataVerification.Passed)) {
 			t.Fatalf("negative %+v %v", res, e)
 		}
-		original, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
+		original, _ := os.ReadFile(filepath.Join(root, sourcePath))
 		if string(original) != string(good) {
 			t.Fatal("original changed")
 		}
