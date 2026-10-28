@@ -24,6 +24,17 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			out[k] = b
 		}
 	}
+	if b := source["stability"]; len(b) > 0 {
+		var v struct {
+			Planned  int  `json:"planned"`
+			Samples  int  `json:"samples"`
+			Verified bool `json:"verified"`
+			Passed   bool `json:"passed"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.Planned >= 2 && v.Planned <= 10 && v.Samples >= 0 && v.Samples <= v.Planned {
+			out["stability"], _ = json.Marshal(v)
+		}
+	}
 	if b := source["source_repair"]; len(b) > 0 {
 		var v sourcerepair.Summary
 		if json.Unmarshal(b, &v) == nil && v.Builds >= 0 && v.Builds <= 4 && v.Deployments >= 0 && v.Deployments <= v.Builds {
