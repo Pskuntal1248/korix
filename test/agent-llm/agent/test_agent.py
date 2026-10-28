@@ -169,3 +169,18 @@ class DiagnosisGraphTests(unittest.TestCase):
             state=agent.build_graph().invoke({"messages":[HumanMessage(content="diagnose and repair")],"turns":0,"submitted":False})
         self.assertTrue(state["submitted"])
         self.assertEqual(seen,["llm","submit_diagnosis","llm","http_get","llm","submit"])
+
+class SQLiteRecoveryGraphTests(unittest.TestCase):
+    def test_native_restore_has_only_service_argument(self):
+        seen=[]
+        def fake(name,args=None):
+            seen.append((name,args))
+            if name=="llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                return json.dumps({"role":"assistant","tool_calls":[{"id":str(n),"type":"function","function":{"name":"submit" if n else "restore_sqlite_backup","arguments":"{}" if n else json.dumps({"service":"db"})}}]})
+            return "restored" if name=="restore_sqlite_backup" else "submitted"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="Restore the declared dependency archive")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual(seen[1],("restore_sqlite_backup",{"service":"db"}))
