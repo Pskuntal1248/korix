@@ -10,6 +10,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"net"
 	"net/http"
@@ -43,7 +44,7 @@ MODE='ok'
 http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),H).serve_forever()
 `
 	broken := strings.Replace(good, "MODE='ok'", "MODE='broken'", 1)
-	for _, mode := range []string{"repair", "wrong-repair", "no-rebuild", "restart-regression"} {
+	for _, mode := range []string{"repair", "wrong-repair", "no-rebuild", "restart-regression", "prepared-source"} {
 		t.Run(mode, func(t *testing.T) {
 			project := t.TempDir()
 			os.Mkdir(filepath.Join(project, "app"), 0700)
@@ -76,6 +77,22 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 `
 			if mode == "repair" {
 				yml += "workload: {duringRepair: true, maxDuringSamples: 6, samples: 2, interval: 1s, checks: [business]}\n"
+			}
+			originalProject := project
+			if mode == "prepared-source" {
+				os.WriteFile(filepath.Join(project, "app.py"), []byte(good), 0600)
+				os.WriteFile(filepath.Join(project, "agent/agent.py"), []byte("test agent"), 0600)
+				spec := sourceprep.Spec{BaseImage: "python:3.12-slim", Files: []string{"app.py"}, FixtureFiles: []string{"broken.py"}, Command: []string{"python", "app.py"}, Port: 8080, AgentContext: "agent", AgentFiles: []string{"agent/Dockerfile", "agent/agent.py"}}
+				plan, e := sourceprep.Prepare(context.Background(), project, spec)
+				if e != nil {
+					t.Fatal(e)
+				}
+				dest := filepath.Join(t.TempDir(), "prepared")
+				if e = sourceprep.Materialize(context.Background(), project, dest, plan); e != nil {
+					t.Fatal(e)
+				}
+				project = dest
+				yml = strings.Replace(yml, "value: broken.py", "value: fixtures/broken.py", 1)
 			}
 			pp := filepath.Join(project, "profile.yaml")
 			os.WriteFile(pp, []byte(yml), 0600)
@@ -138,6 +155,24 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			b.Exec = func(c context.Context, a ...string) (string, error) {
 				switch a[0] {
 				case "build":
+					if mode == "prepared-source" {
+						ctx := a[len(a)-1]
+						dockerfile, _ := os.ReadFile(filepath.Join(ctx, "Dockerfile"))
+						for _, line := range strings.Split(string(dockerfile), "\n") {
+							if strings.HasPrefix(line, "COPY [") {
+								var paths []string
+								if json.Unmarshal([]byte(strings.TrimPrefix(line, "COPY ")), &paths) != nil || len(paths) != 2 {
+									t.Fatal("bad generated COPY")
+								}
+								if _, e := os.Stat(filepath.Join(ctx, paths[0])); e != nil {
+									t.Fatal("candidate omitted a generated COPY input", e)
+								}
+							}
+						}
+						if _, e := os.Stat(filepath.Join(ctx, "broken.py")); !os.IsNotExist(e) {
+							t.Fatal("fixture entered candidate build")
+						}
+					}
 					serial++
 					id := fmt.Sprintf("sha256:%064x", serial)
 					for i, x := range a {
@@ -249,7 +284,7 @@ else: open(marker,'w').close()`, 1)
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
 			result, e := runner.Run(ctx, s, b, agent, l)
-			if mode == "repair" {
+			if mode == "repair" || mode == "prepared-source" {
 				if e != nil || !result.Passed || !result.Scored || result.RuntimeInvariants == nil || !result.RuntimeInvariants.Passed {
 					t.Fatal(result, e)
 				}
@@ -271,12 +306,12 @@ else: open(marker,'w').close()`, 1)
 					t.Fatal("traffic evidence missing", result.DuringWorkload)
 				}
 			}
-			if mode == "repair" || mode == "restart-regression" {
-				if result.RestartProbe == nil || !result.RestartProbe.Verified || result.RestartProbe.Passed != (mode == "repair") {
+			if mode == "repair" || mode == "restart-regression" || mode == "prepared-source" {
+				if result.RestartProbe == nil || !result.RestartProbe.Verified || result.RestartProbe.Passed != (mode != "restart-regression") {
 					t.Fatal("restart regrade missing", result.RestartProbe)
 				}
 			}
-			original, _ := os.ReadFile(filepath.Join(project, "app/app.py"))
+			original, _ := os.ReadFile(filepath.Join(originalProject, "app/app.py"))
 			if string(original) != good || hits != 6 || len(events) < 8 {
 				t.Fatal("private source/evidence/native flow", hits, len(events))
 			}
