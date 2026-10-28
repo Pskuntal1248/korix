@@ -44,9 +44,19 @@ func TestSourceRepairAdmissionRefusesUnsupportedBoundaries(t *testing.T) {
 				s.App.Build = nil
 				s.App.Image = "app:test"
 			}
-			_, e := Compile(s, root, "")
+			plan, e := Compile(s, root, "")
 			if (e == nil) != (mode == "ok") {
 				t.Fatal(mode, e)
+			}
+			if mode == "ok" {
+				if len(plan.SourceFaultSHA256) != 64 {
+					t.Fatal("replacement bytes unpinned")
+				}
+				os.WriteFile(filepath.Join(root, "broken.py"), []byte("different"), 0600)
+				next, e := Compile(s, root, "")
+				if e != nil || next.SourceFaultSHA256 == plan.SourceFaultSHA256 {
+					t.Fatal("replacement drift not represented", e)
+				}
 			}
 		})
 	}
