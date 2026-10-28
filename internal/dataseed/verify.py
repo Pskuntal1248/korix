@@ -11,6 +11,7 @@ fixture = json.loads(raw)
 policy = sys.argv[3] if len(sys.argv) > 3 else "exact"
 if policy not in ("exact", "preserve-original"):
     raise ValueError("verification policy")
+absent = sys.argv[4] if len(sys.argv)>4 else ""
 identifier = re.compile(r'^[a-z][a-z0-9_]{0,62}$')
 def quoted(name):
     if not identifier.fullmatch(name) or name.startswith('sqlite_'):
@@ -26,6 +27,10 @@ try:
     checked = 0
     for table in fixture['tables']:
         schema = con.execute('PRAGMA table_info(' + quoted(table['name']) + ')').fetchall()
+        if table['name']==absent:
+            passed=passed and schema==[]
+            checked+=1
+            continue
         ordinal = 0
         expected = []
         for col in table['columns']:
