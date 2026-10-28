@@ -39,7 +39,7 @@ func (e *ValidationError) Error() string {
 var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-var knownFaults = map[FaultType]bool{FaultConfigKeyMissing: true,
+var knownFaults = map[FaultType]bool{FaultSQLiteTableLoss: true, FaultConfigKeyMissing: true,
 	FaultCPUQuota: true, FaultNetworkIsolation: true, FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
 	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
 }
@@ -125,7 +125,7 @@ var allowedTools = map[string]bool{
 	"submit_diagnosis": true, "shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"restore_sqlite_backup": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -168,6 +168,9 @@ func (s *Scenario) Validate() error {
 		if s.Mode == ModeResilience || !found {
 			add("diagnosis", "requires agent submit_diagnosis tool")
 		}
+	}
+	if s.App.Data != nil && s.App.Data.Recovery != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
+		add("app.data.recovery", "requires explicit seeded graph")
 	}
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
 		add("app.data.acknowledged", "requires explicit graph seed")
@@ -437,6 +440,16 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 				add(p+".params."+k, "is required for %s", f.Type)
 			}
 		}
+		if f.Type == FaultSQLiteTableLoss {
+			if len(f.Params) != 0 {
+				add(p+".params", "sqlite_table_loss accepts no caller SQL/table/path parameters")
+			}
+			for _, other := range s.Faults {
+				if other.ID != f.ID {
+					add(p, "SQLite table-loss requires one isolated fault")
+				}
+			}
+		}
 		if f.Type == FaultConfigKeyMissing {
 			if len(f.Params) != 1 || !envNameRe.MatchString(f.Params["key"]) || LooksSecretKey(f.Params["key"]) {
 				add(p+".params", "config_key_missing needs exactly one non-secret declared key")
@@ -560,7 +573,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
