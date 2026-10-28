@@ -24,6 +24,7 @@ import (
 )
 
 type Backend struct {
+	ResourceReader        dockercli.Exec // fixed resource reads; bounded OS capture in production
 	actionConstraintError error
 	primaryEnvWritable    bool
 	helperImageID         string
@@ -72,7 +73,7 @@ type Backend struct {
 }
 
 func NewOS(id, root string, p application.Policy) *Backend {
-	return &Backend{RunID: id, ProjectDir: root, Exec: dockercli.OSExec, Policy: p}
+	return &Backend{RunID: id, ProjectDir: root, Exec: dockercli.OSExec, ResourceReader: dockercli.OSResourceRead, Policy: p}
 }
 func Capabilities() application.Capabilities {
 	return application.Capabilities{"build.local": true, "storage.run-volume": true, "config.env": true, "http": true}
