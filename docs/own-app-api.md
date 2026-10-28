@@ -126,3 +126,31 @@ in onboarding. This removes Dockerfile authoring for that explicit route, not
 all manual app choices, broad language inference, hostile-build isolation or
 real Docker/model validation. Earlier references here to requiring an authored
 Dockerfile are superseded only for this bounded source-preparation route.
+
+## Business observations while injection and repair run
+
+Structured profiles can now include workload fields `duringRepair: true` and
+`maxDuringSamples: 2..120`, alongside existing selected HTTP check IDs, bounded
+interval and baseline/final sample count. Read-only requests begin immediately
+before injection and continue at the declared low rate until repair ends, a
+sample cap is reached, or the run is cancelled. Each completed sample writes a
+durable value-free ledger row (sequence, request/failure count and timestamp).
+Observation/sink failures make the attempt unscored; expected application
+failure responses while faulty are recorded, not mistaken for failed repair.
+Independent final business/data/runtime/readiness grading remains in force.
+
+The result's `during_workload` reports verified/stopped, samples/requests/failed,
+and `budget_exhausted`. The API projects only those counts/booleans. Cap reached
+means coverage stopped early, not uninterrupted workload for the rest of repair.
+Cancelled in-flight samples are not reported complete. This is bounded low-rate
+read-only business traffic, not concurrent accepted-write transactions, stress
+load, a continuous availability guarantee or an SREGym workload reproduction.
+The actual reference is SREGym conductor.py's start_workload before agent solving;
+Korix's own implementation uses existing hidden-check transport and phase ledger.
+
+Tests use actual HTTP with a deliberately slow repair: healthy before injection,
+failing during repair, healthy after it. They verify outage samples do not fail
+an independently successful repair, samples persist, stop is idempotent, sample
+cap is explicit, observer/sink failure prevents verification and pre-agent sink
+failure prevents injection/agent work. Source-plan/structured-onboarding/native
+Python API tests include this workload through the shared runner.
