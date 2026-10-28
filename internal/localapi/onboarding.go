@@ -18,11 +18,13 @@ type Project struct {
 	Name string `json:"name"`
 }
 type OnboardRequest struct {
-	Source        *sourceprep.Spec `json:"source,omitempty"`
-	ConfirmSource string           `json:"confirm_source_digest,omitempty"`
-	ProjectID     string           `json:"project_id"`
-	ProfileYAML   string           `json:"profile_yaml,omitempty"`
-	Profile       json.RawMessage  `json:"profile,omitempty"`
+	ProjectSnapshot *sourceprep.ProjectSpec `json:"project_snapshot,omitempty"`
+	ConfirmProject  string                  `json:"confirm_project_digest,omitempty"`
+	Source          *sourceprep.Spec        `json:"source,omitempty"`
+	ConfirmSource   string                  `json:"confirm_source_digest,omitempty"`
+	ProjectID       string                  `json:"project_id"`
+	ProfileYAML     string                  `json:"profile_yaml,omitempty"`
+	Profile         json.RawMessage         `json:"profile,omitempty"`
 }
 type Registration struct {
 	Experiment Experiment `json:"experiment"`
@@ -31,10 +33,11 @@ type Registration struct {
 	Missing    []string   `json:"missing_evidence"`
 }
 type Onboarding struct {
-	PrepareSource func(context.Context, string, sourceprep.Spec) (sourceprep.Plan, error)
-	Projects      []Project
-	Discover      func(context.Context, string) (any, error)
-	Register      func(context.Context, OnboardRequest) (Registration, execution.Execute, error)
+	PrepareProject func(context.Context, string, sourceprep.ProjectSpec) (sourceprep.ProjectPlan, error)
+	PrepareSource  func(context.Context, string, sourceprep.Spec) (sourceprep.Plan, error)
+	Projects       []Project
+	Discover       func(context.Context, string) (any, error)
+	Register       func(context.Context, OnboardRequest) (Registration, execution.Execute, error)
 }
 
 func (s *Server) onboardRoute(w http.ResponseWriter, r *http.Request) bool {
@@ -59,6 +62,30 @@ func (s *Server) onboardRoute(w http.ResponseWriter, r *http.Request) bool {
 		v, e := s.Onboarding.Discover(r.Context(), id)
 		if e != nil {
 			fail(w, 422, "discovery_rejected", "project unavailable or discovery incomplete; inspect local operator configuration")
+		} else {
+			write(w, 200, v)
+		}
+		return true
+	}
+	if r.URL.Path == "/v1/project-plan" && r.Method == "POST" {
+		if s.Onboarding == nil || s.Onboarding.PrepareProject == nil {
+			fail(w, 422, "project_preparation_unavailable", "project preparation not configured")
+			return true
+		}
+		var in struct {
+			ProjectID string                 `json:"project_id"`
+			Snapshot  sourceprep.ProjectSpec `json:"project_snapshot"`
+		}
+		d := json.NewDecoder(io.LimitReader(r.Body, (1<<20)+1))
+		d.DisallowUnknownFields()
+		var extra any
+		if d.Decode(&in) != nil || d.Decode(&extra) != io.EOF {
+			fail(w, 400, "invalid_project_plan", "one explicit project selection required")
+			return true
+		}
+		v, e := s.Onboarding.PrepareProject(r.Context(), in.ProjectID, in.Snapshot)
+		if e != nil {
+			fail(w, 422, "project_plan_rejected", "explicit safe regular project files required")
 		} else {
 			write(w, 200, v)
 		}
