@@ -174,6 +174,22 @@ func (s *Scenario) Validate() error {
 	if s.App.Data != nil && s.App.Data.Recovery != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
 		add("app.data.recovery", "requires explicit seeded graph")
 	}
+	if s.App.Data != nil && s.App.Data.Fresh != nil {
+		f := s.App.Data.Fresh
+		if s.App.Data.Postgres == nil || s.App.Compose == nil || s.App.Data.Acknowledged == nil || s.App.Data.Acknowledged.Timing == "after-repair" || s.App.Data.Recovery != nil || f.Timing != "after-repair" || f.IntervalMS != 0 || s.Mode == ModeResilience {
+			add("app.data.fresh", "requires PG graph, original ACK timing, after-repair fresh timing and no recovery")
+		}
+		if e := ackwork.ValidateFreshRead(*f); e != nil {
+			add("app.data.fresh.read_path", "%s", e.Error())
+		}
+		restart := false
+		for _, id := range s.RestartProbe {
+			restart = restart || (s.App.Data.Postgres != nil && id == s.App.Data.Postgres.Service)
+		}
+		if !restart {
+			add("app.data.fresh", "data service restart required")
+		}
+	}
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
 		interval := s.App.Data.Acknowledged.IntervalMS
 		if interval != 0 && (s.App.Data.Acknowledged.Timing != "during-repair" || interval < 100 || interval > 5000) {
@@ -512,7 +528,7 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			if s.App.Data == nil || s.App.Data.Postgres == nil || s.App.Compose == nil || f.Target != s.App.Data.Postgres.Service || len(s.Faults) != 1 || len(f.Params) != 1 || !idRe.MatchString(f.Params["table"]) {
 				add(p, "one declared PostgreSQL table lock required")
 			}
-			if s.App.Data != nil && s.App.Data.Acknowledged != nil {
+			if s.App.Data != nil && (s.App.Data.Acknowledged != nil || s.App.Data.Fresh != nil) {
 				add(p, "initial lock adapter refuses acknowledged-write combinations")
 			}
 			if s.Limits.Agent.Duration <= 0 || s.Limits.Grade.Duration <= 0 || s.Limits.Agent.Duration > 90*time.Second || s.Limits.Grade.Duration > 30*time.Second {
