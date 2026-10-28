@@ -11,11 +11,12 @@ import (
 
 // Config is explicit SQLite-only, not a generic SQL or migration command.
 type Config struct {
-	Adapter  string `yaml:"adapter" json:"adapter"`
-	Service  string `yaml:"service" json:"service"`
-	Volume   string `yaml:"volume" json:"volume"`
-	Database string `yaml:"database" json:"database"`
-	Fixture  string `yaml:"fixture" json:"fixture"`
+	VerificationPolicy string `yaml:"verification_policy,omitempty" json:"verification_policy,omitempty"`
+	Adapter            string `yaml:"adapter" json:"adapter"`
+	Service            string `yaml:"service" json:"service"`
+	Volume             string `yaml:"volume" json:"volume"`
+	Database           string `yaml:"database" json:"database"`
+	Fixture            string `yaml:"fixture" json:"fixture"`
 }
 type Plan struct {
 	Config        Config   `json:"config"`
@@ -62,6 +63,9 @@ func Prepare(root string, c Config, g application.ComposePlan) (Plan, error) {
 	defer f.Close()
 	prepared, e := Parse(f)
 	if e != nil {
+		return p, e
+	}
+	if e := ValidateVerificationPolicy(c.VerificationPolicy, prepared); e != nil {
 		return p, e
 	}
 	p.Prepared = prepared
