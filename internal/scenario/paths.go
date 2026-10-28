@@ -48,7 +48,10 @@ func (s *Scenario) referencedPaths() []pathRef {
 		add("agent.entrypoint", a.Entrypoint)
 	}
 	for i, f := range s.Faults {
-		if (f.Type == FaultSourceOverlay || f.Type == FaultConfigFailure) && f.Params["file"] != "" && f.Params["file"] != "declared-json" {
+		if f.Type == FaultSourceOverlay {
+			add(fmt.Sprintf("faults[%d].params.patch", i), f.Params["patch"])
+		}
+		if (f.Type == FaultConfigFailure) && f.Params["file"] != "" && f.Params["file"] != "declared-json" {
 			add(fmt.Sprintf("faults[%d].params.file", i), f.Params["file"])
 		}
 	}
