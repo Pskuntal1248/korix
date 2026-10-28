@@ -9,6 +9,9 @@ import (
 )
 
 func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification, error) {
+	if b.postgresPlan != nil {
+		return b.verifyPostgres(ctx)
+	}
 	return b.verifyData(ctx, "", false)
 }
 func (b *Backend) VerifyFaultSeededData(ctx context.Context) (*dataseed.Verification, error) {
