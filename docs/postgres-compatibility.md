@@ -117,7 +117,9 @@ tables and `temporarily_unobserved:1`; top-level `verified`/`passed` stay false.
 Only this confirmed lock fault boundary accepts that scope. It is not full row
 integrity proof. A confirmed still-held lock after repair is a scored failure;
 unavailable or changed evidence is unscored. Full direct original data, runtime,
-business, restart and selected stability checks must pass after release.
+business and restart checks must pass after release. The lock contract requires
+at least five complete stability samples across at least8s, checking direct
+original contents and business/runtime state on every sample.
 
 `postgres_lock_status(service)` reads only the confirmed declared holder/effect.
 `release_postgres_lock(service)` reinspects volume, cluster/settings and exact
@@ -127,7 +129,7 @@ container, including its holder; timeout also bounds the holder if the controlle
 is interrupted. Ordinary API results/exports omit PID, table, timestamps and row
 values. Private `postgres-lock.jsonl` survives reopening success/failure/cancelled
 runs. Actual local PostgreSQL/app/LangGraph tests cover release, unreleased and
-wrong-target failures, row loss, three post-repair samples, reacquired lock,
+wrong-target failures, row loss, five post-repair samples across8s, reacquired lock,
 wrong mount and lost receipt. These still simulate Docker identities and use a
 scripted provider, not a real model or real container validation.
 
