@@ -32,6 +32,7 @@ func IncidentCatalog() []IncidentRecipe {
 	all = append(all, IncidentRecipe{ID: "dependency-process-crash", Version: "1", Title: "Dependency process stops while API remains running", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored dependency-crash archetype, not a named postmortem or SREGym feature-flag reproduction. Stops one declared nonprimary service; app health can remain up while dependency operations fail.", Requirements: []string{"policy-admitted graph", "explicit nonprimary incident target", "agent.allowedServices authorizes status and restart for target", "independent dependency operation and final data correctness checks"}})
 	all = append(all, IncidentRecipe{ID: "dependency-config-invalid", Version: "1", Title: "Dependent operation fails under invalid service configuration", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/payment_service_unreachable.py", Fidelity: "Inspired dependent-operation configuration mechanism only. Not the Otel paymentUnreachable feature flag, gRPC redirect, flagd ConfigMap, checkout workflow or SREGym reproduction.", Requirements: []string{"policy-admitted graph and explicit nonprimary target", "non-secret environment key explicitly writable on that service", "independent expected failing operation and preserved unrelated behavior", "no key/value derived for agent from hidden incident"}})
 	all = append(all, IncidentRecipe{ID: "dependency-json-config-invalid", Version: "1", Title: "Declared JSON configuration breaks a dependent operation", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/configmap_drift.py", Fidelity: "Inspired configuration-drift mechanism only: changes a declared flat JSON value. Not Kubernetes ConfigMap key deletion, HotelReservation, dependency initialization behavior or SREGym reproduction.", Requirements: []string{"policy-admitted own-app graph with explicit isolated JSON config volume", "explicit nonprimary service and existing non-secret config key", "agent.allowedServices and serviceConfigKeys authorize the same key", "independent expected failing operation, backing data, unrelated config and restart checks"}})
+	all = append(all, IncidentRecipe{ID: "dependency-sqlite-table-loss", Version: "1", Title: "Declared SQLite table lost with retained verified archive", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/apps/gitea/database_deletion.py", Fidelity: "Inspired loss/retained-archive recovery only. Full current snapshot, not PostgreSQL, replicated schema deletion, truncated archive selection or post-backup journal replay.", Requirements: []string{"one seeded nonprimary SQLite service, separate read-only archive volume", "independent original/accepted backing-row oracle", "explicit restore_sqlite_backup service grant and unrelated preservation checks"}})
 	return all
 }
 
@@ -59,6 +60,29 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "dependency-sqlite-table-loss" {
+		if s.App.Compose == nil || s.App.Data == nil || s.App.Data.Recovery == nil || s.App.Data.Seed == nil || i.Target != s.App.Data.Recovery.Service || i.Target == s.App.Compose.Service || i.Key != "" || i.Value != "" || s.Agent == nil {
+			return nil, nil, fmt.Errorf("table-loss incident needs explicit seeded dependency recovery and no config params")
+		}
+		allowed, tool, found := false, false, false
+		for _, id := range s.Agent.AllowedServices {
+			allowed = allowed || id == i.Target
+		}
+		for _, t := range s.Agent.Tools {
+			tool = tool || t == "restore_sqlite_backup"
+		}
+		for _, c := range s.Checks {
+			found = found || c.ID == i.ExpectedCheck
+		}
+		if !allowed || !tool || !found || len(s.Preserve) == 0 {
+			return nil, nil, fmt.Errorf("table-loss incident needs explicit restore service grant, symptom and preservation")
+		}
+		clone := *s
+		clone.Mode = ModeCustomFault
+		clone.Incident = nil
+		clone.Faults = []Fault{{ID: "incident-table-loss", Type: FaultSQLiteTableLoss, Target: i.Target, Expect: []string{i.ExpectedCheck}}}
+		return &clone, recipe, nil
 	}
 	if i.ID == "dependency-json-config-invalid" {
 		return s.resolveDependencyJSONConfig(recipe)
