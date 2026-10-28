@@ -29,6 +29,7 @@ import (
 )
 
 type Backend struct {
+	FreshSink              func(ackwork.Event) error
 	lockContract           *pglock.Contract
 	lockHolder             *pglock.Holder
 	lockAttempted          bool
@@ -389,6 +390,22 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		if b.ExpectedAckSHA256 != "" && p.SHA256 != b.ExpectedAckSHA256 {
 			return errors.New("ack fixture changed after admission")
+		}
+		dataService := ""
+		if b.postgresPlan != nil {
+			dataService = b.postgresPlan.Config.Service
+		} else if dataPlan != nil {
+			dataService = dataPlan.Config.Service
+		}
+		restartData := false
+		for _, id := range s.RestartProbe {
+			restartData = restartData || id == dataService
+		}
+		if p.Config.Timing == "after-repair" && b.FreshSink == nil {
+			return errors.New("fresh workflow durable sink required")
+		}
+		if p.Config.Timing == "after-repair" && (s.Mode == scenario.ModeResilience || !restartData || b.recoveryPlan != nil) {
+			return errors.New("fresh work requires repair and restart without recovery")
 		}
 		if p.Config.Timing == "after-fault" && b.recoveryPlan != nil {
 			return errors.New("fault-time work incompatible with recovery")
