@@ -132,7 +132,7 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 	if withAgent {
 		ab := newAgentBackend(runID, *project)
 		if s.App.Compose != nil {
-			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
+			graph := newGraphAgentBackend(runID, *project, runtimePolicy)
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
 			}
