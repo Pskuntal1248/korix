@@ -6,10 +6,16 @@ import (
 	"errors"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"strings"
 )
 
 func (b *Backend) VerifyRuntimeInvariants(ctx context.Context) (runner.RuntimeInvariants, error) {
+	if b.sourcePlan != nil && b.sourceSnapshot {
+		if _, e := sourcerepair.VerifyCandidate(b.sourceDir, *b.sourcePlan); e != nil {
+			b.sourceErr = e
+		}
+	}
 	if b.sourceErr != nil {
 		return runner.RuntimeInvariants{}, errors.New("source candidate evidence unavailable")
 	}
