@@ -79,7 +79,7 @@ def write_source(path: str, content: str) -> str:
 
 @tool
 def rebuild_app() -> str:
-    """Build and deploy the private source candidate with current runtime policy."""
+    """Build/deploy the fixed declared source target candidate with current runtime policy."""
     return call("rebuild_app", {})
 
 @tool
