@@ -31,11 +31,12 @@ type serverProject struct {
 	Policy  string `json:"runtime_policy,omitempty"`
 }
 type ownedBinding struct {
-	Source    *sourceprep.Plan `json:"source,omitempty"`
-	PlanSHA   string           `json:"plan_sha256"`
-	ProjectID string           `json:"project_id"`
-	Profile   string           `json:"profile_yaml"`
-	ConfigSHA string           `json:"config_sha256"`
+	ProjectSnapshot *sourceprep.ProjectPlan `json:"project_snapshot,omitempty"`
+	Source          *sourceprep.Plan        `json:"source,omitempty"`
+	PlanSHA         string                  `json:"plan_sha256"`
+	ProjectID       string                  `json:"project_id"`
+	Profile         string                  `json:"profile_yaml"`
+	ConfigSHA       string                  `json:"config_sha256"`
 }
 
 func configureOnboarding(api *localapi.Server, projects []serverProject, history string) error {
@@ -84,6 +85,15 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		if e != nil || want != binding.ConfigSHA {
 			return localapi.Experiment{}, nil, errors.New("project policy/config changed")
 		}
+		if binding.ProjectSnapshot != nil {
+			if binding.Source != nil || !snapshotDigest(binding.ProjectSnapshot.Digest) {
+				return localapi.Experiment{}, nil, errors.New("invalid project snapshot identity")
+			}
+			p.Project = filepath.Join(root, ".projects", binding.ProjectSnapshot.Digest)
+			if e = sourceprep.VerifyProject(p.Project, *binding.ProjectSnapshot); e != nil {
+				return localapi.Experiment{}, nil, e
+			}
+		}
 		if binding.Source != nil {
 			if len(binding.Source.Digest) != 64 || strings.Trim(binding.Source.Digest, "0123456789abcdef") != "" {
 				return localapi.Experiment{}, nil, errors.New("invalid source identity")
@@ -126,6 +136,11 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			now, e := configDigest(original)
 			if e != nil || now != want {
 				return nil, errors.New("operator policy changed; re-onboard")
+			}
+			if binding.ProjectSnapshot != nil {
+				if e = sourceprep.VerifyProject(p.Project, *binding.ProjectSnapshot); e != nil {
+					return nil, e
+				}
 			}
 			if binding.Source != nil {
 				if e = sourceprep.VerifySnapshot(p.Project, *binding.Source); e != nil {
@@ -211,6 +226,13 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		}
 		return map[string]any{"project_id": id, "candidates": candidates, "incident_catalog": scenario.IncidentCatalog(), "discovery": d, "required_owner_inputs": []string{"select existing image/Dockerfile or admitted compose and primary", "explicit port and HTTP readiness for single app", "pinned incident and expected business symptom", "native/scripted container agent with explicit tool grants; API models disabled", "business checks and unrelated preservation", "optional data/config/restart and phase limits"}, "automatic_import": false, "executed": false}, nil
 	}
+	service.PrepareProject = func(ctx context.Context, id string, spec sourceprep.ProjectSpec) (sourceprep.ProjectPlan, error) {
+		p, ok := known[id]
+		if !ok {
+			return sourceprep.ProjectPlan{}, errors.New("project unavailable")
+		}
+		return sourceprep.PrepareProject(ctx, p.Project, spec)
+	}
 	service.PrepareSource = func(ctx context.Context, id string, spec sourceprep.Spec) (sourceprep.Plan, error) {
 		p, ok := known[id]
 		if !ok {
@@ -240,6 +262,37 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		}
 		if e != nil {
 			return localapi.Registration{}, nil, e
+		}
+		var projectSnapshot *sourceprep.ProjectPlan
+		if in.ProjectSnapshot != nil {
+			if in.Source != nil || in.ConfirmSource != "" || profile.Compose == "" || profile.Single != nil || p.Policy == "" {
+				return localapi.Registration{}, nil, errors.New("project snapshots require an explicitly policy-admitted graph")
+			}
+			plan, e := sourceprep.PrepareProject(ctx, p.Project, *in.ProjectSnapshot)
+			if e != nil || in.ConfirmProject != plan.Digest {
+				return localapi.Registration{}, nil, errors.New("project plan must be explicitly confirmed")
+			}
+			projects := filepath.Join(root, ".projects")
+			if e = os.MkdirAll(projects, 0700); e != nil {
+				return localapi.Registration{}, nil, e
+			}
+			st, e := os.Lstat(projects)
+			if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+				return localapi.Registration{}, nil, errors.New("unsafe project storage")
+			}
+			destination := filepath.Join(projects, plan.Digest)
+			if _, e = os.Lstat(destination); os.IsNotExist(e) {
+				if e = sourceprep.MaterializeProject(ctx, p.Project, destination, plan); e != nil {
+					return localapi.Registration{}, nil, e
+				}
+			}
+			if e = sourceprep.VerifyProject(destination, plan); e != nil {
+				return localapi.Registration{}, nil, e
+			}
+			p.Project = destination
+			projectSnapshot = &plan
+		} else if in.ConfirmProject != "" {
+			return localapi.Registration{}, nil, errors.New("project selection missing")
 		}
 		var source *sourceprep.Plan
 		if in.Source != nil {
@@ -286,7 +339,7 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		if e != nil {
 			return localapi.Registration{}, nil, e
 		}
-		binding := ownedBinding{Source: source, ProjectID: in.ProjectID, Profile: string(canonical), ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
+		binding := ownedBinding{ProjectSnapshot: projectSnapshot, Source: source, ProjectID: in.ProjectID, Profile: string(canonical), ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
 		exp, fn, e := compile(binding)
 		if e != nil {
 			return localapi.Registration{}, nil, e
@@ -356,3 +409,5 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 	api.Onboarding = service
 	return nil
 }
+
+func snapshotDigest(s string) bool { return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == "" }
