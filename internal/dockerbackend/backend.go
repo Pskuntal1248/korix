@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
@@ -27,6 +28,8 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
+	InitialEnv map[string]string // explicit admitted non-secret startup config
+
 	RunID           string // unique, valid per dockercli.ValidRunID
 	ProjectDir      string // base for relative build contexts
 	Exec            dockercli.Exec
@@ -95,6 +98,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		return errors.New("invalid run id")
 	}
 	a := s.App
+	if e := application.ValidateEnvironment(b.InitialEnv); e != nil {
+		return e
+	}
 	// Refuse what this backend does not implement instead of ignoring it.
 	if a.Data != nil {
 		return errors.New("docker backend: app.data (schema/fixtures) is not supported yet")
@@ -176,6 +182,10 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	if b.PortResolver != nil {
 		b.base.Publish = ""
+	}
+	b.base.Env = map[string]string{}
+	for k, v := range b.InitialEnv {
+		b.base.Env[k] = v
 	}
 	b.cur = b.base
 	if err := b.startApp(ctx, b.base); err != nil {
