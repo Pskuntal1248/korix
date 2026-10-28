@@ -124,7 +124,7 @@ var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -153,6 +153,23 @@ func (s *Scenario) Validate() error {
 	}
 	if len(s.RestartProbe) > 0 && s.Mode == ModeResilience {
 		add("restartProbe", "requires an agent repair mode")
+	}
+	if s.App.Config != nil && s.App.Compose == nil {
+		add("app.config", "requires graph runtime")
+	}
+	if s.Agent != nil {
+		for service, keys := range s.Agent.ServiceConfigKeys {
+			if !idRe.MatchString(service) || len(keys) < 1 || len(keys) > 64 {
+				add("agent.serviceConfigKeys", "bounded explicit key scope required")
+			}
+			seen := map[string]bool{}
+			for _, key := range keys {
+				if !envNameRe.MatchString(key) || LooksSecretKey(key) || seen[key] {
+					add("agent.serviceConfigKeys", "invalid/secret/duplicate key")
+				}
+				seen[key] = true
+			}
+		}
 	}
 	if s.APIVersion != APIVersion {
 		add("apiVersion", "must be %q, got %q", APIVersion, s.APIVersion)
@@ -520,7 +537,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
