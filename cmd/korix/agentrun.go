@@ -109,7 +109,14 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 			writeKeys[id][k] = true
 		}
 	}
-	srv := &gateway.Server{ServiceEnvKeys: writeKeys, Trace: func(row gateway.TraceEvent) error {
+	configKeys := map[string]map[string]bool{}
+	for id, keys := range s.Agent.ServiceConfigKeys {
+		configKeys[id] = map[string]bool{}
+		for _, key := range keys {
+			configKeys[id][key] = true
+		}
+	}
+	srv := &gateway.Server{ServiceConfigKeys: configKeys, ServiceEnvKeys: writeKeys, Trace: func(row gateway.TraceEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if evidenceErr != nil {
