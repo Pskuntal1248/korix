@@ -30,3 +30,38 @@ func TestIndependentVerdictProjectionKeepsFailuresSeparateAndWithholdsLabels(t *
 		t.Fatal(string(b))
 	}
 }
+
+const privateCheckpointResult = `{"passed":false,"scored":false,"reason":"fault_work_constraints_unverified","fault_work_checkpoint":{"verified":false,"passed":false,"symptom_present":true,"verdict":{"passed":false,"results":[{"id":"PRIVATE","detail":"SECRET","reason":"PRIVATE"}],"infra_errors":["SECRET"]},"preservation":{"passed":true,"results":[{"id":"PRIVATE","body":"SECRET"}]},"data":{"verified":true,"passed":false,"tables_checked":1,"fixture_sha256":"SECRET","violations":["PRIVATE"]},"runtime":{"checked":true,"passed":false,"scope":"SECRET","violations":["PRIVATE"]},"extra":"SECRET"}}`
+
+func TestFaultWorkCheckpointProjectionWithholdsPrivateContent(t *testing.T) {
+	b := safeResult(json.RawMessage(privateCheckpointResult))
+	if strings.Contains(string(b), "SECRET") || strings.Contains(string(b), "PRIVATE") {
+		t.Fatal(string(b))
+	}
+	var r struct {
+		Checkpoint struct {
+			Verified, Passed bool
+			Symptom          bool `json:"symptom_present"`
+			Functional       struct {
+				Passed bool
+				Count  int `json:"checks_count"`
+				Infra  int `json:"infrastructure_errors"`
+			}
+			Data    struct{ Verified, Passed bool }
+			Runtime struct{ Checked, Passed bool }
+		} `json:"fault_work_checkpoint"`
+	}
+	if e := json.Unmarshal(b, &r); e != nil || r.Checkpoint.Verified || r.Checkpoint.Passed || !r.Checkpoint.Symptom || r.Checkpoint.Functional.Count != 1 || r.Checkpoint.Functional.Infra != 1 || !r.Checkpoint.Data.Verified || r.Checkpoint.Data.Passed || !r.Checkpoint.Runtime.Checked || r.Checkpoint.Runtime.Passed {
+		t.Fatal(string(b), e)
+	}
+	for _, raw := range []string{`{"fault_work_checkpoint":null}`, `{"fault_work_checkpoint":"SECRET"}`, `{"fault_work_checkpoint":{"data":{"tables_checked":9},"runtime":"SECRET","verdict":"SECRET"}}`} {
+		b = safeResult(json.RawMessage(raw))
+		if strings.Contains(string(b), "SECRET") || strings.Contains(string(b), `"data"`) || strings.Contains(string(b), `"runtime"`) || strings.Contains(string(b), `"functional"`) {
+			t.Fatal(string(b))
+		}
+	}
+	b = safeResult(json.RawMessage(`{"fault_work_checkpoint":{"verified":false,"passed":false,"symptom_present":false}}`))
+	if strings.Contains(string(b), `"functional"`) || strings.Contains(string(b), `"data"`) || strings.Contains(string(b), `"runtime"`) {
+		t.Fatal("invented absent evidence", string(b))
+	}
+}
