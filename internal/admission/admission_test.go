@@ -228,3 +228,25 @@ func TestDiagnosisAdmissionDoesNotExposeHiddenTruth(t *testing.T) {
 		t.Fatal("unknown expected component")
 	}
 }
+
+func TestMissingConfigKeyDoesNotGrantArbitraryDeletion(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	load := func() *scenario.Scenario {
+		s, e := scenario.Load(filepath.Join(root, "test/multiservice/missing-config-scenario.yaml"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}
+	s := load()
+	if p, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e != nil || !p.Runnable {
+		t.Fatal(p, e)
+	}
+	for _, change := range []func(*scenario.Scenario){func(s *scenario.Scenario) { s.Faults[0].Target = "api" }, func(s *scenario.Scenario) { s.Faults[0].Params["key"] = "UNDECLARED" }, func(s *scenario.Scenario) { s.Faults[0].Params["file"] = "host.json" }} {
+		s = load()
+		change(s)
+		if _, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+			t.Fatal("arbitrary deletion admitted")
+		}
+	}
+}
