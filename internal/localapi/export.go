@@ -64,6 +64,8 @@ func exportHistory(row runstore.Record, events []runstore.Event) HistoryExport {
 				ev.Payload = nil
 				out.Coverage.OmittedPayloads++
 			}
+		case "runtime.reconciled":
+			ev.Payload = nil
 		case "run.accepted", "run.started", "cancel.requested":
 			ev.Payload = nil
 		case "result.ready", "run.finished", "run.interrupted":
