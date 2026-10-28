@@ -228,7 +228,7 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		return trackedExec(c, a...)
 	}
 
-	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "transient-runtime-drift", "runtime-unavailable-after-action", "transient-config-drift", "stopped-required-service", "liveness-unavailable", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
+	for repeat, mode := range []string{"during-work", "during-lost-row", "during-false-ack", "during-sink", "repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "transient-runtime-drift", "runtime-unavailable-after-action", "transient-config-drift", "stopped-required-service", "liveness-unavailable", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
@@ -239,6 +239,10 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		s.App.Data.Acknowledged.Timing = ""
 		if strings.HasPrefix(mode, "fault-time-") {
 			s.App.Data.Acknowledged.Timing = "after-fault"
+		}
+		if strings.HasPrefix(mode, "during-") {
+			s.App.Data.Acknowledged.Timing = "during-repair"
+			s.App.Data.Acknowledged.IntervalMS = 1000
 		}
 		s.App.Data.Seed.VerificationPolicy = "preserve-original"
 		if mode == "new-record" || mode == "missing-original" {
@@ -254,12 +258,12 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		os.Remove(configPath)
 		stopDB()
 		falseAck = ""
-		if mode == "false-ack" || mode == "fault-time-false-ack" {
+		if mode == "false-ack" || mode == "fault-time-false-ack" || mode == "during-false-ack" {
 			falseAck = "enabled"
 		}
 		receiptFile := filepath.Join(t.TempDir(), "receipts.jsonl")
 		b.AckSink = func(ev ackwork.Event) error {
-			if mode == "receipt-failure" || mode == "fault-time-sink" {
+			if mode == "receipt-failure" || mode == "fault-time-sink" || mode == "during-sink" {
 				return fmt.Errorf("injected sink failure")
 			}
 			f, e := os.OpenFile(receiptFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
@@ -275,6 +279,25 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		dbEnv = ""
 		hits := 0
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+
+			if (mode == "during-work" || mode == "during-lost-row") && (hits == 0 || hits == 3) {
+				want := 2
+				if hits == 3 {
+					want = 4
+				}
+				deadline := time.Now().Add(4 * time.Second)
+				for {
+					data, _ := os.ReadFile(receiptFile)
+					if strings.Count(string(data), "\n") >= want {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Error("during writes did not overlap agent phases")
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			var req struct {
 				Messages []llmbroker.Message `json:"messages"`
 			}
@@ -357,9 +380,9 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 					return e
 				}
 			}
-			if streamErr == nil && (mode == "corrupt-data" || mode == "new-record" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack" || mode == "fault-time-lost-row") {
+			if streamErr == nil && (mode == "corrupt-data" || mode == "new-record" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack" || mode == "fault-time-lost-row" || mode == "during-lost-row") {
 				sql := "UPDATE records SET value='changed' WHERE id=1"
-				if mode == "missing-ack" || mode == "fault-time-lost-row" {
+				if mode == "missing-ack" || mode == "fault-time-lost-row" || mode == "during-lost-row" {
 					sql = "DELETE FROM records WHERE id=11"
 				}
 				if mode == "changed-ack" {
@@ -408,7 +431,7 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("retry wrote receipts")
 			}
 		}
-		if mode != "receipt-failure" && mode != "fault-time-sink" {
+		if mode != "receipt-failure" && mode != "fault-time-sink" && mode != "during-sink" {
 			data, _ := os.ReadFile(receiptFile)
 			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 			if len(lines) != 4 {
@@ -444,7 +467,16 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("checkpoint roundtrip", err)
 			}
 		}
-		if mode == "stopped-required-service" || mode == "liveness-unavailable" {
+
+		if mode == "during-lost-row" || mode == "during-false-ack" {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "accepted_rows_changed" || hits != 5 {
+				t.Fatal(mode, res, e, hits)
+			}
+		} else if mode == "during-sink" {
+			if e == nil || res.Passed || res.Scored || res.Reason != "during_write_unverifiable" {
+				t.Fatal(mode, res, e)
+			}
+		} else if mode == "stopped-required-service" || mode == "liveness-unavailable" {
 			reason := "required_service_stopped"
 			scored := true
 			if mode == "liveness-unavailable" {
