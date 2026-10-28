@@ -264,3 +264,14 @@ arbitrary Node/framework/package support and direct Node DB correctness are not
 claimed. See [Node source compatibility](node-source-compatibility.md).
 
 Confirmed source preparation now atomically publishes fully fsynced/verified digest snapshots. Actual killed copy permits same-confirmed-digest retry without adopting partial staging. Exact snapshot file closure rejects unselected build/agent inputs on registration reopen and execution. General host-death/registration transaction recovery remains open.
+
+
+Existing explicit policy-admitted graphs can now use confirmed whole-project
+file snapshots, separate from generated single-app source. Exact selected bytes
+and relative setup/agent/fixture paths freeze together, while operator policy
+stays independently bound outside the snapshot. Authenticated actual-process
+Python->Node/SQLite source/API lifecycle reopens complete and failed/cancelled
+history despite original-source changes; unexpected snapshot inputs and changed
+policy refuse stale execution. This remains narrow admission and simulated
+Docker/provider evidence, not arbitrary Compose or reproducible deployment.
+See [project snapshots](project-snapshots.md).
