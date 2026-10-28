@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -33,7 +34,11 @@ import (
 // Container/network/image selection is simulated, NOT real Docker or model quality.
 func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T)       { nativePostgresAPI(t, false) }
 func TestNativePostgresSourceAPIOnboardRunAndReopen(t *testing.T) { nativePostgresAPI(t, true) }
-func nativePostgresAPI(t *testing.T, source bool) {
+func TestNativePostgresAcknowledgedAPIOnboardRunAndReopen(t *testing.T) {
+	nativePostgresAPIACK(t, true, true)
+}
+func nativePostgresAPI(t *testing.T, source bool) { nativePostgresAPIACK(t, source, false) }
+func nativePostgresAPIACK(t *testing.T, source, ack bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -118,7 +123,7 @@ func nativePostgresAPI(t *testing.T, source bool) {
 			script = candidate
 		}
 		apiProcess = exec.Command(python, script)
-		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1"}
+		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1", "ACK_WRITES=enabled"}
 		if e := apiProcess.Start(); e != nil {
 			t.Fatal(e)
 		}
@@ -293,6 +298,25 @@ func nativePostgresAPI(t *testing.T, source bool) {
 				s.Agent.Tools = []string{"http_get", "read_source", "write_source", "rebuild_app", "submit"}
 			}
 
+			if ack {
+				cpath := filepath.Join(root, "test/multiservice/postgres-compose.yaml")
+				text, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-compose.yaml"))
+				text = []byte(strings.Replace(string(text), "DB_HOST: db, RECORDS_MODE: ok", "DB_HOST: db, RECORDS_MODE: ok, ACK_WRITES: enabled", 1))
+				os.WriteFile(cpath, text, 0600)
+				rawAck, e := os.ReadFile(filepath.Join(repo, "test/multiservice/ack-work.json"))
+				if e != nil {
+					t.Fatal(e)
+				}
+				os.WriteFile(filepath.Join(root, "ack-pg.json"), []byte(strings.Replace(string(rawAck), "korix/sqlite-fixture-v1alpha1", "korix/postgres-fixture-v1alpha1", 1)), 0600)
+				s.App.Data.Postgres.VerificationPolicy = "preserve-original"
+				s.App.Data.Acknowledged = &ackwork.Config{Fixture: "ack-pg.json", Path: "/synthetic-write", Timing: "after-fault"}
+				for i := range s.Checks {
+					if s.Checks[i].ID == "declared-data" {
+						s.Checks[i].JSONEquals = ""
+						s.Checks[i].Body = "declared-second-record"
+					}
+				}
+			}
 			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "postgres-owned", "compose": s.App.Compose.File, "primary": "api", "source": cfg, "incident": incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 			if e != nil {
 				t.Fatal(e)
@@ -406,6 +430,18 @@ for q in json.loads(sys.argv[1]):
 			if e != nil || record.State != mode || record.Cleanup != "complete" {
 				log, _ := os.ReadFile(filepath.Join(history, row.ID, "ledger.jsonl"))
 				t.Fatal(record.State, e, string(record.Result), string(log))
+			}
+			if ack {
+				receipt, e := os.ReadFile(filepath.Join(history, row.ID, "acknowledged-work.jsonl"))
+				if e != nil || strings.Count(string(receipt), `"state":"acknowledged"`) != 2 {
+					t.Fatal("ACK private history missing", string(receipt), e)
+				}
+				var r struct {
+					Ack *ackwork.Report `json:"acknowledged_work"`
+				}
+				if json.Unmarshal(record.Result, &r) != nil || r.Ack == nil || !r.Ack.Passed || r.Ack.Acknowledged != 2 {
+					t.Fatal("ACK summary missing", string(record.Result))
+				}
 			}
 			st.Close()
 			st, e = runstore.Open(history)
