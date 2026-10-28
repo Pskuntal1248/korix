@@ -117,6 +117,13 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			if w = request("POST", "/v1/onboarding", in); w.Code != 422 {
 				t.Fatal("missing confirmation accepted", w.Code)
 			}
+			// An abandoned partial sibling must neither poison same-digest registration
+			// nor be adopted as app source. The actual killed writer is tested in sourceprep.
+			abandoned := filepath.Join(history, ".onboarding/.sources/.prepared-source-stage-interrupted")
+			if e = os.MkdirAll(abandoned, 0700); e != nil {
+				t.Fatal(e)
+			}
+			os.WriteFile(filepath.Join(abandoned, "partial.js"), []byte("partial"), 0600)
 			in.ConfirmSource = plan.Digest
 			w = request("POST", "/v1/onboarding", in)
 			if w.Code != 201 {
@@ -146,7 +153,7 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 				}
 				t.Cleanup(stop)
 
-				marker := filepath.Join(project, "boot-marker")
+				marker := filepath.Join(t.TempDir(), "boot-marker")
 				launch := func(image string) (string, error) {
 					ln, e := net.Listen("tcp", "127.0.0.1:0")
 					if e != nil {
@@ -386,6 +393,21 @@ for q in json.loads(sys.argv[1]):
 			if string(original) != good {
 				t.Fatal("original source mutated")
 			}
+			if _, e = os.Stat(filepath.Join(abandoned, "partial.js")); e != nil {
+				t.Fatal("abandoned staging silently modified", e)
+			}
+			extra := filepath.Join(snapshot, "agent/unselected.py")
+			if e = os.WriteFile(extra, []byte("unapproved agent input"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			invalid := &localapi.Server{Execute: map[string]execution.Execute{}}
+			if e = configureOnboarding(invalid, []serverProject{owned}, history); e != nil || invalid.Execute[reg.Experiment.ID] != nil {
+				t.Fatal("snapshot extra file restored", e)
+			}
+			if _, e = restored.Execute[reg.Experiment.ID](context.Background(), "run-extra-source", t.TempDir(), func(string, any) error { return nil }); e == nil {
+				t.Fatal("unselected snapshot file reached execution")
+			}
+
 		})
 	}
 }
