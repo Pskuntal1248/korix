@@ -46,7 +46,13 @@ func TestNativePostgresFreshWorkGraphWithFakeDocker(t *testing.T) {
 func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 	nativePostgresGraphProfile(t, source, ack, lock, false)
 }
+func TestNativePostgresContinuityGraphWithFakeDocker(t *testing.T) {
+	nativePostgresGraphContinuity(t, true, true, false, true, true)
+}
 func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
+	nativePostgresGraphContinuity(t, source, ack, lock, fresh, false)
+}
+func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, continuity bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -73,6 +79,7 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 	writeBroken := false
 	wrongWrite := false
 	restartLoss := false
+	restartLossID := 11
 	candidate := ""
 	images := map[string]string{}
 	apiImage := "sha256:" + strings.Repeat("b", 64)
@@ -275,7 +282,7 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 			return "", nil
 		case "restart":
 			if restartLoss && b.AckReport != nil {
-				if _, e := sqlExec(c, "DELETE FROM records WHERE id=11"); e != nil {
+				if _, e := sqlExec(c, fmt.Sprintf("DELETE FROM records WHERE id=%d", restartLossID)); e != nil {
 					return "", e
 				}
 			}
@@ -320,6 +327,9 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 	if fresh {
 		modes = []string{"repair", "write-broken", "false-ack", "wrong-write", "lost-receipt", "lost-fresh-confirmation", "restart-loss", "precreated-false-ack"}
 	}
+	if continuity {
+		modes = []string{"repair", "lost-original-ack", "fresh-write-broken", "fresh-false-ack", "lost-fresh-confirmation", "lost-fresh-receipt", "restart-old-loss", "restart-fresh-loss"}
+	}
 	for repeat, mode := range modes {
 		pgStop()
 		stopAPI()
@@ -362,6 +372,12 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 			text, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-compose.yaml"))
 			text = []byte(strings.Replace(string(text), "DB_HOST: db, RECORDS_MODE: ok", "DB_HOST: db, RECORDS_MODE: ok, ACK_WRITES: enabled", 1))
 			os.WriteFile(cpath, text, 0600)
+			b.FreshWriteSink = func(ev ackwork.Event) error {
+				if continuity && mode == "lost-fresh-receipt" && ev.State == "acknowledged" {
+					return fmt.Errorf("fresh receipt lost")
+				}
+				return nil
+			}
 			b.FreshSink = func(ackwork.Event) error {
 				if fresh && mode == "lost-fresh-confirmation" {
 					return fmt.Errorf("fresh confirmation lost")
@@ -400,10 +416,29 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 			falseAck = mode == "false-ack" || mode == "precreated-false-ack"
 			writeBroken = fresh && mode == "write-broken"
 			wrongWrite = fresh && mode == "wrong-write"
-			restartLoss = fresh && mode == "restart-loss"
+			restartLoss = fresh && (mode == "restart-loss" || mode == "restart-old-loss" || mode == "restart-fresh-loss")
+			restartLossID = 11
+			if mode == "restart-fresh-loss" {
+				restartLossID = 21
+			}
 			if fresh {
 				s.App.Data.Acknowledged.Timing = "after-repair"
 				s.App.Data.Acknowledged.ReadPath = "/records"
+				if continuity {
+					original := *s.App.Data.Acknowledged
+					original.Timing = "after-fault"
+					original.ReadPath = ""
+					s.App.Data.Acknowledged = &original
+					freshConfig := original
+					freshConfig.Timing = "after-repair"
+					freshConfig.ReadPath = "/records"
+					freshConfig.Fixture = "fresh-pg.json"
+					freshBytes, _ := os.ReadFile(filepath.Join(root, "ack-pg.json"))
+					freshBytes = []byte(strings.ReplaceAll(string(freshBytes), "11,", "21,"))
+					freshBytes = []byte(strings.ReplaceAll(string(freshBytes), "12,", "22,"))
+					os.WriteFile(filepath.Join(root, "fresh-pg.json"), freshBytes, 0600)
+					s.App.Data.Fresh = &freshConfig
+				}
 			}
 		}
 		if lock {
@@ -568,6 +603,21 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 					}
 				}
 			}
+			if continuity && streamErr == nil {
+				if mode == "fresh-write-broken" {
+					writeBroken = true
+					startAPI()
+				}
+				if mode == "fresh-false-ack" {
+					falseAck = true
+					startAPI()
+				}
+				if mode == "lost-original-ack" {
+					if _, e := sqlExec(c, "DELETE FROM records WHERE id=11"); e != nil {
+						return e
+					}
+				}
+			}
 			if streamErr == nil && mode == "lost-accepted" {
 				if _, e := sqlExec(c, "DELETE FROM records WHERE id=11;"); e != nil {
 					return e
@@ -620,6 +670,20 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 		cancel()
 		l.Close()
 		provider.Close()
+		if continuity {
+			if mode == "repair" {
+				if e != nil || !res.Passed || res.FreshWork == nil || !res.FreshWork.Passed || res.AcknowledgedWork == nil || !res.AcknowledgedWork.Passed || !res.RestartProbe.Passed {
+					t.Fatalf("continuity %+v %v", res, e)
+				}
+			} else if mode == "lost-fresh-confirmation" || mode == "lost-fresh-receipt" {
+				if e == nil || res.Passed || res.Scored {
+					t.Fatalf("uncertain continuity %+v %v", res, e)
+				}
+			} else if e == nil || res.Passed || !res.Scored {
+				t.Fatalf("continuity negative %s %+v %v", mode, res, e)
+			}
+			continue
+		}
 		if fresh {
 			if mode == "repair" {
 				if e != nil || !res.Passed || !res.Scored || res.FreshWork == nil || !res.FreshWork.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
