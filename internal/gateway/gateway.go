@@ -24,37 +24,39 @@ import (
 // Tool names the gateway can serve. A scenario's agent.tools allowlist selects
 // among them; anything else is refused.
 const (
-	ToolReadSource         = "read_source"
-	ToolWriteSource        = "write_source"
-	ToolRebuildApp         = "rebuild_app"
-	ToolReplayAcknowledged = "replay_acknowledged_work"
-	ToolSubmitDiagnosis    = "submit_diagnosis"
-	ToolRestoreSQLite      = "restore_sqlite_backup"
-	ToolSetServiceConfig   = "set_service_config"
-	ToolRestoreServiceCPU  = "restore_service_cpu"
-	ToolReconnectService   = "reconnect_service"
-	ToolServiceMetrics     = "service_metrics"
-	ToolServiceLogs        = "service_logs"
-	ToolServiceHTTPGet     = "service_http_get"
-	ToolSetServiceEnv      = "set_service_env"
-	ToolServiceStatus      = "service_status"
-	ToolRestartService     = "restart_service"
-	ToolShell              = "shell"
-	ToolReadFile           = "read_file"
-	ToolWriteFile          = "write_file"
-	ToolLogs               = "logs"
-	ToolHTTPGet            = "http_get"
-	ToolGetEnv             = "get_env"
-	ToolSetEnv             = "set_env"
-	ToolRestartApp         = "restart_app"
-	ToolSubmit             = "submit"
+	ToolPostgresLockStatus  = "postgres_lock_status"
+	ToolReleasePostgresLock = "release_postgres_lock"
+	ToolReadSource          = "read_source"
+	ToolWriteSource         = "write_source"
+	ToolRebuildApp          = "rebuild_app"
+	ToolReplayAcknowledged  = "replay_acknowledged_work"
+	ToolSubmitDiagnosis     = "submit_diagnosis"
+	ToolRestoreSQLite       = "restore_sqlite_backup"
+	ToolSetServiceConfig    = "set_service_config"
+	ToolRestoreServiceCPU   = "restore_service_cpu"
+	ToolReconnectService    = "reconnect_service"
+	ToolServiceMetrics      = "service_metrics"
+	ToolServiceLogs         = "service_logs"
+	ToolServiceHTTPGet      = "service_http_get"
+	ToolSetServiceEnv       = "set_service_env"
+	ToolServiceStatus       = "service_status"
+	ToolRestartService      = "restart_service"
+	ToolShell               = "shell"
+	ToolReadFile            = "read_file"
+	ToolWriteFile           = "write_file"
+	ToolLogs                = "logs"
+	ToolHTTPGet             = "http_get"
+	ToolGetEnv              = "get_env"
+	ToolSetEnv              = "set_env"
+	ToolRestartApp          = "restart_app"
+	ToolSubmit              = "submit"
 	// ToolLLM asks the operator-configured model broker for one completion.
 	// The agent sends only a prompt: it cannot choose the model, endpoint or
 	// key, and it never holds the key (the broker runs in the Korix process).
 	ToolLLM = "llm"
 )
 
-var known = map[string]bool{ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
+var known = map[string]bool{ToolPostgresLockStatus: true, ToolReleasePostgresLock: true, ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
 	ToolReplayAcknowledged: true, ToolRestoreSQLite: true, ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceMetrics: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
@@ -227,7 +229,7 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != 3 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) || strings.HasPrefix(strings.ToUpper(r.Args["key"]), "KORIX_") || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
 			return deny("service config needs bounded service/key/value")
 		}
-	case ToolReplayAcknowledged, ToolRestoreSQLite, ToolRestoreServiceCPU, ToolReconnectService, ToolServiceMetrics, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
+	case ToolPostgresLockStatus, ToolReleasePostgresLock, ToolReplayAcknowledged, ToolRestoreSQLite, ToolRestoreServiceCPU, ToolReconnectService, ToolServiceMetrics, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		if len(r.Args) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) {
 			return deny("service tool requires one declared service ID")
 		}
@@ -312,7 +314,7 @@ func Audit(r Request) string {
 	switch r.Tool {
 	case ToolSetServiceConfig, ToolSetServiceEnv:
 		return "set_service_env (service/key/value withheld)"
-	case ToolReplayAcknowledged, ToolRestoreSQLite, ToolServiceHTTPGet, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
+	case ToolPostgresLockStatus, ToolReleasePostgresLock, ToolReplayAcknowledged, ToolRestoreSQLite, ToolServiceHTTPGet, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		return r.Tool + " (service identity redacted)"
 	case ToolHTTPGet:
 		return "http_get (app-relative path redacted)"
