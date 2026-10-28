@@ -899,6 +899,19 @@
           },
           "type": "object"
         },
+        "stability": {
+          "additionalProperties": false,
+          "properties": {
+            "interval": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            },
+            "samples": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "workload": {
           "additionalProperties": false,
           "properties": {
@@ -1290,4 +1303,4 @@
     "responses202accepted,400invalid input,401auth,403host/origin,404missing run,409busy/cursor/result,422unavailable experiment",
     "source-generated JSON schemas, not an existing frontend or full OpenAPI document"
   ]
-}
+          }
