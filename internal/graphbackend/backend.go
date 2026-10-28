@@ -20,6 +20,7 @@ import (
 )
 
 type Backend struct {
+	serviceEnvKeys      map[string]map[string]bool
 	Images              []dockercli.ImageIdentity
 	DataEvidence        *dataseed.Evidence
 	ExpectedDataSHA256  string
@@ -162,6 +163,25 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	if definitions[primary].Port != s.App.Compose.Port {
 		return errors.New("primary port mismatch")
+	}
+	b.serviceEnvKeys = map[string]map[string]bool{}
+	if s.Agent != nil {
+		for id, keys := range s.Agent.ServiceEnvKeys {
+			allowed := false
+			for _, declared := range s.Agent.AllowedServices {
+				allowed = allowed || declared == id
+			}
+			if !allowed {
+				return errors.New("service config requires allowed service")
+			}
+			if _, ok := definitions[id]; !ok {
+				return errors.New("service env scope outside graph")
+			}
+			b.serviceEnvKeys[id] = map[string]bool{}
+			for _, key := range keys {
+				b.serviceEnvKeys[id][key] = true
+			}
+		}
 	}
 	// No mutation until whole-graph policy/path checks succeeded.
 	b.Prepared = &plan
