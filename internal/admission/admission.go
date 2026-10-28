@@ -48,7 +48,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -168,6 +168,21 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, errors.New("fault target missing from admitted app")
 		}
 		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "env" {
+			continue
+		}
+		if f.Type == scenario.FaultCPUQuota {
+			if p.Graph == nil || f.Target == s.App.Compose.Service {
+				return p, errors.New("CPU quota requires nonprimary graph target")
+			}
+			n, e := scenario.CPUQuota(f)
+			if e != nil {
+				return p, e
+			}
+			for _, svc := range p.Graph.Application.Services {
+				if svc.ID == f.Target && n >= int64(svc.Resources.CPU*1e9) {
+					return p, errors.New("CPU fault must reduce original quota")
+				}
+			}
 			continue
 		}
 		if f.Type == scenario.FaultNetworkIsolation {
