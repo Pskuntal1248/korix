@@ -120,4 +120,20 @@ class ServiceHTTPGraphTests(unittest.TestCase):
         self.assertEqual(seen[1],("service_http_get",{"service":"db","path":"/operation"}))
         self.assertEqual([x[0] for x in seen],["llm","service_http_get","llm","submit"])
 
+class ReconnectGraphTests(unittest.TestCase):
+    def test_native_scoped_reconnect(self):
+        seen=[]
+        def fake(name,args=None):
+            seen.append((name,args))
+            if name=="llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                return json.dumps({"role":"assistant","tool_calls":[{"id":str(n),"type":"function","function":{"name":"submit" if n else "reconnect_service","arguments":"{}" if n else json.dumps({"service":"db"})}}]})
+            return "restored" if name=="reconnect_service" else "submitted"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="restore permitted dependency attachment")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual([x[0] for x in seen],["llm","reconnect_service","llm","submit"])
+        self.assertEqual(seen[1][1],{"service":"db"})
+
 if __name__ == "__main__": unittest.main()
