@@ -180,3 +180,15 @@ func TestReconnectNativeSchemaAndArgumentBoundary(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestCPURestoreNativeSchema(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"restore_service_cpu"}}}
+	if len(b.nativeTools()) != 1 {
+		t.Fatal("missing")
+	}
+	for _, args := range []string{`{}`, `{"service":"db","cpu":"0"}`} {
+		if e := b.validCall(ToolCall{ID: "cpu", Type: "function", Function: FunctionCall{Name: "restore_service_cpu", Arguments: args}}); e == nil {
+			t.Fatal(args)
+		}
+	}
+}
