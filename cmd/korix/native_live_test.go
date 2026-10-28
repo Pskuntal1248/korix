@@ -16,6 +16,7 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
@@ -54,6 +55,9 @@ func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, true)
 }
+func TestLiveNativeDiagnosisCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, true, true)
+}
 func TestLiveNativeJSONIncidentCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, true)
 }
@@ -68,6 +72,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	composite := len(cpuMode) >= 2 && cpuMode[1]
 	ackWork := len(cpuMode) >= 4 && cpuMode[3]
 	jsonIncident := len(cpuMode) >= 5 && cpuMode[4]
+	diagnosisMode := len(cpuMode) >= 6 && cpuMode[5]
 	fileConfig := len(cpuMode) >= 3 && cpuMode[2]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
@@ -97,6 +102,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		if config || nativePort || isolation || cpu {
 			wantTools = 5
 		}
+		if diagnosisMode {
+			wantTools++
+		}
 		if len(req.Tools) != wantTools {
 			t.Error("native schemas missing")
 		}
@@ -121,6 +129,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		}
 		if isolation {
 			names[2] = "reconnect_service"
+		}
+		if diagnosisMode {
+			names = append(names[:4], "submit_diagnosis", "submit")
 		}
 		if hits >= len(names) {
 			t.Error("unexpected call")
@@ -152,6 +163,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		}
 		if (isolation || cpu) && hits == 2 {
 			args = `{"service":"db"}`
+		}
+		if diagnosisMode && hits == 4 {
+			args = `{"component":"db","cause":"json-config-value-invalid"}`
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: string(rune('a' + hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
 		hits++
@@ -208,6 +222,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	if jsonIncident {
 		fixture = "test/multiservice/json-incident-scenario.yaml"
 	}
+	if diagnosisMode {
+		fixture = "test/multiservice/diagnosis-scenario.yaml"
+	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +250,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		t.Fatal(err)
 	}
 	var res struct {
+		Diagnosis              *diagnosis.Verdict         `json:"diagnosis"`
 		AcknowledgedWork       *ackwork.Report            `json:"acknowledged_work"`
 		RestartProbe           *runner.RestartProbeReport `json:"restart_probe"`
 		Passed                 bool                       `json:"passed"`
@@ -283,7 +301,14 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 			t.Fatal("durable receipts absent", e, string(journal))
 		}
 	}
-	if hits != 5 {
+	if diagnosisMode && (res.Diagnosis == nil || !res.Diagnosis.Verified || !res.Diagnosis.Passed) {
+		t.Fatal("diagnosis evidence absent", string(raw))
+	}
+	wantHits := 5
+	if diagnosisMode {
+		wantHits = 6
+	}
+	if hits != wantHits {
 		t.Fatalf("wanted5 actual native tool cycles got%d", hits)
 	}
 	audit, _ := os.ReadFile(filepath.Join(outDir, "gateway-audit.log"))
