@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
+	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"sort"
@@ -111,6 +112,7 @@ type Health struct {
 }
 
 type Data struct {
+	Postgres     *postgresdata.Config   `yaml:"postgres,omitempty"`
 	Recovery     *sqliterecovery.Config `yaml:"recovery,omitempty"`
 	Acknowledged *ackwork.Config        `yaml:"acknowledged,omitempty"`
 	Seed         *dataseed.Config       `yaml:"seed,omitempty"`
