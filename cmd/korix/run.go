@@ -137,6 +137,12 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
 			}
+			if admitted.Fresh != nil {
+				graph.ExpectedFreshSHA256 = admitted.Fresh.SHA256
+			}
+			graph.FreshWriteSink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "fresh-write-receipts.jsonl"), event)
+			}
 			graph.FreshSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "fresh-work.jsonl"), event)
 			}
@@ -197,6 +203,12 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
 			}
+			if admitted.Fresh != nil {
+				graph.ExpectedFreshSHA256 = admitted.Fresh.SHA256
+			}
+			graph.FreshWriteSink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "fresh-write-receipts.jsonl"), event)
+			}
 			graph.FreshSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "fresh-work.jsonl"), event)
 			}
@@ -247,10 +259,11 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		raw, e := json.MarshalIndent(struct {
 			APIVersion   string `json:"api_version"`
 			Config       any    `json:"config,omitempty"`
+			Fresh        any    `json:"fresh,omitempty"`
 			Acknowledged any    `json:"acknowledged,omitempty"`
 			Recovery     any    `json:"recovery,omitempty"`
 			Source       any    `json:"source,omitempty"`
-		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Acknowledged, admitted.Recovery, admitted.Source}, "", "  ")
+		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Fresh, admitted.Acknowledged, admitted.Recovery, admitted.Source}, "", "  ")
 		if e == nil {
 			e = durableEvidence(filepath.Join(dir, "run-contract.json"), append(raw, '\n'))
 		}
