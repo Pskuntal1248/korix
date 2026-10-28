@@ -36,7 +36,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original record oracle | PostgreSQL/MySQL, backups/journal/replica checks, acknowledged transaction workloads; direct SQLite oracle exact/default or explicit preserved-original identities, not acknowledged new work; WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes, dependent-operation config and declared dependency network isolation | Broad source-grounded catalog; directional network policies/resource/storage/source failures; app-specific faults |
 | Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and explicitly service/key-scoped config repair | Source/file config edits/rebuild, metrics/traces, wider config/adapters, reversible action journal |
-| Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Independent diagnosis scoring, complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
+| Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Independent diagnosis scoring, opt-in restart/regrade implemented but not transaction durability; complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
 | Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, host-death crash recovery; filtering not universal secret stripping |
 
 SREGym source guide: [reference mechanisms and gaps](core-reference-map.md).
@@ -62,7 +62,7 @@ do not describe all mode1 paths as runtime-verified. No paid model/infra was
 used for these changes. No laptop check is requested during the college/status
 checkpoint. Continue work after status; completion is a separate evidence bar.
 
-Focused contracts: [service tools](service-tools.md), [network isolation](network-isolation.md),
+Focused contracts: [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md),
 [direct data oracle](direct-data-oracle.md),
 [runtime invariants](runtime-invariants.md),
 [runtime identities](runtime-identities.md),
