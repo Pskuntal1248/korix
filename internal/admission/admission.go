@@ -152,7 +152,7 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
-	if p.Acknowledged != nil && p.Acknowledged.Config.Timing == "after-fault" && s.App.Data.Recovery != nil {
+	if p.Acknowledged != nil && p.Acknowledged.Config.Timing != "" && s.App.Data.Recovery != nil {
 		return p, errors.New("fault-time acknowledged work cannot combine with snapshot/table-loss recovery")
 	}
 	if s.App.Data != nil && s.App.Data.Recovery != nil {
