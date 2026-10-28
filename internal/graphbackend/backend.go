@@ -27,6 +27,7 @@ type Backend struct {
 	recoveryEvidenceError error
 	replayGrant           bool
 	replayUsed            bool
+	restoreAttempted      bool
 	recoveryRestored      bool
 	ReplaySink            func(ackwork.Event) error
 	recoveryGrant         bool
@@ -160,6 +161,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.replayGrant = false
 	b.replayUsed = false
 	b.recoveryRestored = false
+	b.restoreAttempted = false
 	b.recoveryPlan = nil
 	b.recoveryHash = ""
 	b.recoveryLost = false
