@@ -32,6 +32,7 @@ type Prepared struct {
 	SourceFaultSHA256 string                   `json:"source_fault_sha256,omitempty"`
 	Source            *sourcerepair.Plan       `json:"source,omitempty"`
 	Recovery          *sqliterecovery.Plan     `json:"recovery,omitempty"`
+	Fresh             *ackwork.Plan            `json:"fresh,omitempty"`
 	Acknowledged      *ackwork.Plan            `json:"acknowledged,omitempty"`
 	Config            *configfile.Plan         `json:"config,omitempty"`
 	Data              *dataseed.Plan           `json:"data,omitempty"`
@@ -219,6 +220,16 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
+	if s.App.Data != nil && s.App.Data.Fresh != nil {
+		if p.Postgres == nil || p.Acknowledged == nil || p.Acknowledged.Config.Timing == "after-repair" || s.App.Data.Fresh.Timing != "after-repair" || s.App.Data.Recovery != nil || s.Mode == scenario.ModeResilience || s.App.Data.Fresh.IntervalMS != 0 {
+			return p, errors.New("fresh continuity requires PG original ACK")
+		}
+		v, e := ackwork.PreparePostgres(root, *s.App.Data.Fresh, p.Acknowledged.Combined, p.Postgres.Config.VerificationPolicy)
+		if e != nil {
+			return p, e
+		}
+		p.Fresh = &v
+	}
 	dataService := ""
 	if p.Postgres != nil {
 		dataService = p.Postgres.Config.Service
