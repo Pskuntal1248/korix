@@ -22,9 +22,10 @@ import (
 )
 
 type Config struct {
-	Timing  string `yaml:"timing,omitempty" json:"timing,omitempty"`
-	Path    string `yaml:"path" json:"path"`
-	Fixture string `yaml:"fixture" json:"fixture"`
+	IntervalMS int    `yaml:"interval_ms,omitempty" json:"interval_ms,omitempty"`
+	Timing     string `yaml:"timing,omitempty" json:"timing,omitempty"`
+	Path       string `yaml:"path" json:"path"`
+	Fixture    string `yaml:"fixture" json:"fixture"`
 }
 type Plan struct {
 	Config   Config            `json:"config"`
@@ -50,8 +51,11 @@ type Report struct {
 
 func Prepare(root string, c Config, seed dataseed.Plan) (Plan, error) {
 	p := Plan{Config: c}
-	if c.Timing != "" && c.Timing != "after-fault" {
-		return p, errors.New("ack timing must be omitted or after-fault")
+	if c.Timing != "" && c.Timing != "after-fault" && c.Timing != "during-repair" {
+		return p, errors.New("ack timing must be omitted, after-fault or during-repair")
+	}
+	if e := ValidateCadence(c); e != nil {
+		return p, e
 	}
 	u, e := url.Parse(c.Path)
 	if e != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "//") || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.ContainsAny(c.Path, "\x00\r\n\\") || len(c.Path) > 256 || path.Clean(c.Path) != c.Path {
@@ -114,6 +118,9 @@ func Prepare(root string, c Config, seed dataseed.Plan) (Plan, error) {
 // Persist intent before effect, receipt before proceeding. Interrupted/uncertain
 // writes are unscored and must not be silently replayed.
 func Execute(c context.Context, p Plan, base func() string, persist func(Event) error) (Report, error) {
+	if e := ValidateCadence(p.Config); e != nil {
+		return Report{}, e
+	}
 	r := Report{Planned: p.Rows, FixtureSHA256: p.SHA256}
 	encoded, _ := json.Marshal(p.Prepared.Fixture)
 	checked, e := dataseed.Parse(bytes.NewReader(encoded))
@@ -130,6 +137,22 @@ func Execute(c context.Context, p Plan, base func() string, persist func(Event) 
 	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, table := range p.Prepared.Fixture.Tables {
 		for _, row := range table.Rows {
+			if p.Config.Timing == "during-repair" && r.Acknowledged > 0 {
+				ms := p.Config.IntervalMS
+				if ms == 0 {
+					ms = 1000
+				}
+				timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+				select {
+				case <-c.Done():
+					timer.Stop()
+					return r, c.Err()
+				case <-timer.C:
+				}
+			}
+			if e := c.Err(); e != nil {
+				return r, e
+			}
 			body, _ := json.Marshal(struct {
 				Table string            `json:"table"`
 				Row   []json.RawMessage `json:"row"`
@@ -209,6 +232,18 @@ func ValidateReceipts(p Plan, r Report) error {
 	}
 	if i != p.Rows {
 		return errors.New("receipt plan rows changed")
+	}
+	return nil
+}
+
+// ValidateCadence keeps synthetic write traffic bounded and opt-in.
+func ValidateCadence(c Config) error {
+	if c.Timing == "during-repair" {
+		if c.IntervalMS != 0 && (c.IntervalMS < 100 || c.IntervalMS > 5000) {
+			return errors.New("during-repair interval_ms must be100..5000 or omitted for1000")
+		}
+	} else if c.IntervalMS != 0 {
+		return errors.New("interval_ms requires during-repair timing")
 	}
 	return nil
 }
