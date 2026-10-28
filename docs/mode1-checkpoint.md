@@ -239,3 +239,5 @@ actual Python app/agent with simulated Docker/provider, while API plumbing uses
 scripted Python/local HTTP and simulated source build/backend effects.
 
 One fixed declared build service inside a policy-admitted graph now supports source repair with independent all-service data/runtime constraints and restart. See version2 in [source repair](source-repair.md). This is not general multi-service source import or new Docker/model evidence.
+
+The fixed graph source route now has production authenticated API registration/start/result/export/reopen evidence for passed/failed/cancelled runs, plus selected-input/replacement stale-binding rejection and reopened private source journal. Actual Python/TCP/SQLite processes; Docker/repair choices simulated, API models still disabled.
