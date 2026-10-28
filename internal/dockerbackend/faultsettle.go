@@ -15,6 +15,16 @@ import (
 // intended fault; the runner independently demands its expected symptom.
 // Parent cancellation and unreadable Docker state remain environment failures.
 func (b *Backend) WaitFaultSettled(parent context.Context, s *scenario.Scenario) error {
+	if s.App.Health.TCP {
+		e := b.waitTCP(parent, s)
+		if parent.Err() != nil {
+			return parent.Err()
+		}
+		if errors.Is(e, errTCPUnavailable) {
+			return nil
+		}
+		return e
+	}
 	within := s.App.Health.Within.Duration
 	if within <= 0 {
 		within = 30 * time.Second
