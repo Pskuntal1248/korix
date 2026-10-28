@@ -76,3 +76,27 @@ func TestHelperConfirmationRejectsWrongValueExtraAndUnchangedSeed(t *testing.T) 
 		}
 	}
 }
+
+func TestActualMissingConfigKeyRestoredWithoutChangingOtherKeys(t *testing.T) {
+	dir := t.TempDir()
+	p := Plan{Config: Config{File: filepath.Join(dir, "app.json"), Values: map[string]string{"MODE": "ok", "FEATURE": "stable"}}}
+	run := func(c context.Context, a ...string) (string, error) {
+		out, e := exec.CommandContext(c, a[0], a[1:]...).Output()
+		return string(out), e
+	}
+	c := context.Background()
+	if _, e := Run(c, p, "seed", "", "", run); e != nil {
+		t.Fatal(e)
+	}
+	v, e := Run(c, p, "remove", "MODE", "", run)
+	if e != nil || len(v) != 1 || v["FEATURE"] != "stable" {
+		t.Fatal(v, e)
+	}
+	if _, e := Run(c, p, "remove", "MODE", "", run); e == nil {
+		t.Fatal("already missing counted as applied")
+	}
+	v, e = Run(c, p, "set", "MODE", "ok", run)
+	if e != nil || v["MODE"] != "ok" || v["FEATURE"] != "stable" {
+		t.Fatal(v, e)
+	}
+}
