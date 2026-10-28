@@ -208,7 +208,7 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if r.Tool == ToolSetServiceEnv && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "service config outside write scope"}
 	}
-	if (r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
+	if (r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
 		return http.StatusForbidden, Response{Error: "service outside this agent scope"}
 	}
 	s.mu.Lock()
@@ -314,6 +314,14 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return "", errNotBuilt
 		}
 		return editor.SetServiceEnv(ctx, r.Args["service"], r.Args["key"], r.Args["value"])
+	case ToolServiceHTTPGet:
+		observer, ok := s.Exec.(interface {
+			ServiceHTTPGet(context.Context, string, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return observer.ServiceHTTPGet(ctx, r.Args["service"], r.Args["path"])
 	case ToolServiceLogs:
 		logs, ok := s.Exec.(interface {
 			ServiceLogs(context.Context, string) (string, error)
