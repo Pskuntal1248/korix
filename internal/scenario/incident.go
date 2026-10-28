@@ -33,6 +33,8 @@ func IncidentCatalog() []IncidentRecipe {
 	all = append(all, IncidentRecipe{ID: "dependency-config-invalid", Version: "1", Title: "Dependent operation fails under invalid service configuration", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/payment_service_unreachable.py", Fidelity: "Inspired dependent-operation configuration mechanism only. Not the Otel paymentUnreachable feature flag, gRPC redirect, flagd ConfigMap, checkout workflow or SREGym reproduction.", Requirements: []string{"policy-admitted graph and explicit nonprimary target", "non-secret environment key explicitly writable on that service", "independent expected failing operation and preserved unrelated behavior", "no key/value derived for agent from hidden incident"}})
 	all = append(all, IncidentRecipe{ID: "dependency-json-config-invalid", Version: "1", Title: "Declared JSON configuration breaks a dependent operation", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/configmap_drift.py", Fidelity: "Inspired configuration-drift mechanism only: changes a declared flat JSON value. Not Kubernetes ConfigMap key deletion, HotelReservation, dependency initialization behavior or SREGym reproduction.", Requirements: []string{"policy-admitted own-app graph with explicit isolated JSON config volume", "explicit nonprimary service and existing non-secret config key", "agent.allowedServices and serviceConfigKeys authorize the same key", "independent expected failing operation, backing data, unrelated config and restart checks"}})
 	all = append(all, IncidentRecipe{ID: "dependency-sqlite-table-loss", Version: "1", Title: "Declared SQLite table lost with retained verified archive", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/apps/gitea/database_deletion.py", Fidelity: "Inspired loss/retained-archive recovery only. Full current snapshot, not PostgreSQL, replicated schema deletion, truncated archive selection or post-backup journal replay.", Requirements: []string{"one seeded nonprimary SQLite service, separate read-only archive volume", "independent original/accepted backing-row oracle", "explicit restore_sqlite_backup service grant and unrelated preservation checks"}})
+	all = append(all, IncidentRecipe{ID: "dependency-network-isolation", Version: "1", Title: "Dependency detached from the run network", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/network_policy_block.py", Fidelity: "Inspired dependent-operation isolation only: detaches one declared dependency from its run network. Not Kubernetes NetworkPolicy selectors, ingress/egress rules, workload generation or SREGym reproduction.", Requirements: []string{"policy-admitted graph and nonprimary target", "explicit reconnect_service grant", "independent failing operation and unrelated preservation", "data/topology/restart checks selected by owner"}})
+	all = append(all, IncidentRecipe{ID: "dependency-cpu-quota", Version: "1", Title: "Dependency has a reduced CPU quota", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/cpu_throttling.py", Fidelity: "Inspired bounded quota reduction only: fixed operator-selected reduction and original-quota restore. Not calibrated CFS throttling, decoy limits, cgroup metrics, Prometheus alerts, HotelReservation workload or SREGym reproduction.", Requirements: []string{"policy-admitted graph and nonprimary target", "explicit cpu key and bounded value lower than declared original", "explicit restore_service_cpu grant", "independent operation-latency symptom and unrelated preservation"}})
 	return all
 }
 
@@ -60,6 +62,9 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "dependency-network-isolation" || i.ID == "dependency-cpu-quota" {
+		return s.resolveDependencyResource(recipe)
 	}
 	if i.ID == "dependency-sqlite-table-loss" {
 		if s.App.Compose == nil || s.App.Data == nil || s.App.Data.Recovery == nil || s.App.Data.Seed == nil || i.Target != s.App.Data.Recovery.Service || i.Target == s.App.Compose.Service || i.Key != "" || i.Value != "" || s.Agent == nil {
@@ -312,5 +317,52 @@ func (s *Scenario) resolveDependencyJSONConfig(recipe *IncidentRecipe) (*Scenari
 	clone.Mode = ModeCustomFault
 	clone.Incident = nil
 	clone.Faults = []Fault{{ID: "incident-json-config", Type: FaultConfigFailure, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"source": "file", "file": "declared-json", "key": i.Key, "value": i.Value}}}
+	return &clone, recipe, nil
+}
+
+func (s *Scenario) resolveDependencyResource(recipe *IncidentRecipe) (*Scenario, *IncidentRecipe, error) {
+	i := s.Incident
+	if s.App.Compose == nil || i.Target == s.App.Compose.Service || !idRe.MatchString(i.Target) || s.Agent == nil {
+		return nil, nil, fmt.Errorf("resource incident needs explicit nonprimary graph target and agent")
+	}
+	tool := "reconnect_service"
+	fault := Fault{ID: "incident-network-isolation", Type: FaultNetworkIsolation, Target: i.Target, Expect: []string{i.ExpectedCheck}}
+	if i.ID == "dependency-cpu-quota" {
+		tool = "restore_service_cpu"
+		if i.Key != "cpu" {
+			return nil, nil, fmt.Errorf("CPU recipe key must be cpu")
+		}
+		fault.ID = "incident-cpu-quota"
+		fault.Type = FaultCPUQuota
+		fault.Params = map[string]string{"cpu": i.Value}
+		if _, e := CPUQuota(fault); e != nil {
+			return nil, nil, e
+		}
+	} else if i.Key != "" || i.Value != "" {
+		return nil, nil, fmt.Errorf("network recipe accepts no config key/value")
+	}
+	allowed, repair, submit, symptom := false, false, false, false
+	for _, id := range s.Agent.AllowedServices {
+		allowed = allowed || id == i.Target
+	}
+	for _, t := range s.Agent.Tools {
+		repair = repair || t == tool
+		submit = submit || t == "submit"
+	}
+	for _, c := range s.Checks {
+		symptom = symptom || (c.ID == i.ExpectedCheck && (i.ID != "dependency-cpu-quota" || (c.Type == CheckHTTP && c.MaxElapsed.Duration > 0)))
+	}
+	if !allowed || !repair || !submit || !symptom || len(s.Preserve) == 0 {
+		return nil, nil, fmt.Errorf("resource incident needs explicit repair/service grant, symptom, submit and unrelated preservation")
+	}
+	for _, id := range s.Preserve {
+		if id == i.ExpectedCheck {
+			return nil, nil, fmt.Errorf("resource incident symptom cannot be preserved")
+		}
+	}
+	clone := *s
+	clone.Mode = ModeCustomFault
+	clone.Incident = nil
+	clone.Faults = []Fault{fault}
 	return &clone, recipe, nil
 }
