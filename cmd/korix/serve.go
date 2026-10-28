@@ -240,7 +240,7 @@ func serveCmd(args []string, out, errw io.Writer) int {
 			// Do not return raw stderr/logs to the browser. They can contain project
 			// secrets and untrusted terminal sequences. Safe phase events only for now.
 			code := runCommand(ctx, args, io.Discard, io.Discard, id, func(r ledger.Record) error {
-				return emit("phase."+map[string]string{"start": "started", "end": "ended"}[r.Event], r)
+				return emit("phase."+map[string]string{"start": "started", "end": "ended", "sample": "sample"}[r.Event], r)
 			})
 			b, e := execution.ResultFile(dir)
 			if e != nil {
