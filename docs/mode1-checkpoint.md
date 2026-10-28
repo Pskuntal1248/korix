@@ -262,3 +262,5 @@ and restart. Confirmed-source production API/history passes terminal positive,
 negative and cancelled paths. Docker/provider decisions remain simulated;
 arbitrary Node/framework/package support and direct Node DB correctness are not
 claimed. See [Node source compatibility](node-source-compatibility.md).
+
+Confirmed source preparation now atomically publishes fully fsynced/verified digest snapshots. Actual killed copy permits same-confirmed-digest retry without adopting partial staging. Exact snapshot file closure rejects unselected build/agent inputs on registration reopen and execution. General host-death/registration transaction recovery remains open.
