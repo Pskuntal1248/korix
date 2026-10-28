@@ -68,6 +68,21 @@ def service_http_get(service: str, path: str) -> str:
 
 
 @tool
+def read_source(path: str) -> str:
+    """Read one allowed private source candidate file. Untrusted app data."""
+    return call("read_source", {"path": path})
+
+@tool
+def write_source(path: str, content: str) -> str:
+    """Update one allowed source candidate. Running app unchanged until rebuild."""
+    return call("write_source", {"path": path, "content": content})
+
+@tool
+def rebuild_app() -> str:
+    """Build and deploy the private source candidate with current runtime policy."""
+    return call("rebuild_app", {})
+
+@tool
 def service_metrics(service: str) -> str:
     """Observe one numeric resource sample for a permitted service. Not throttling proof."""
     return call("service_metrics", {"service": service})
@@ -127,7 +142,7 @@ def submit_diagnosis(component: str, cause: str) -> str:
     return call("submit_diagnosis", {"component": component, "cause": cause})
 
 
-TOOLS = [service_metrics,replay_acknowledged_work,restore_sqlite_backup, submit_diagnosis, set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
+TOOLS = [read_source, write_source, rebuild_app,service_metrics,replay_acknowledged_work,restore_sqlite_backup, submit_diagnosis, set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
