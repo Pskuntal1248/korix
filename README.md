@@ -87,3 +87,5 @@ an inspectable experiment. `--out` runs supported no-model variants through the
 same engine with fresh deployments and optional controls. Model execution is
 blocked pending the whole-comparison approval contract. Declaration equality
 is not pinned source/image/data reproducibility. See [comparison docs](docs/comparison.md).
+
+PostgreSQL: [bounded graph adapter and evidence limits](docs/postgres-compatibility.md).
