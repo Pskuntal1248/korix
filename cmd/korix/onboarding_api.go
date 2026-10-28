@@ -15,6 +15,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/localapi"
 	"github.com/Pskuntal1248/korix/internal/onboarding"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"go.yaml.in/yaml/v3"
 	"io"
 	"os"
@@ -30,10 +31,11 @@ type serverProject struct {
 	Policy  string `json:"runtime_policy,omitempty"`
 }
 type ownedBinding struct {
-	PlanSHA   string `json:"plan_sha256"`
-	ProjectID string `json:"project_id"`
-	Profile   string `json:"profile_yaml"`
-	ConfigSHA string `json:"config_sha256"`
+	Source    *sourceprep.Plan `json:"source,omitempty"`
+	PlanSHA   string           `json:"plan_sha256"`
+	ProjectID string           `json:"project_id"`
+	Profile   string           `json:"profile_yaml"`
+	ConfigSHA string           `json:"config_sha256"`
 }
 
 func configureOnboarding(api *localapi.Server, projects []serverProject, history string) error {
@@ -82,6 +84,16 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		if e != nil || want != binding.ConfigSHA {
 			return localapi.Experiment{}, nil, errors.New("project policy/config changed")
 		}
+		if binding.Source != nil {
+			if len(binding.Source.Digest) != 64 || strings.Trim(binding.Source.Digest, "0123456789abcdef") != "" {
+				return localapi.Experiment{}, nil, errors.New("invalid source identity")
+			}
+			p.Project = filepath.Join(root, ".sources", binding.Source.Digest)
+			p.Policy = ""
+			if e = sourceprep.VerifySnapshot(p.Project, *binding.Source); e != nil {
+				return localapi.Experiment{}, nil, e
+			}
+		}
 		profile, e := onboarding.Parse(strings.NewReader(binding.Profile))
 		if e != nil {
 			return localapi.Experiment{}, nil, e
@@ -110,9 +122,15 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		id := "owned-" + hex.EncodeToString(h[:16])
 		exp := localapi.Experiment{ID: id, Name: profile.Name, Mode: "incident_library", Available: true}
 		fn := func(ctx context.Context, runID, dir string, emit execution.Emit) (json.RawMessage, error) {
-			now, e := configDigest(p)
+			original := known[binding.ProjectID]
+			now, e := configDigest(original)
 			if e != nil || now != want {
 				return nil, errors.New("operator policy changed; re-onboard")
+			}
+			if binding.Source != nil {
+				if e = sourceprep.VerifySnapshot(p.Project, *binding.Source); e != nil {
+					return nil, e
+				}
 			}
 			recheck, e := onboarding.Compile(profile, p.Project, p.Policy)
 			if e != nil {
@@ -193,6 +211,13 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		}
 		return map[string]any{"project_id": id, "candidates": candidates, "incident_catalog": scenario.IncidentCatalog(), "discovery": d, "required_owner_inputs": []string{"select existing image/Dockerfile or admitted compose and primary", "explicit port and HTTP readiness for single app", "pinned incident and expected business symptom", "native/scripted container agent with explicit tool grants; API models disabled", "business checks and unrelated preservation", "optional data/config/restart and phase limits"}, "automatic_import": false, "executed": false}, nil
 	}
+	service.PrepareSource = func(ctx context.Context, id string, spec sourceprep.Spec) (sourceprep.Plan, error) {
+		p, ok := known[id]
+		if !ok {
+			return sourceprep.Plan{}, errors.New("project unavailable")
+		}
+		return sourceprep.Prepare(ctx, p.Project, spec)
+	}
 	service.Register = func(ctx context.Context, in localapi.OnboardRequest) (localapi.Registration, execution.Execute, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -216,6 +241,38 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		if e != nil {
 			return localapi.Registration{}, nil, e
 		}
+		var source *sourceprep.Plan
+		if in.Source != nil {
+			plan, e := sourceprep.Prepare(ctx, p.Project, *in.Source)
+			if e != nil || in.ConfirmSource != plan.Digest {
+				return localapi.Registration{}, nil, errors.New("source plan must be explicitly confirmed")
+			}
+			if profile.Single == nil || profile.Single.Build == nil || profile.Single.Build.Context != "app" || (profile.Single.Build.Dockerfile != "" && profile.Single.Build.Dockerfile != "Dockerfile") || profile.Single.Build.Port != plan.Spec.Port || profile.Agent == nil || profile.Agent.Build == nil || profile.Agent.Build.Context != "agent" || (profile.Agent.Build.Dockerfile != "" && profile.Agent.Build.Dockerfile != "Dockerfile") || profile.Compose != "" || profile.Config != nil || profile.Data != nil {
+				return localapi.Registration{}, nil, errors.New("source route requires generated app/agent contexts without graph state")
+			}
+			sources := filepath.Join(root, ".sources")
+			if e = os.MkdirAll(sources, 0700); e != nil {
+				return localapi.Registration{}, nil, e
+			}
+			st, e := os.Lstat(sources)
+			if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+				return localapi.Registration{}, nil, errors.New("unsafe source storage")
+			}
+			destination := filepath.Join(sources, plan.Digest)
+			if _, e = os.Lstat(destination); os.IsNotExist(e) {
+				if e = sourceprep.Materialize(ctx, p.Project, destination, plan); e != nil {
+					return localapi.Registration{}, nil, e
+				}
+			}
+			if e = sourceprep.VerifySnapshot(destination, plan); e != nil {
+				return localapi.Registration{}, nil, e
+			}
+			p.Project = destination
+			p.Policy = ""
+			source = &plan
+		} else if in.ConfirmSource != "" {
+			return localapi.Registration{}, nil, errors.New("source spec missing")
+		}
 		admitted, e := onboarding.Compile(profile, p.Project, p.Policy)
 		if e != nil {
 			return localapi.Registration{}, nil, e
@@ -229,7 +286,7 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		if e != nil {
 			return localapi.Registration{}, nil, e
 		}
-		binding := ownedBinding{ProjectID: in.ProjectID, Profile: string(canonical), ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
+		binding := ownedBinding{Source: source, ProjectID: in.ProjectID, Profile: string(canonical), ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
 		exp, fn, e := compile(binding)
 		if e != nil {
 			return localapi.Registration{}, nil, e
