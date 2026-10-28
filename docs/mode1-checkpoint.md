@@ -143,3 +143,10 @@ one-attempt durable intent/verified receipt boundary. Physical restore with a
 missing receipt cannot be scored successful even if the agent submits; uncertain
 restore blocks replay and retry. Joined full-current/stale-backup native cases
 cover intent/helper/receipt failure with no new actual Docker/model evidence.
+
+Graph runtime verification now independently preserves explicitly declared
+non-secret env keys. Only the confirmed injected key is allowed to differ before
+agent handoff; final/restart require original declared values. Unrelated env drift
+cannot hide behind repaired HTTP/data, and unreadable evidence remains unscored.
+Only selected declared keys are observed, not image/host environment. Local
+native replay/config negatives cover this; no new real-Docker/model proof.
