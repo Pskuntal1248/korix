@@ -124,7 +124,7 @@ var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -491,8 +491,25 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
+			}
+		}
+		for id, keys := range a.ServiceEnvKeys {
+			if !services[id] || len(keys) == 0 {
+				add("agent.serviceEnvKeys", "service must be explicitly allowed and have writable keys")
+			}
+			seen := map[string]bool{}
+			for _, k := range keys {
+				if !envKeyRe.MatchString(k) || looksSecret(k) || strings.HasPrefix(strings.ToUpper(k), "KORIX_") || seen[k] {
+					add("agent.serviceEnvKeys", "keys must be unique non-secret non-reserved environment names")
+				}
+				seen[k] = true
+			}
+		}
+		for _, tool := range a.Tools {
+			if tool == "set_service_env" && len(a.ServiceEnvKeys) == 0 {
+				add("agent.serviceEnvKeys", "set_service_env needs explicit service/key write scope")
 			}
 		}
 		for i, k := range a.VisibleEnv {
