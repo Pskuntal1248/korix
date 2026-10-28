@@ -60,6 +60,9 @@ func (b *Broker) nativeTools() []Tool {
 			required = []string{"key", "value"}
 		case "set_service_config", "set_service_env":
 			desc = "Change only an explicitly writable key on a permitted graph service; recreates with current config, pinned image and run volumes. Value never echoed."
+			if n == "set_service_config" {
+				desc = "Update one declared non-secret JSON config key; no automatic reload/restart. Functional checks grade effect separately."
+			}
 			for _, k := range []string{"service", "key", "value"} {
 				props[k] = map[string]any{"type": "string"}
 			}
@@ -74,6 +77,12 @@ func (b *Broker) nativeTools() []Tool {
 			required = []string{"service"}
 		case "restart_app":
 			desc = "Start or restart this run app with its CURRENT configuration and volumes. Does not restore baseline config or rebuild."
+		case "submit_diagnosis":
+			desc = "Record one bounded component/cause diagnosis, independently graded after repair. Does not end repair; truth not revealed."
+			for _, k := range []string{"component", "cause"} {
+				props[k] = map[string]any{"type": "string"}
+			}
+			required = []string{"component", "cause"}
 		case "submit":
 			desc = "End repair and request independent grading."
 		default:
@@ -107,7 +116,11 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "service_http_get" {
+	if c.Function.Name == "submit_diagnosis" {
+		if len(a) != 2 || a["component"] == "" || len(a["component"]) > 63 || a["cause"] == "" || len(a["cause"]) > 63 {
+			return errors.New("invalid diagnosis labels")
+		}
+	} else if c.Function.Name == "service_http_get" {
 		if len(a) != 2 || a["service"] == "" || len(a["service"]) > 63 || a["path"] == "" || len(a["path"]) > 2048 {
 			return errors.New("llmbroker: invalid service HTTP arguments")
 		}
