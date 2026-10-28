@@ -123,7 +123,7 @@ func InspectRecovery(dir string, p Plan, events []Event) (Recovery, error) {
 		return out, errors.New("unsafe retained source candidate")
 	}
 	out.CandidatePresent = true
-	current, e := Prepare(candidate, p.Config)
+	current, e := verifyCandidate(candidate, p, false)
 	if e != nil {
 		return out, e
 	}
