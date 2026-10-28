@@ -182,3 +182,9 @@ try intermediate candidates. This closes selected temporary-shortcut paths at
 mutation boundaries, not continuous forbidden-fix enforcement, arbitrary code
 safety or full data/availability correctness. New negatives are local native
 HTTP/TCP/SQLite/Python with simulated Docker/provider decisions.
+
+Final and restart grading independently require every declared app service to
+be running. Healthy cached API output and unchanged topology no longer hide a
+stopped dependency. Unknown observation remains unscored; stopped state is an
+app failure, not automatic agent blame. Browser summaries withhold service IDs.
+This is running-state evidence only, not full readiness/rollout/availability.
