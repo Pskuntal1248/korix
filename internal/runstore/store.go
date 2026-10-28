@@ -20,18 +20,23 @@ const Version = "korix/run-v1alpha1"
 
 var idRE = regexp.MustCompile(`^run-[a-z0-9-]{8,80}$`)
 
+type RuntimeReconciliation struct {
+	VerifiedAt      time.Time `json:"verified_at"`
+	RetainedVolumes int       `json:"retained_volumes"`
+}
 type Record struct {
-	RequestKey      string          `json:"request_key,omitempty"`
-	APIVersion      string          `json:"api_version"`
-	ID              string          `json:"run_id"`
-	Experiment      string          `json:"experiment_id"`
-	State           string          `json:"state"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
-	CancelRequested bool            `json:"cancel_requested"`
-	Cleanup         string          `json:"cleanup"`
-	Result          json.RawMessage `json:"result,omitempty"`
-	MissingEvidence []string        `json:"missing_evidence"`
+	RuntimeReconciliation *RuntimeReconciliation `json:"runtime_reconciliation,omitempty"`
+	RequestKey            string                 `json:"request_key,omitempty"`
+	APIVersion            string                 `json:"api_version"`
+	ID                    string                 `json:"run_id"`
+	Experiment            string                 `json:"experiment_id"`
+	State                 string                 `json:"state"`
+	CreatedAt             time.Time              `json:"created_at"`
+	UpdatedAt             time.Time              `json:"updated_at"`
+	CancelRequested       bool                   `json:"cancel_requested"`
+	Cleanup               string                 `json:"cleanup"`
+	Result                json.RawMessage        `json:"result,omitempty"`
+	MissingEvidence       []string               `json:"missing_evidence"`
 }
 type Event struct {
 	APIVersion string          `json:"api_version"`
