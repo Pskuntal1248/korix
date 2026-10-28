@@ -24,6 +24,7 @@ import (
 // among them; anything else is refused.
 const (
 	ToolServiceLogs    = "service_logs"
+	ToolSetServiceEnv  = "set_service_env"
 	ToolServiceStatus  = "service_status"
 	ToolRestartService = "restart_service"
 	ToolShell          = "shell"
@@ -42,7 +43,7 @@ const (
 )
 
 var known = map[string]bool{
-	ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
+	ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
 
@@ -197,6 +198,10 @@ func (p *Policy) Check(r Request) error {
 			return deny("llm input missing or over size limit")
 		}
 
+	case ToolSetServiceEnv:
+		if len(r.Args) != 3 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) || strings.HasPrefix(strings.ToUpper(r.Args["key"]), "KORIX_") || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
+			return deny("service config needs bounded service/key/value")
+		}
 	case ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		if len(r.Args) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) {
 			return deny("service tool requires one declared service ID")
@@ -268,6 +273,8 @@ func RedactEnv(env map[string]string) map[string]string {
 // contents are never included, only their presence and size.
 func Audit(r Request) string {
 	switch r.Tool {
+	case ToolSetServiceEnv:
+		return "set_service_env (service/key/value withheld)"
 	case ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		return r.Tool + " (service identity redacted)"
 	case ToolHTTPGet:
