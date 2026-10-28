@@ -108,7 +108,15 @@ func (b *Backend) WriteSource(c context.Context, name, content string) (string, 
 }
 func (b *Backend) rebuildSource(c context.Context, stage string) (note string, err error) {
 	deployed := false
+	buildIntent := false
+	var recoveryDigest string
 	defer func() {
+		if err != nil && buildIntent && !deployed && b.sourceErr == nil {
+			if e := b.sourceSink(sourcerepair.Event{Stage: stage + "_build_aborted", Sequence: b.sourceSequence, SourceSHA256: recoveryDigest}); e != nil {
+				b.sourceErr = e
+				err = errors.Join(err, e)
+			}
+		}
 		if deployed && err != nil {
 			b.sourceErr = err
 		}
@@ -147,6 +155,8 @@ func (b *Backend) rebuildSource(c context.Context, stage string) (note string, e
 	if e = emit(stage+"_build_intent", ""); e != nil {
 		return "", e
 	}
+	buildIntent = true
+	recoveryDigest = p.SHA256
 	args, e := dockercli.BuildArgs(b.RunID, image, b.sourceDir)
 	if e != nil {
 		return "", e
