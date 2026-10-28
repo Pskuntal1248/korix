@@ -254,3 +254,11 @@ publication and read-only strict journal/candidate reconciliation in inspect-run
 Actual killed-writer validation rejects partial candidates; pending deploys stay
 uncertain, never auto-resumed or regraded. General runtime/agent resume and
 whole-host power-loss recovery remain open. See [source crash recovery](source-crash-recovery.md).
+
+Explicit selected Node.js source now has joined actual-runtime component evidence
+through the same Go/Python engine: server.js plus immutable JSON module,
+manifested source regression, native repair/rebuild, exact unrelated-record check
+and restart. Confirmed-source production API/history passes terminal positive,
+negative and cancelled paths. Docker/provider decisions remain simulated;
+arbitrary Node/framework/package support and direct Node DB correctness are not
+claimed. See [Node source compatibility](node-source-compatibility.md).
