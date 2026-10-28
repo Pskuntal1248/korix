@@ -115,3 +115,14 @@ not an in-process tool imitation. The same HTTP baseline/fault/repair and reopen
 history assertions apply. Docker launch/isolation remains simulated and this is
 not an LLM/LangGraph intelligence test. Existing separate Python/LangGraph tests
 cover native model-tool messages against a simulated provider.
+
+## Plain source without an authored app Dockerfile
+
+The bounded [explicit source preparation route](source-preparation.md) generates
+a reviewed single-app Dockerfile from owner-selected base image, exact source
+files and literal install/start argv, then registers a private selected-byte
+snapshot through this workflow. POST source-plan first, then confirm its digest
+in onboarding. This removes Dockerfile authoring for that explicit route, not
+all manual app choices, broad language inference, hostile-build isolation or
+real Docker/model validation. Earlier references here to requiring an authored
+Dockerfile are superseded only for this bounded source-preparation route.
