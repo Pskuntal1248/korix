@@ -12,6 +12,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/modelcatalog"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ type Route struct {
 	Implemented bool   `json:"implemented"`
 }
 
-var Routes = []Route{{"GET", "/v1/runs/{id}/runtime-reconciliation", true}, {"POST", "/v1/runs/{id}/runtime-reconciliation", true}, {"POST", "/v1/project-plan", true}, {"POST", "/v1/source-plan", true}, {"GET", "/v1/onboarding/schema", true}, {"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}, {"GET", "/v1/runs/{id}/export", true}}
+var Routes = []Route{{"GET", "/v1/runs/{id}/actions", true}, {"GET", "/v1/runs/{id}/runtime-reconciliation", true}, {"POST", "/v1/runs/{id}/runtime-reconciliation", true}, {"POST", "/v1/project-plan", true}, {"POST", "/v1/source-plan", true}, {"GET", "/v1/onboarding/schema", true}, {"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}, {"GET", "/v1/runs/{id}/export", true}}
 
 type StartRequest struct {
 	ExperimentID string `json:"experiment_id"`
@@ -222,6 +223,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 2 {
 		switch parts[1] {
+		case "actions":
+			if r.Method == "GET" {
+				s.actions(w, r, id)
+				return
+			}
 		case "cancel":
 			if r.Method == "POST" {
 				if e = s.Service.Cancel(id); e != nil {
@@ -239,7 +245,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				w.Header().Set("Content-Disposition", "attachment; filename=korix-history.json")
-				write(w, 200, exportHistory(record, events))
+				exported := exportHistory(record, events)
+				if exported.Coverage.Terminal {
+					dir, de := s.Service.Store.Directory(id)
+					if de != nil {
+						fail(w, 409, "export_unavailable", "action evidence unavailable")
+						return
+					}
+					info, de := os.Lstat(dir)
+					if de != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+						fail(w, 409, "export_unavailable", "action evidence unavailable")
+						return
+					}
+					timeline, de := readActionTimeline(dir)
+					if de != nil {
+						fail(w, 409, "export_unavailable", "action evidence invalid or unavailable")
+						return
+					}
+					exported.Actions = &timeline
+				}
+				write(w, 200, exported)
 				return
 			}
 		case "result":
