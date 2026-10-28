@@ -8,6 +8,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestStructuredJSONUsesExactlyTheTypedProfile(t *testing.T) {
@@ -76,5 +77,30 @@ func TestDiagnosisJSONFieldsCompileAndRemainControllerOnly(t *testing.T) {
 	}
 	if e == nil {
 		t.Fatal("invalid labels accepted")
+	}
+}
+
+func TestStabilityJSONRetainsBoundedIndependentWindow(t *testing.T) {
+	p, root, policy := owned(t)
+	p.Stability = &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}
+	raw, e := yaml.Marshal(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var fields any
+	if e = yaml.Unmarshal(raw, &fields); e != nil {
+		t.Fatal(e)
+	}
+	b, e := json.Marshal(fields)
+	if e != nil {
+		t.Fatal(e)
+	}
+	parsed, e := ParseJSON(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := Compile(parsed, root, policy)
+	if e != nil || c.Scenario.Stability == nil || c.Scenario.Stability.Samples != 2 || c.Scenario.Stability.Interval.Duration != time.Second {
+		t.Fatal(c, e)
 	}
 }
