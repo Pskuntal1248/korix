@@ -1,0 +1,50 @@
+# Declared JSON file config repair
+
+The own-app graph runtime can seed and edit one explicit flat non-secret JSON
+config file in a separate run-owned volume. This is a bounded config mechanism,
+not arbitrary project-file editing, source repair, shell access or rebuild.
+
+`test/multiservice/file-config-scenario.yaml` declares the service, volume,
+root filename and initial key/value map. Its database uses another volume.
+`config_failure` with `source: file` and `file: declared-json` selects only that
+declaration. It must change an existing key. The fixed helper confirms the
+original values before injection and reads back the result. No host path is
+read. A config volume cannot be shared with another service.
+
+`set_service_config(service, key, value)` is a native tool in the Python graph,
+broker and gateway. Both `allowedServices` and `serviceConfigKeys` must grant
+the selected service/key. The tool cannot select a path, script or new key.
+Credential-looking names and bounded-literal checks match explicit environment
+config; they do not detect every secret hidden in ordinary strings. Use test
+values only. Tool trace retention withholds the supplied value. Scenarios
+remain private test inputs, not safe-to-share secret stores.
+
+The controller uses a fixed no-network, read-only-root helper with only the
+config volume writable. Volume labels, helper image identity and cleanup are
+checked. Seed requires an unattached empty volume. Reads refuse symlinks,
+nonregular/multilink files, duplicate/extra keys and malformed JSON. Updates
+use an exclusive sibling, atomic replacement, fsync and full readback. A
+preexisting write sibling fails closed. JSON is bounded to 64 KiB. Config
+admission includes sorted declared keys and a digest, not the values.
+
+Before the agent, the config projection permits only confirmed injected key
+changes. Final grading requires all declared config values restored, in
+addition to app topology, dependent operation and direct SQLite data checks.
+The restart probe restarts the declared dependency and repeats grading.
+This is not a general file integrity monitor or protection against hostile
+app code racing writes; imported trusted code and volume-root constraints
+remain necessary.
+
+## Evidence
+
+The local test runs actual Python HTTP API -> native TCP dependency -> SQLite,
+the fixed JSON/SQLite helpers and Python LangGraph through a scripted provider.
+It confirms fault manifestation, native key repair, operation/data preservation
+and dependency process restart. Repeated fresh runs, no/wrong repair, unrelated
+config changes and data corruption are negative cases. Docker lifecycle,
+volume ownership and container image replies are simulated in that test.
+
+The optional real-Docker FileConfig CLI gate is compiled, not executed here.
+Only an older synthetic multiservice case has a real-Docker success record.
+No external model, paid calls or new runtime proof is implied. This narrow
+own-app mechanism does not establish mode1 completion or SREGym parity.
