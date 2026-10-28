@@ -26,6 +26,7 @@ type Build struct {
 	Dockerfile string `json:"dockerfile"`
 }
 type Service struct {
+	Command         []string          `json:"command,omitempty"`
 	ReadinessType   string            `json:"readiness_type,omitempty"`
 	Environment     map[string]string `json:"-"` // explicit non-secret startup config, never public declaration values
 	EnvironmentKeys []string          `json:"environment_keys,omitempty"`
@@ -98,6 +99,9 @@ func Compile(services []Service, p Policy, caps Capabilities) (Prepared, error) 
 	var total Resources
 	for i := range out.Services {
 		s := &out.Services[i]
+		if e := ValidateCommand(s.Command); e != nil {
+			return Prepared{}, e
+		}
 		s.Environment = map[string]string{}
 		s.EnvironmentKeys = nil
 		if e := ValidateEnvironment(services[i].Environment); e != nil {
