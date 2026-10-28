@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,7 +67,12 @@ func TestOwnedAppAPIRegisterRunReopenAndRejectChanges(t *testing.T) {
 	parsed := parseS(t, agentYAML)
 	p := onboarding.Profile{APIVersion: onboarding.Version, Name: "owned-api", Single: &onboarding.Single{Build: parsed.App.Build, Health: parsed.App.Health}, Incident: scenario.Incident{ID: "config-propagation-invalid", Version: "1", Target: "app", Key: "APP_MODE", Value: "broken", ExpectedCheck: "up"}, Agent: parsed.Agent, Checks: append(parsed.Checks, scenario.Check{ID: "unrelated", Type: scenario.CheckHTTP, Path: "/unrelated"}), Preserve: []string{"unrelated"}, Limits: parsed.Limits}
 	raw, _ := yaml.Marshal(p)
-	input := localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(raw)}
+	var fields any
+	if e = yaml.Unmarshal(raw, &fields); e != nil {
+		t.Fatal(e)
+	}
+	structured, _ := json.Marshal(fields)
+	input := localapi.OnboardRequest{ProjectID: project.ID, Profile: structured}
 	w := request("POST", "/v1/onboarding", input)
 	if w.Code != 201 || strings.Contains(w.Body.String(), "APP_MODE") || strings.Contains(w.Body.String(), root) {
 		t.Fatal(w.Code, w.Body.String())
@@ -79,6 +85,15 @@ func TestOwnedAppAPIRegisterRunReopenAndRejectChanges(t *testing.T) {
 	w = request("POST", "/v1/onboarding", input)
 	if !strings.Contains(w.Body.String(), `"reused":true`) {
 		t.Fatal(w.Body.String())
+	}
+	w = request("POST", "/v1/onboarding", localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(raw)})
+	var yamlReg localapi.Registration
+	json.Unmarshal(w.Body.Bytes(), &yamlReg)
+	if w.Code != 201 || !yamlReg.Reused || yamlReg.Experiment.ID != registered.Experiment.ID {
+		t.Fatal("JSON/YAML binding differed", w.Code, w.Body.String())
+	}
+	if w = request("GET", "/v1/onboarding/schema", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"apiVersion"`) || !strings.Contains(w.Body.String(), `"visibleEnv"`) {
+		t.Fatal(w.Code, w.Body.String())
 	}
 	// Registration and discovery never deploy. The real shared CLI runner below
 	// uses an authored scripted gateway peer and actual local HTTP, fake Docker.
@@ -99,6 +114,26 @@ func TestOwnedAppAPIRegisterRunReopenAndRejectChanges(t *testing.T) {
 		reqR, reqW := io.Pipe()
 		resR, resW := io.Pipe()
 		proc = &pipeProc{in: resW, out: reqR, agentIn: resR, agentW: reqW, done: make(chan struct{})}
+
+		if python := os.Getenv("KORIX_NATIVE_PYTHON"); python != "" {
+			cmd := exec.CommandContext(c, python, "-c", `import json,sys
+for name,args in [("get_env",{}),("set_env",{"key":"APP_MODE","value":"ok"}),("submit",{})]:
+ print(json.dumps({"tool":name,"args":args}),flush=True)
+ reply=json.loads(sys.stdin.readline())
+ if not reply.get("ok"): raise SystemExit(3)
+`)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+			cmd.Stdin = resR
+			cmd.Stdout = reqW
+			if e := cmd.Start(); e != nil {
+				return nil, e
+			}
+			go func() {
+				_ = cmd.Wait() // gateway submit may terminate the agent as the normal host contract
+				reqW.Close()
+			}()
+			return proc, nil
+		}
 		go func() {
 			scan := bufio.NewScanner(resR)
 			for _, q := range []gateway.Request{{Tool: "get_env"}, {Tool: "set_env", Args: map[string]string{"key": "APP_MODE", "value": "ok"}}, {Tool: "submit"}} {
@@ -154,7 +189,7 @@ func TestOwnedAppAPIRegisterRunReopenAndRejectChanges(t *testing.T) {
 		}
 	}
 	// No arbitrary host path, hidden provider or missing business binding becomes a run.
-	for _, bad := range []any{map[string]any{"project_id": "unknown", "profile_yaml": input.ProfileYAML}, map[string]any{"project_id": project.ID, "profile_yaml": "bad"}, map[string]any{"project_id": project.ID, "profile_yaml": input.ProfileYAML, "project": "/tmp"}} {
+	for _, bad := range []any{map[string]any{"project_id": "unknown", "profile": input.Profile}, map[string]any{"project_id": project.ID, "profile_yaml": "bad"}, map[string]any{"project_id": project.ID, "profile": input.Profile, "project": "/tmp"}} {
 		w = request("POST", "/v1/onboarding", bad)
 		if w.Code == 201 {
 			t.Fatal("accepted unsupported binding")
@@ -171,7 +206,8 @@ func TestOwnedAppAPIRegisterRunReopenAndRejectChanges(t *testing.T) {
 	// actual failed runs and healthy runs both survive service reopen.
 	p.Agent.LLM = nil
 	raw, _ = yaml.Marshal(p)
-	failedInput := localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: strings.Replace(string(raw), "name: owned-api", "name: owned-failed", 1)}
+	failedYAML := strings.Replace(string(raw), "name: owned-api", "name: owned-failed", 1)
+	failedInput := localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: failedYAML}
 	w = request("POST", "/v1/onboarding", failedInput)
 	if w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())
