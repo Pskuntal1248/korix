@@ -2,6 +2,16 @@
   "api_version": "korix/local-api-v1alpha1",
   "routes": [
     {
+      "method": "GET",
+      "path": "/v1/runs/{id}/runtime-reconciliation",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{id}/runtime-reconciliation",
+      "implemented": true
+    },
+    {
       "method": "POST",
       "path": "/v1/project-plan",
       "implemented": true
@@ -315,6 +325,7 @@
             "run_id": {
               "type": "string"
             },
+            "runtime_reconciliation": {},
             "state": {
               "type": "string"
             },
@@ -1145,6 +1156,7 @@
         "run_id": {
           "type": "string"
         },
+        "runtime_reconciliation": {},
         "state": {
           "type": "string"
         },
@@ -1163,6 +1175,33 @@
         "cancel_requested",
         "cleanup",
         "missing_evidence"
+      ],
+      "type": "object"
+    },
+    "runtime_inventory": {
+      "additionalProperties": false,
+      "properties": {
+        "containers": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "networks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retained_volumes": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "digest",
+        "containers",
+        "networks",
+        "retained_volumes"
       ],
       "type": "object"
     },
