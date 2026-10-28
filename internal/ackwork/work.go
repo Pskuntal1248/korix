@@ -22,7 +22,10 @@ import (
 	"time"
 )
 
+var ErrFreshWriteRejected = errors.New("fresh application write rejected")
+
 type Config struct {
+	ReadPath   string `yaml:"read_path,omitempty" json:"read_path,omitempty"`
 	IntervalMS int    `yaml:"interval_ms,omitempty" json:"interval_ms,omitempty"`
 	Timing     string `yaml:"timing,omitempty" json:"timing,omitempty"`
 	Path       string `yaml:"path" json:"path"`
@@ -64,8 +67,8 @@ func PreparePostgres(root string, c Config, seed dataseed.Prepared, policy strin
 }
 func prepareVersion(root string, c Config, seed dataseed.Plan, version string) (Plan, error) {
 	p := Plan{Config: c}
-	if c.Timing != "" && c.Timing != "after-fault" && c.Timing != "during-repair" {
-		return p, errors.New("ack timing must be omitted, after-fault or during-repair")
+	if c.Timing != "" && c.Timing != "after-fault" && c.Timing != "during-repair" && c.Timing != "after-repair" {
+		return p, errors.New("ack timing must be omitted, after-fault, during-repair or after-repair")
 	}
 	if e := ValidateCadence(c); e != nil {
 		return p, e
@@ -73,6 +76,13 @@ func prepareVersion(root string, c Config, seed dataseed.Plan, version string) (
 	u, e := url.Parse(c.Path)
 	if e != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "//") || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.ContainsAny(c.Path, "\x00\r\n\\") || len(c.Path) > 256 || path.Clean(c.Path) != c.Path {
 		return p, errors.New("ack work needs explicit app-only literal path")
+	}
+	if c.Timing == "after-repair" {
+		if e := ValidateFreshRead(c); e != nil {
+			return p, e
+		}
+	} else if c.ReadPath != "" {
+		return p, errors.New("read_path is only for after-repair work")
 	}
 	if c.Fixture == "" || strings.HasPrefix(c.Fixture, "/") || strings.Contains(c.Fixture, `\`) || path.Clean(c.Fixture) != c.Fixture || strings.HasPrefix(c.Fixture, "../") {
 		return p, errors.New("ack fixture required")
@@ -144,6 +154,9 @@ func prepareVersion(root string, c Config, seed dataseed.Plan, version string) (
 	}
 	if e = dataseed.ValidateVerificationPolicy("preserve-original", p.Combined); e != nil {
 		return p, e
+	}
+	if c.Timing == "after-repair" && len(p.Combined.Fixture.Tables) != 1 {
+		return p, errors.New("fresh read initially requires one declared table")
 	}
 	p.Rows = p.Prepared.Rows
 	p.SHA256 = p.Prepared.SHA256
@@ -218,6 +231,9 @@ func Execute(c context.Context, p Plan, base func() string, persist func(Event) 
 			}
 			raw, e := io.ReadAll(io.LimitReader(resp.Body, 65537))
 			resp.Body.Close()
+			if p.Config.Timing == "after-repair" && e == nil && len(raw) <= 65536 && resp.StatusCode >= 400 && resp.StatusCode < 500 {
+				return r, ErrFreshWriteRejected
+			}
 			if e != nil || len(raw) > 65536 || resp.StatusCode != 201 {
 				return r, errors.New("ack work not confirmed")
 			}
