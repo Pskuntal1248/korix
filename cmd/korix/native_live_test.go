@@ -191,14 +191,15 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		t.Fatal(err)
 	}
 	var res struct {
-		Passed                 bool                      `json:"passed"`
-		Scored                 bool                      `json:"scored"`
-		FaultManifested        bool                      `json:"fault_manifested"`
-		CleanupError           string                    `json:"cleanup_error"`
-		RuntimeInvariants      *runner.RuntimeInvariants `json:"runtime_invariants"`
-		DataVerification       *dataseed.Verification    `json:"data_verification"`
-		FaultDataVerification  *dataseed.Verification    `json:"fault_data_verification"`
-		FaultRuntimeInvariants *runner.RuntimeInvariants `json:"fault_runtime_invariants"`
+		RestartProbe           *runner.RestartProbeReport `json:"restart_probe"`
+		Passed                 bool                       `json:"passed"`
+		Scored                 bool                       `json:"scored"`
+		FaultManifested        bool                       `json:"fault_manifested"`
+		CleanupError           string                     `json:"cleanup_error"`
+		RuntimeInvariants      *runner.RuntimeInvariants  `json:"runtime_invariants"`
+		DataVerification       *dataseed.Verification     `json:"data_verification"`
+		FaultDataVerification  *dataseed.Verification     `json:"fault_data_verification"`
+		FaultRuntimeInvariants *runner.RuntimeInvariants  `json:"fault_runtime_invariants"`
 	}
 	if json.Unmarshal(raw, &res) != nil || !res.Passed || !res.Scored || !res.FaultManifested || res.CleanupError != "" {
 		t.Fatalf("bad result: %s", raw)
@@ -226,6 +227,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if (config || nativePort || isolation) && (res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.FaultRuntimeInvariants == nil || !res.FaultRuntimeInvariants.Passed) {
 		t.Fatal("pre-agent evidence absent", string(raw))
+	}
+	if nativePort && (res.RestartProbe == nil || !res.RestartProbe.Verified || !res.RestartProbe.Passed || len(res.RestartProbe.Restarted) != 1) {
+		t.Fatal("restart resistance evidence missing", string(raw))
 	}
 	if hits != 5 {
 		t.Fatalf("wanted5 actual native tool cycles got%d", hits)
