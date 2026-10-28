@@ -25,8 +25,17 @@ shape is the same bounded declarative structure as existing fixtures, but SQLite
 fixture versions are rejected at the PostgreSQL entry point. INTEGER is mapped
 to BIGINT; TEXT and null are supported. Primary keys are required. REAL, NUL text,
 unknown fields, symlinked fixture paths and unsupported combinations are refused.
-SQLite backup/table-loss/acknowledged-write/replay declarations cannot be combined
-with this adapter. Added rows with preserve-original are not ACK receipt proof.
+SQLite seed/backup/table-loss/replay declarations cannot be combined with this
+adapter. Added rows alone with preserve-original are not ACK receipt proof.
+
+Opt-in `data.acknowledged` now uses an explicit PostgreSQL-versioned synthetic
+fixture and requires preserve-original. The existing bounded controller POST path
+persists/fsyncs intent before each write and receipt after its exact201 response.
+The sample app commits its INSERT with synchronous_commit=on before responding.
+The direct oracle extends only after the writer joins, checks accepted rows after
+repair and server restart, and never retries an uncertain POST. After-fault and
+during-repair source-rebuild timings are tested. SQLite snapshot restore/replay
+remains refused; this is not transaction concurrency or power-loss proof.
 
 The selected server starts and reaches readiness before controller seed. Seed
 refuses existing public tables and runs transactionally. Seed is independently
@@ -56,7 +65,11 @@ app process replacement, then data/restart/stability checks. Wrong source, editi
 without rebuild, original data corruption and an extra candidate input fail.
 The source is the fixed API service, not the PostgreSQL server or arbitrary files. Negative cases cover no repair, original row corruption/deletion,
 changed server durability settings, wrong live mount, changed cluster identity
-and unavailable direct evidence. Added-row policy is tested separately.
+and unavailable direct evidence. Added-row policy is tested separately. Two
+receipted PostgreSQL application writes span source rebuild in the during-repair
+case. A false201 without INSERT is unscored before agent execution; deletion of
+an accepted row after repair is a scored data failure. Passed/failed/cancelled API
+runs reopen the private receipt journal and projected acknowledged-work summary.
 
 Authenticated API tests run actual local database/app processes through
 onboarding, shared execution, result/export and reopen for passed, failed and
