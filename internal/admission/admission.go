@@ -13,6 +13,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"io"
 	"os"
@@ -23,6 +24,7 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
+	Source          *sourcerepair.Plan       `json:"source,omitempty"`
 	Recovery        *sqliterecovery.Plan     `json:"recovery,omitempty"`
 	Acknowledged    *ackwork.Plan            `json:"acknowledged,omitempty"`
 	Config          *configfile.Plan         `json:"config,omitempty"`
@@ -54,7 +56,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -100,6 +102,16 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	}
 	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Compose == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return p, errors.New("generic app.data schema/fixtures unsupported: explicit data adapter required")
+	}
+	if s.App.Source != nil {
+		if s.Mode == scenario.ModeResilience || s.Agent == nil || s.App.Build == nil || s.App.Compose != nil || s.App.Data != nil || s.App.Build.Dockerfile != "" {
+			return p, errors.New("source repair requires explicit single build with default Dockerfile and no data/graph")
+		}
+		plan, e := sourcerepair.Prepare(filepath.Join(root, s.App.Build.Context), *s.App.Source)
+		if e != nil {
+			return p, e
+		}
+		p.Source = &plan
 	}
 	ids := map[string]bool{"app": true}
 	if s.App.Compose != nil {
@@ -190,6 +202,9 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	}
 	if s.Agent != nil {
 		for _, tool := range s.Agent.Tools {
+			if (tool == "read_source" || tool == "write_source" || tool == "rebuild_app") && p.Source == nil {
+				return p, errors.New("source tool requires explicit source repair contract")
+			}
 			if tool == "replay_acknowledged_work" && (p.Recovery == nil || p.Recovery.Config.Snapshot != "before-acknowledged") {
 				return p, errors.New("replay requires stale archive contract")
 			}
@@ -296,6 +311,16 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		if f.Type == scenario.FaultNetworkIsolation {
 			if p.Graph == nil || f.Target == s.App.Compose.Service {
 				return p, errors.New("network isolation requires explicit nonprimary graph service")
+			}
+			continue
+		}
+		if f.Type == scenario.FaultSourceOverlay {
+			if p.Source == nil || f.Target != "app" || !p.Source.Allows(f.Params["file"]) || len(resolved.Faults) != 1 {
+				return p, errors.New("source replacement requires one declared editable single-build input")
+			}
+			b, e := sourcerepair.Read(root, f.Params["patch"])
+			if e != nil || len(b) == 0 || strings.ContainsRune(string(b), 0) {
+				return p, errors.New("replacement source fixture unavailable")
 			}
 			continue
 		}
