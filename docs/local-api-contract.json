@@ -848,6 +848,24 @@
             "port": {
               "type": "integer"
             },
+            "source": {
+              "additionalProperties": false,
+              "properties": {
+                "editable": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "inputs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
             "writable_paths": {
               "items": {
                 "type": "string"
@@ -1236,4 +1254,4 @@
     "responses202accepted,400invalid input,401auth,403host/origin,404missing run,409busy/cursor/result,422unavailable experiment",
     "source-generated JSON schemas, not an existing frontend or full OpenAPI document"
   ]
-}
+      }
