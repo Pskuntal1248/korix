@@ -50,13 +50,18 @@ The official PostgreSQL16.10 release archive was SHA256 checked and built to a
 temporary prefix with no system install. Tests actually run initdb, postgres,
 psql, a Python HTTP app and a Python/LangGraph agent through the shared graph
 runner. Positive cases repair manifested config failure and retain data after
-server restart. Negative cases cover no repair, original row corruption/deletion,
+server restart. The same actual PostgreSQL app path now also exercises a declared
+source regression, private read/edit/rebuild, confirmed candidate image and real
+app process replacement, then data/restart/stability checks. Wrong source, editing
+without rebuild, original data corruption and an extra candidate input fail.
+The source is the fixed API service, not the PostgreSQL server or arbitrary files. Negative cases cover no repair, original row corruption/deletion,
 changed server durability settings, wrong live mount, changed cluster identity
 and unavailable direct evidence. Added-row policy is tested separately.
 
 Authenticated API tests run actual local database/app processes through
 onboarding, shared execution, result/export and reopen for passed, failed and
-cancelled runs. Container/image/network replies and API agent choices are
+cancelled runs. This includes both environment-repair and source-rebuild profiles;
+source-repair summaries survive result/export/reopen. Container/image/network replies and API agent choices are
 simulated. The separate joined graph test runs the actual Python/LangGraph native
 tool loop against a scripted zero-cost provider. This proves protocol/lifecycle
 behavior, not real-model repair intelligence.
