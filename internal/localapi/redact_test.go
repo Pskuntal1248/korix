@@ -115,3 +115,12 @@ func TestSafeStabilitySummaryDoesNotDiscloseRows(t *testing.T) {
 		t.Fatal("invalid stability counts exported")
 	}
 }
+
+func TestFaultOnlyScopePublicProjection(t *testing.T) {
+	raw := json.RawMessage(`{"fault_data_verification":{"verified":false,"passed":false,"reason":"PRIVATE","fault_scope":{"verified":true,"passed":true,"tables_checked":1,"temporarily_unobserved":1,"table":"SECRET"}},"data_verification":{"verified":true,"passed":true,"fault_scope":{"verified":true,"passed":true,"tables_checked":1,"temporarily_unobserved":1}}}`)
+	out := safeResult(raw)
+	text := string(out)
+	if strings.Contains(text, "SECRET") || strings.Contains(text, "PRIVATE") || strings.Contains(text, `"data_verification"`) || !strings.Contains(text, `"temporarily_unobserved":1`) {
+		t.Fatal(text)
+	}
+}
