@@ -23,3 +23,19 @@ func verifySeededData(ctx context.Context, b Backend) (*dataseed.Verification, e
 	}
 	return nil, nil
 }
+
+func verifyFaultSeededData(ctx context.Context, b Backend) (*dataseed.Verification, error) {
+	if v, ok := b.(interface {
+		VerifyFaultSeededData(context.Context) (*dataseed.Verification, error)
+	}); ok {
+		one, e := v.VerifyFaultSeededData(ctx)
+		if e != nil {
+			return nil, e
+		}
+		if one != nil && !one.Verified {
+			return nil, errors.New("fault data not verified")
+		}
+		return one, nil
+	}
+	return verifySeededData(ctx, b)
+}
