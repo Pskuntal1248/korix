@@ -33,8 +33,10 @@ as `confirm_source_digest`, and the structured `profile`. Its single build must
 select `context: app`, the matching port, and the agent build `context: agent`.
 The other normal fields are still required: pinned incident/symptom, explicit
 readiness, agent/tool grants, real business and unrelated preservation checks,
-and limits. The source route is single-app only, without graph config/data
-volumes. API models remain blocked.
+and limits. The generated-source route is single-app only, without graph config/data
+volumes. Existing policy-admitted graphs can separately use [confirmed project
+snapshots](project-snapshots.md), preserving explicit reviewed files and metadata
+instead of generating a Compose setup. API models remain blocked.
 
 Registration rechecks the digest and copies only selected regular files into
 separate private app/agent contexts. There is no implicit COPY of the repository.
