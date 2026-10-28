@@ -80,6 +80,11 @@
       "method": "GET",
       "path": "/v1/runs/{id}/result",
       "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{id}/export",
+      "implemented": true
     }
   ],
   "schemas": {
@@ -180,6 +185,160 @@
         "name",
         "mode",
         "available"
+      ],
+      "type": "object"
+    },
+    "history_export": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "type": "string"
+        },
+        "captured_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "coverage": {
+          "additionalProperties": false,
+          "properties": {
+            "cleanup": {
+              "type": "string"
+            },
+            "complete_raw_history": {
+              "type": "boolean"
+            },
+            "event_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_sequence": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "omitted_payloads": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "result_available": {
+              "type": "boolean"
+            },
+            "terminal": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "terminal",
+            "result_available",
+            "cleanup",
+            "event_count",
+            "last_sequence",
+            "complete_raw_history",
+            "omitted_payloads"
+          ],
+          "type": "object"
+        },
+        "events": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "api_version": {
+                "type": "string"
+              },
+              "occurred_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "payload": {
+                "description": "structured JSON; raw private engine evidence withheld by browser projection"
+              },
+              "run_id": {
+                "type": "string"
+              },
+              "seq": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "api_version",
+              "run_id",
+              "seq",
+              "type",
+              "occurred_at"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "limitations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "run": {
+          "additionalProperties": false,
+          "properties": {
+            "api_version": {
+              "type": "string"
+            },
+            "cancel_requested": {
+              "type": "boolean"
+            },
+            "cleanup": {
+              "type": "string"
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "experiment_id": {
+              "type": "string"
+            },
+            "missing_evidence": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "result": {
+              "description": "structured JSON; raw private engine evidence withheld by browser projection"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "api_version",
+            "run_id",
+            "experiment_id",
+            "state",
+            "created_at",
+            "updated_at",
+            "cancel_requested",
+            "cleanup",
+            "missing_evidence"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "api_version",
+        "captured_at",
+        "run",
+        "events",
+        "coverage",
+        "limitations"
       ],
       "type": "object"
     },
@@ -1054,7 +1213,7 @@
   ],
   "caveats": [
     "owner-local allowlisted projects and experiments only; owned-project discover/explicit-profile/register supported; no project upload/automatic runnable import",
-    "history/result/phase event replay implemented; full tool outputs/logs not exposed",
+    "history/result/phase event replay and owner-local point-in-time JSON export implemented; full tool outputs/logs not exposed",
     "API model execution disabled until explicit per-experiment approval contract exists",
     "benchmark unsupported; source/image/dataset fingerprints incomplete",
     "Authorization: Bearer required; exact Host and configured Origin checks; token never in URL",
