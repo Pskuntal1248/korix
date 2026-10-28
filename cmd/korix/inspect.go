@@ -37,9 +37,9 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		return 3
 	}
 	defer root.Close()
-	names := []string{"result.json", "incident-manifest.json", "data-seed.json", "model-usage.json", "application-plan.json", "agent-context-private.json"}
+	names := []string{"result.json", "incident-manifest.json", "data-seed.json", "model-usage.json", "application-plan.json", "runtime-images.json", "agent-context-private.json"}
 	if !*private {
-		names = names[:5]
+		names = names[:6]
 	}
 	response := map[string]any{"api_version": "korix/run-inspection-v1alpha1", "private_trajectory_included": *private}
 	missing := []string{}
