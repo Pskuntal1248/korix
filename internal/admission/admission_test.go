@@ -122,3 +122,24 @@ func TestRestartProbeDeclaredTargetAdmission(t *testing.T) {
 		t.Fatal("unknown restart target")
 	}
 }
+
+func TestCPUQuotaAdmissionReductionOnly(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	s, e := scenario.Load("../../test/multiservice/cpu-quota-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := filepath.Join(root, "test/multiservice/runtime-policy.json")
+	if _, e = Compile(s, root, policy); e != nil {
+		t.Fatal(e)
+	}
+	s.Faults[0].Params["cpu"] = "1"
+	if _, e = Compile(s, root, policy); e == nil {
+		t.Fatal("nonreduction admitted")
+	}
+	s.Faults[0].Params["cpu"] = "0.05"
+	s.Faults[0].Target = "api"
+	if _, e = Compile(s, root, policy); e == nil {
+		t.Fatal("primary CPU fault admitted")
+	}
+}
