@@ -229,6 +229,20 @@ func (s *Scenario) Validate() error {
 	s.validateFaults(add, services)
 	s.validateAgent(add)
 	s.validateChecks(add)
+	if v := s.Stability; v != nil {
+		if s.Mode == ModeResilience {
+			add("stability", "requires repair mode")
+		}
+		if v.Samples < 2 || v.Samples > 10 {
+			add("stability.samples", "must be2..10")
+		}
+		if v.Interval.Duration < time.Second || v.Interval.Duration > 5*time.Second || time.Duration(v.Samples-1)*v.Interval.Duration > 20*time.Second {
+			add("stability.interval", "must be1s..5s with at most20s total spacing")
+		}
+		if s.Limits.Grade.Duration <= time.Duration(v.Samples-1)*v.Interval.Duration {
+			add("stability", "grade limit must exceed observation spacing")
+		}
+	}
 	if w := s.Workload; w != nil {
 		if w.DuringRepair {
 			if w.MaxDuringSamples < 2 || w.MaxDuringSamples > 120 {
