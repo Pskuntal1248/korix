@@ -73,6 +73,22 @@ func ValidateVerificationPolicy(policy string, p Prepared) error {
 }
 
 func VerifyPolicy(ctx context.Context, t Target, p Prepared, policy string, exec Exec) (Verification, error) {
+	return verifyPolicy(ctx, t, p, policy, "", exec)
+}
+
+// VerifyAbsentTable permits only a confirmed controller-injected absent table;
+// every other declared table still uses the original independent oracle.
+func VerifyAbsentTable(ctx context.Context, t Target, p Prepared, policy, table string, exec Exec) (Verification, error) {
+	found := false
+	for _, one := range p.Fixture.Tables {
+		found = found || one.Name == table
+	}
+	if !found {
+		return Verification{}, errors.New("absent table outside declared fixture")
+	}
+	return verifyPolicy(ctx, t, p, policy, table, exec)
+}
+func verifyPolicy(ctx context.Context, t Target, p Prepared, policy, absent string, exec Exec) (Verification, error) {
 	if policy == "" {
 		policy = "exact"
 	}
@@ -94,7 +110,7 @@ func VerifyPolicy(ctx context.Context, t Target, p Prepared, policy string, exec
 	if e != nil || checked.SHA256 != p.SHA256 || checked.Rows != p.Rows {
 		return v, errors.New("verification fixture changed")
 	}
-	out, e := exec(ctx, "python3", "-c", VerifyScript, t.Database, string(b), policy)
+	out, e := exec(ctx, "python3", "-c", VerifyScript, t.Database, string(b), policy, absent)
 	if e != nil || len(out) > 4096 {
 		return v, errors.New("direct database verification unavailable")
 	}
