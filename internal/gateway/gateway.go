@@ -24,6 +24,9 @@ import (
 // Tool names the gateway can serve. A scenario's agent.tools allowlist selects
 // among them; anything else is refused.
 const (
+	ToolReadSource         = "read_source"
+	ToolWriteSource        = "write_source"
+	ToolRebuildApp         = "rebuild_app"
 	ToolReplayAcknowledged = "replay_acknowledged_work"
 	ToolSubmitDiagnosis    = "submit_diagnosis"
 	ToolRestoreSQLite      = "restore_sqlite_backup"
@@ -51,7 +54,7 @@ const (
 	ToolLLM = "llm"
 )
 
-var known = map[string]bool{ToolSubmitDiagnosis: true,
+var known = map[string]bool{ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
 	ToolReplayAcknowledged: true, ToolRestoreSQLite: true, ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceMetrics: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
@@ -212,6 +215,14 @@ func (p *Policy) Check(r Request) error {
 			return deny("llm input missing or over size limit")
 		}
 
+	case ToolReadSource, ToolWriteSource:
+		count := 1
+		if r.Tool == ToolWriteSource {
+			count = 2
+		}
+		if len(r.Args) != count || len(r.Args["path"]) > 200 || !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`).MatchString(r.Args["path"]) || path.Clean(r.Args["path"]) != r.Args["path"] || strings.HasPrefix(r.Args["path"], "../") || len(r.Args["content"]) > 65536 || strings.ContainsRune(r.Args["content"], 0) {
+			return deny("source tool requires bounded declared relative path/content")
+		}
 	case ToolSetServiceConfig, ToolSetServiceEnv:
 		if len(r.Args) != 3 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) || strings.HasPrefix(strings.ToUpper(r.Args["key"]), "KORIX_") || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
 			return deny("service config needs bounded service/key/value")
@@ -224,7 +235,7 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != 2 || diagnosis.Valid(r.Args["component"], r.Args["cause"]) != nil {
 			return deny("diagnosis requires component/cause labels")
 		}
-	case ToolGetEnv, ToolRestartApp, ToolSubmit:
+	case ToolRebuildApp, ToolGetEnv, ToolRestartApp, ToolSubmit:
 		if len(r.Args) != 0 {
 			return deny("tool accepts no arguments")
 		}
