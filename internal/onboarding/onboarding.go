@@ -28,7 +28,8 @@ type Single struct {
 	WritablePaths []string        `yaml:"writable_paths,omitempty"`
 }
 type Profile struct {
-	Single *Single `yaml:"single,omitempty"`
+	Workload *scenario.Workload `yaml:"workload,omitempty"`
+	Single   *Single            `yaml:"single,omitempty"`
 
 	APIVersion string             `yaml:"apiVersion"`
 	Name       string             `yaml:"name"`
@@ -165,7 +166,7 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 		app.Compose = &scenario.Compose{File: p.Compose, Service: p.Primary, Port: port}
 		app.Health = scenario.Health{Path: readiness}
 	}
-	s := &scenario.Scenario{APIVersion: scenario.APIVersion, Kind: scenario.Kind, Metadata: scenario.Metadata{Name: p.Name}, Mode: scenario.ModeIncidentLibrary, App: app, Incident: &p.Incident, Agent: p.Agent, Checks: p.Checks, Preserve: p.Preserve, RestartProbe: p.Restart, Limits: p.Limits}
+	s := &scenario.Scenario{APIVersion: scenario.APIVersion, Kind: scenario.Kind, Metadata: scenario.Metadata{Name: p.Name}, Mode: scenario.ModeIncidentLibrary, App: app, Incident: &p.Incident, Agent: p.Agent, Checks: p.Checks, Preserve: p.Preserve, RestartProbe: p.Restart, Limits: p.Limits, Workload: p.Workload}
 	var e error
 	// Defensive copy and normal parser ensure generated YAML is the same contract
 	// accepted later by admit/run. No authority or provider defaults are added.
