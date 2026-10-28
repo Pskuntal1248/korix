@@ -55,3 +55,29 @@ continuous monitoring, and does not establish who caused a change. Final-grade
 changes remain app failures without attribution to an actor. Local fake-backend
 tests cover changed, unavailable and partial replies, skipped agent and cleanup;
 new real-Docker execution of the extra checkpoint remains unverified.
+
+## Declared graph environment preservation
+
+Graph mode now separately checks each explicitly declared non-secret environment
+key against its authored original value at baseline/final/restart grading. Only
+those named keys are selected by a fixed Docker inspect template; image-inherited
+and host variables are not returned or retained. Values never enter verdicts.
+Missing, changed or duplicate selected keys are violations. Malformed, unexpected
+or unavailable observation is unscored, not an assumed match. This is not a full
+image-environment read or secret scan.
+
+Before agent handoff, only a controller-confirmed injected env key/value may
+differ; all unrelated declared keys remain strict. Final grading has NO injected
+exception, even if an alternate value happens to restore the HTTP operation.
+Authors needing alternative acceptable configurations must not treat this
+adapter as accepting them. This intentionally tightens the authored graph
+contract, while single-app undeclared/inherited environment remains outside it.
+
+Joined stale-snapshot replay tests now reject unrelated env drift even when
+repair/data succeed, and keep unavailable env observation unscored. Existing
+native config-repair success and no-repair negatives are retained. Docker inspect
+behavior is simulated; the template is separately exercised with Go's template
+engine and selected/duplicate/missing/private-extra fixtures. New real-Docker
+proof remains open. Source basis inspected: SREGym env_variable_shadowing.py and
+its mitigation oracle independently verify declared configuration alongside
+functional content. This is not Kubernetes duplicate-env or rollout reproduction.
