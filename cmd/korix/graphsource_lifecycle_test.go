@@ -36,7 +36,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 	if python == "" {
 		t.Skip("explicit pinned Python required")
 	}
-	for _, mode := range []string{"passed", "failed", "cancelled"} {
+	for _, mode := range []string{"passed", "failed", "cancelled", "unstable", "stability-cancelled"} {
 		t.Run(mode, func(t *testing.T) {
 			root, e := filepath.Abs("../..")
 			if e != nil {
@@ -69,7 +69,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 			s.Agent.Tools = []string{"http_get", "service_status", "read_source", "write_source", "rebuild_app", "submit"}
 			s.RestartProbe = []string{"db"}
 			cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}
-			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "stability": &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}, "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -119,6 +119,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 			}
 			apiProcess := startProcess("test/multiservice/tcp-api/app.py", apiPort, "DB_HOST=127.0.0.1", "DB_PORT="+dbPort)
 			defer func() { apiProcess.Process.Kill(); apiProcess.Wait() }()
+			history := t.TempDir()
 			var b *graphbackend.Backend
 			oldFactory := newGraphAgentBackend
 			defer func() { newGraphAgentBackend = oldFactory }()
@@ -165,6 +166,12 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 								image = sourceImage
 							}
 							memory := "1"
+							if mode == "unstable" && strings.HasSuffix(a[len(a)-1], "-api") {
+								events, _ := os.ReadFile(filepath.Join(history, b.RunID, "ledger.jsonl"))
+								if strings.Contains(string(events), `"phase":"repair-stability-sample"`) {
+									memory = "2"
+								}
+							}
 							return `{"image":"` + image + `","memory":` + memory + `,"nano_cpus":` + strconv.FormatInt(n, 10) + `,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}` + extra, nil
 						}
 						if a[0] == "image" {
@@ -284,7 +291,6 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 				return b
 			}
 
-			history := t.TempDir()
 			st, e := runstore.Open(history)
 			if e != nil {
 				t.Fatal(e)
@@ -366,6 +372,24 @@ for q in json.loads(sys.argv[1]):
 			if e = json.Unmarshal(w.Body.Bytes(), &row); e != nil {
 				t.Fatal(e)
 			}
+			if mode == "stability-cancelled" {
+				deadline := time.Now().Add(10 * time.Second)
+				found := false
+				for time.Now().Before(deadline) {
+					events, _ := os.ReadFile(filepath.Join(history, row.ID, "ledger.jsonl"))
+					if strings.Contains(string(events), `"phase":"repair-stability-sample"`) {
+						found = true
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if !found {
+					t.Fatal("stability sample not reached")
+				}
+				if w = request("POST", "/v1/runs/"+row.ID+"/cancel", nil); w.Code != 202 {
+					t.Fatal(w.Code, w.Body.String())
+				}
+			}
 			if mode == "cancelled" {
 				select {
 				case <-ready:
@@ -382,7 +406,14 @@ for q in json.loads(sys.argv[1]):
 				t.Fatal(e)
 			}
 			record, e := st.Get(row.ID)
-			if e != nil || record.State != mode || record.Cleanup != "complete" {
+			wantState := mode
+			if mode == "unstable" {
+				wantState = "failed"
+			}
+			if mode == "stability-cancelled" {
+				wantState = "cancelled"
+			}
+			if e != nil || record.State != wantState || record.Cleanup != "complete" {
 				events, _ := os.ReadFile(filepath.Join(history, row.ID, "events.jsonl"))
 				t.Fatalf("state %s error %v result %s events %s", record.State, e, record.Result, events)
 			}
@@ -422,6 +453,11 @@ for q in json.loads(sys.argv[1]):
 				Runtime         *struct {
 					Passed bool `json:"passed"`
 				} `json:"runtime_invariants"`
+				Stability *struct {
+					Verified bool `json:"verified"`
+					Passed   bool `json:"passed"`
+					Samples  int  `json:"samples"`
+				} `json:"stability"`
 				Source *sourcerepair.Summary `json:"source_repair"`
 				Data   *struct {
 					Passed bool `json:"passed"`
@@ -440,12 +476,18 @@ for q in json.loads(sys.argv[1]):
 			if result.Source == nil || !result.Source.Snapshot || result.Source.Deployments != want || result.Source.EvidenceFailed || !result.Source.LastDeploymentConfirmed {
 				t.Fatalf("source summary %+v", result.Source)
 			}
-			if mode == "passed" && (!result.Passed || !result.Scored || !result.FaultManifested || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed || result.Restart == nil || !result.Restart.Passed) {
+			if mode == "passed" && (result.Stability == nil || !result.Stability.Verified || !result.Stability.Passed || result.Stability.Samples != 2 || !result.Passed || !result.Scored || !result.FaultManifested || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed || result.Restart == nil || !result.Restart.Passed) {
 				t.Fatal(string(exp.Run.Result))
 			}
 			original, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
 			if string(original) != string(good) {
 				t.Fatal("original mutated")
+			}
+			if mode == "unstable" && (!result.Scored || result.Passed || result.Reason != "repair_not_stable" || result.Stability == nil || !result.Stability.Verified || result.Stability.Passed || result.Stability.Samples != 2) {
+				t.Fatal(string(exp.Run.Result))
+			}
+			if mode == "stability-cancelled" && (result.Scored || result.Passed || result.Stability == nil || result.Stability.Verified || result.Stability.Samples != 1) {
+				t.Fatal(string(exp.Run.Result))
 			}
 			if mode == "failed" && (!result.Scored || result.Passed || result.Reason != "checks_failed" || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed) {
 				t.Fatal(string(exp.Run.Result))
