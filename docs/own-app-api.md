@@ -154,3 +154,11 @@ an independently successful repair, samples persist, stop is idempotent, sample
 cap is explicit, observer/sink failure prevents verification and pre-agent sink
 failure prevents injection/agent work. Source-plan/structured-onboarding/native
 Python API tests include this workload through the shared runner.
+
+Profiles can also select `data.acknowledged.timing: during-repair` with optional
+`interval_ms: 100..5000` for the existing explicit synthetic SQLite-row fixture.
+This starts bounded receipt-grounded HTTP writes after fault preservation and
+concurrently with the agent, then joins and independently reconciles accepted
+rows before final grading/restart. Reports use existing safe acknowledged-work
+counts. It is not continuous traffic or a general write adapter. See
+`acknowledged-work.md` for uncertainty, cancellation and snapshot exclusions.
