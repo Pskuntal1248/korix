@@ -65,3 +65,16 @@ func TestFaultWorkCheckpointProjectionWithholdsPrivateContent(t *testing.T) {
 		t.Fatal("invented absent evidence", string(b))
 	}
 }
+
+func TestLivenessProjectionKeepsOutcomeNotServiceNames(t *testing.T) {
+	b := safeResult(json.RawMessage(`{"service_liveness":{"verified":true,"passed":false,"services_checked":2,"stopped":["PRIVATE"],"detail":"SECRET"}}`))
+	if strings.Contains(string(b), "PRIVATE") || strings.Contains(string(b), "SECRET") || !strings.Contains(string(b), `"service_liveness"`) || !strings.Contains(string(b), `"services_checked":2`) {
+		t.Fatal(string(b))
+	}
+	for _, raw := range []string{`{"service_liveness":null}`, `{"service_liveness":{"services_checked":5}}`, `{"service_liveness":"SECRET"}`} {
+		b = safeResult(json.RawMessage(raw))
+		if strings.Contains(string(b), `"service_liveness"`) {
+			t.Fatal(string(b))
+		}
+	}
+}
