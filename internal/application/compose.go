@@ -20,6 +20,7 @@ type ComposeSubset struct {
 	Volumes  map[string]map[string]any `yaml:"volumes,omitempty"`
 }
 type composeService struct {
+	Command      []string          `yaml:"command,omitempty"`
 	ReadinessTCP bool              `yaml:"x-korix-readiness-tcp,omitempty"`
 	Environment  map[string]string `yaml:"environment,omitempty"`
 	Readiness    string            `yaml:"x-korix-readiness,omitempty"`
@@ -60,6 +61,17 @@ func plainTree(n *yaml.Node) error {
 	}
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == "command" {
+				cmd := n.Content[i+1]
+				if cmd.Kind != yaml.SequenceNode || len(cmd.Content) == 0 {
+					return errors.New("command must be explicit nonempty string argv list")
+				}
+				for _, item := range cmd.Content {
+					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+						return errors.New("command args must be explicit strings")
+					}
+				}
+			}
 			if n.Content[i].Value == "environment" {
 				env := n.Content[i+1]
 				if env.Kind != yaml.MappingNode {
@@ -112,7 +124,7 @@ func PrepareCompose(input []byte, p Policy, caps Capabilities) (ComposePlan, err
 	out.Mounts = map[string][]Mount{}
 	used := map[string]bool{}
 	for id, cs := range c.Services {
-		s := Service{Environment: cs.Environment, ID: id, Image: cs.Image, DependsOn: cs.DependsOn, State: "ephemeral", Resources: cs.Resources, ReadinessPath: cs.Readiness}
+		s := Service{Command: cs.Command, Environment: cs.Environment, ID: id, Image: cs.Image, DependsOn: cs.DependsOn, State: "ephemeral", Resources: cs.Resources, ReadinessPath: cs.Readiness}
 		if cs.ReadinessTCP {
 			if cs.Readiness != "" {
 				return out, errors.New("choose HTTP or TCP readiness, not both")
