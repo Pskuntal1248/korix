@@ -1,14 +1,18 @@
 # Supported own-app onboarding (experimental)
 
-`korix onboard --project DIR --runtime-policy FILE profile.yaml` compiles
+`korix onboard --project DIR [--runtime-policy FILE] profile.yaml` compiles
 explicit owned-app inputs, checks the controlled Compose subset and runs the
 same effect-free admission as `admit` and `run`. No Docker/model calls, secret
 reads, package installs or repository scripts occur. It never substitutes a
 bundled fixture for an unsupported application.
 
-The profile declares `apiVersion: korix/onboarding-v1alpha1`, `name`, `compose`
-and `primary`. Primary HTTP port/readiness are taken from the declared Compose
-service, not guessed from a language manifest. It also requires the existing
+The profile declares `apiVersion: korix/onboarding-v1alpha1` and `name`, then
+exactly one input route: `compose`+`primary`, or `single`. Compose primary HTTP
+port/readiness are taken from the declared service, not guessed from a manifest.
+The single route declares exactly one image or project-relative Dockerfile build,
+its explicit port and HTTP health path; optional writable paths retain the same
+bounded temporary-filesystem semantics as the single runtime. No base image,
+language, package-install command, start command or service port is invented. It also requires the existing
 `agent` configuration, explicitly pinned `incident`, app-specific hidden
 `checks`, at least one unrelated `preserve` check and phase `limits`. Optional
 `config`, `data` (including explicit SQLite retained archive recovery) and `restart` use the existing shared contracts. Unknown fields,
@@ -43,3 +47,45 @@ Sources: the source-inspected SREGym Application metadata/deploy/workload split
 is discussed in [reference map](core-reference-map.md). This implementation uses
 Korix's [application runtime](application-runtime.md) and [admission](admission.md)
 contracts rather than executing imported Compose or upstream deployment code.
+
+## Single owned image or Dockerfile
+
+This route uses the engine's existing single-container adapter. It does not
+convert an arbitrary repo into a Dockerfile. Supply your own build declaration
+or image, the installed container agent, pinned primary incident and real checks.
+`primary` and `compose` must be absent. Graph-only config/data volumes and service
+grants remain rejected. The graph `--runtime-policy` is rejected for this route,
+not silently ignored. Existing single-runtime resource/isolation/build-trust
+limits still apply; this compiler does not create a hosted hostile-build sandbox.
+
+A profile's single-app block is one of:
+
+```yaml
+single:
+  image: your-owned-image:version
+  port: 8080
+  health: {path: /ready}
+```
+
+```yaml
+single:
+  build: {context: web, dockerfile: Dockerfile, port: 8080}
+  health: {path: /ready}
+```
+
+These fragments are not complete profiles. Both still need explicit incident,
+agent, business checks, unrelated preservation checks and phase limits. A
+successful compile only says structurally runnable by this adapter. Baseline,
+confirmed fault, intended operation failure, preservation, agent action and final
+hidden checks are still required. Do not use a primary process-crash incident if
+all preserved checks depend on that same stopped process: the runner must reject
+that invalid preservation setup before handing it to an agent.
+
+Independent temporary image/build profile tests prove parsing, exact checks,
+path/grant validation, no generated provider/model and private summary boundaries.
+The two actual native Python CLI tests now use the public compiler's generated
+single-app Scenario before config/crash injection, scoped repair, independent
+functional/preservation checks and durable history reopen. Their local HTTP
+server supplies a deliberately unaffected path for preservation; this is not a
+real container process-crash survival claim. Docker/backend and provider decisions
+remain simulated. Real-Docker validation and general code-first import are open.
