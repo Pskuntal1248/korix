@@ -152,6 +152,12 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			ab = graph
 		}
 		if admitted.Source != nil {
+			if pin, ok := ab.(interface{ PinSourceFault(string) }); ok {
+				pin.PinSourceFault(admitted.SourceFaultSHA256)
+			} else {
+				fmt.Fprintln(errw, "source fault identity pin unavailable")
+				return 3
+			}
 			configure, ok := ab.(interface {
 				ConfigureSource(sourcerepair.Plan, string, func(sourcerepair.Event) error) error
 			})
