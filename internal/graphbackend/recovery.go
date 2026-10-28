@@ -31,17 +31,18 @@ func (b *Backend) recoveryOperation(c context.Context, op string) (string, error
 	}
 	return sqliterecovery.Run(c, *p, op, b.recoveryHash, func(c context.Context, argv ...string) (string, error) {
 		name := "korix-recovery-" + b.RunID
-		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "sqlite-recovery"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 16, Volumes: []dockercli.VolumeMount{{Name: "korix-" + b.RunID + "-" + p.Data.Config.Volume, Target: p.Data.Mount, NoCopy: true, ReadOnly: op == "snapshot" || op == "missing" || op == "verify"}, {Name: "korix-" + b.RunID + "-" + p.Config.Volume, Target: p.Mount, NoCopy: true, ReadOnly: op != "snapshot"}}, Command: argv})
+		image, e := b.fixedHelperImage()
+		if e != nil {
+			return "", e
+		}
+		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: image, Labels: dockercli.Labels(b.RunID, "sqlite-recovery"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 16, Volumes: []dockercli.VolumeMount{{Name: "korix-" + b.RunID + "-" + p.Data.Config.Volume, Target: p.Data.Mount, NoCopy: true, ReadOnly: op == "snapshot" || op == "missing" || op == "verify"}, {Name: "korix-" + b.RunID + "-" + p.Config.Volume, Target: p.Mount, NoCopy: true, ReadOnly: op != "snapshot"}}, Command: argv})
 		if e != nil {
 			return "", e
 		}
 		args = append(args[:1], args[2:]...)
 		args = append(args[:1], append([]string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges"}, args[1:]...)...)
 		out, runErr := b.Exec(c, args...)
-		id, idErr := dockercli.ContainerImage(c, b.Exec, name)
-		if idErr == nil {
-			b.Images = append(b.Images, dockercli.ImageIdentity{Role: "sqlite-recovery", Service: p.Config.Service, Requested: "python:3.12-alpine", LocalID: id})
-		}
+		idErr := b.observeFixedHelper(c, name, "sqlite-recovery", p.Config.Service)
 		_, removeErr := b.Exec(c, "rm", "-f", name)
 		if runErr != nil || idErr != nil || removeErr != nil {
 			return "", errors.New("recovery helper execution/identity/cleanup unavailable")
@@ -260,4 +261,6 @@ func (b *Backend) ReplayAcknowledgedWork(c context.Context, id string) (string, 
 	return "previously acknowledged synthetic tail replayed once; backing rows verified; final functional/restart checks remain independent", nil
 }
 
-func (b *Backend) EvidenceError() error { return b.recoveryEvidenceError }
+func (b *Backend) EvidenceError() error {
+	return errors.Join(b.recoveryEvidenceError, b.helperEvidenceError)
+}
