@@ -85,7 +85,13 @@ def restart_service(service: str) -> str:
     return call("restart_service", {"service": service})
 
 
-TOOLS = [service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
+@tool
+def reconnect_service(service: str) -> str:
+    """Restore only a confirmed injected attachment to the original run network."""
+    return call("reconnect_service", {"service": service})
+
+
+TOOLS = [reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
