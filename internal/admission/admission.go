@@ -54,7 +54,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -161,6 +161,9 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, e
 		}
 		p.Recovery = &recovery
+		if recovery.Config.Snapshot == "before-acknowledged" && p.Acknowledged == nil {
+			return p, errors.New("pre-work snapshot needs declared acknowledged tail")
+		}
 		if s.App.Config != nil && s.App.Config.Volume == recovery.Config.Volume {
 			return p, errors.New("archive volume separate from config")
 		}
@@ -183,19 +186,23 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 	if s.Agent != nil {
-		for service, keys := range s.Agent.ServiceConfigKeys {
-			allowed := false
-			for _, tool := range s.Agent.Tools {
-				if tool == "restore_sqlite_backup" {
-					allowed := false
-					for _, id := range s.Agent.AllowedServices {
-						allowed = allowed || (p.Recovery != nil && id == p.Recovery.Config.Service)
-					}
-					if !allowed {
-						return p, errors.New("restore grant requires declared recovery service")
-					}
+		for _, tool := range s.Agent.Tools {
+			if tool == "replay_acknowledged_work" && (p.Recovery == nil || p.Recovery.Config.Snapshot != "before-acknowledged") {
+				return p, errors.New("replay requires stale archive contract")
+			}
+			if tool == "restore_sqlite_backup" || tool == "replay_acknowledged_work" {
+				allowed := false
+				for _, id := range s.Agent.AllowedServices {
+					allowed = allowed || (p.Recovery != nil && id == p.Recovery.Config.Service)
+				}
+				if !allowed {
+					return p, errors.New("restore grant requires declared recovery service")
 				}
 			}
+		}
+		for service, keys := range s.Agent.ServiceConfigKeys {
+			allowed := false
+
 			for _, id := range s.Agent.AllowedServices {
 				allowed = allowed || id == service
 			}
