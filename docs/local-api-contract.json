@@ -696,6 +696,27 @@
             "fixtures": {
               "type": "string"
             },
+            "fresh": {
+              "additionalProperties": false,
+              "properties": {
+                "fixture": {
+                  "type": "string"
+                },
+                "interval_ms": {
+                  "type": "integer"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "read_path": {
+                  "type": "string"
+                },
+                "timing": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
             "postgres": {
               "additionalProperties": false,
               "properties": {
