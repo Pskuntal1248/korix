@@ -63,7 +63,7 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	if s.App.Data != nil && s.App.Data.Recovery != nil && s.App.Data.Recovery.Snapshot == "before-acknowledged" {
 		add("recovery-snapshot", "persist verified retained snapshot before accepted work; later recovery needs explicit receipt-grounded replay", s.Limits.Grade.Duration)
 	}
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing != "after-fault" {
 		add("acknowledged-work", "create bounded explicit synthetic rows through app HTTP; durably record intents/receipts; independently verify backing data before injection; no retries", s.Limits.Grade.Duration)
 	}
 	if s.Mode == scenario.ModeIncidentLibrary {
@@ -93,6 +93,10 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	}
 
 	add(PhaseFaultPreservation, "independently verify declared seeded-data preservation and selected runtime invariants before agent or observation; changed or unavailable evidence is unscored", s.Limits.Grade.Duration)
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-fault" {
+		add("fault-acknowledged-work", "create bounded receipt-grounded synthetic writes after confirmed symptom and initial fault preservation; no retries", s.Limits.Grade.Duration)
+		add("fault-work-preservation", "recheck intended symptom, unrelated behavior, backing rows and runtime before agent", s.Limits.Grade.Duration)
+	}
 	switch s.Mode {
 	case scenario.ModeResilience:
 		p.Runs = 0
