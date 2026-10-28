@@ -78,3 +78,10 @@ func TestLivenessProjectionKeepsOutcomeNotServiceNames(t *testing.T) {
 		}
 	}
 }
+
+func TestReadinessProjectionWithholdsIdentities(t *testing.T) {
+	b := safeResult(json.RawMessage(`{"service_readiness":{"verified":true,"passed":false,"services_checked":2,"unready":["PRIVATE"],"detail":"SECRET"}}`))
+	if strings.Contains(string(b), "PRIVATE") || strings.Contains(string(b), "SECRET") || !strings.Contains(string(b), `"service_readiness"`) || !strings.Contains(string(b), `"services_checked":2`) {
+		t.Fatal(string(b))
+	}
+}
