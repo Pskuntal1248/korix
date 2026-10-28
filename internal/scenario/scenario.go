@@ -121,6 +121,7 @@ type Incident struct {
 type FaultType string
 
 const (
+	FaultCPUQuota         FaultType = "cpu_quota"
 	FaultNetworkIsolation FaultType = "network_isolation"
 	FaultNetworkBlock     FaultType = "network_block"
 	FaultConfigFailure    FaultType = "config_failure"
@@ -241,10 +242,11 @@ const (
 
 // Check is a hidden verification. The agent never sees checks.
 type Check struct {
-	Target string    `yaml:"target,omitempty"` // empty: primary; explicit service resolved by runtime preflight
-	ID     string    `yaml:"id"`
-	Type   CheckType `yaml:"type"`
-	Weight float64   `yaml:"weight,omitempty"` // default 1
+	MaxElapsed Duration  `yaml:"maxElapsed,omitempty"`
+	Target     string    `yaml:"target,omitempty"` // empty: primary; explicit service resolved by runtime preflight
+	ID         string    `yaml:"id"`
+	Type       CheckType `yaml:"type"`
+	Weight     float64   `yaml:"weight,omitempty"` // default 1
 	// http
 	Path        string       `yaml:"path,omitempty"`
 	Status      int          `yaml:"status,omitempty"`
