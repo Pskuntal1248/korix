@@ -166,3 +166,28 @@ func TestDeclaredFileConfigAdmissionNoFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestAcknowledgedWorkAdmissionRequiresExplicitSeedPolicy(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	load := func() *scenario.Scenario {
+		s, e := scenario.Load(filepath.Join(root, "test/multiservice/ack-work-scenario.yaml"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}
+	s := load()
+	p, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json"))
+	if e != nil || p.Acknowledged == nil || p.Acknowledged.Rows != 2 {
+		t.Fatal(p, e)
+	}
+	s.App.Data.Seed.VerificationPolicy = "exact"
+	if _, e = Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+		t.Fatal("exact policy admitted write")
+	}
+	s = load()
+	s.App.Data.Acknowledged.Path = "https://external.invalid/write"
+	if _, e = Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+		t.Fatal("external write admitted")
+	}
+}
