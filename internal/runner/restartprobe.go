@@ -9,6 +9,7 @@ import (
 )
 
 type RestartProbeReport struct {
+	BeforeLiveness   *ServiceLiveness       `json:"before_liveness,omitempty"`
 	Services         []string               `json:"services"`
 	Restarted        []string               `json:"restarted"`
 	Verified         bool                   `json:"verified"`
