@@ -48,3 +48,41 @@ separate explicit setup and validation. API model execution remains disabled.
 The local check entry point now requires an installed Node runtime as well as
 the selected Python environment; it never installs either. Missing Node fails
 explicitly instead of silently dropping this compatibility test.
+
+## Node SQLite dependency behind a separate Python API
+
+A second explicit compatibility path replaces the TCP dependency, not the primary
+HTTP app, with `test/multiservice/node-sqlite/server.js`. The actual Node process
+opens the retained SQLite file read-only with built-in `node:sqlite`. The Python
+API reaches it over real line-JSON TCP. The same source binding selects service
+`db` and `server.js`; the agent stays Python/LangGraph. The Node dependency is
+replaced, diagnosed, edited and rebuilt while the Python API stays separate.
+
+The Go-owned seed and direct SQLite oracle are not rewritten for Node. The oracle
+opens the backing file independently, compares exact records, and checks named
+volume identity through the existing runtime contract. This goes beyond the
+immutable JSON module example above. The source fixture implements a bounded
+read operation only, not arbitrary SQL, migrations or accepted-write semantics.
+
+The joined native test executes real Python HTTP, Node TCP/SQLite and Python
+LangGraph processes through the production graph/source engine. It covers repair,
+wrong repair, no rebuild, direct backing-record corruption, unrelated runtime
+drift, evidence failure and late data/readiness/runtime regression. Successful
+repair must survive dependency restart and bounded stability samples. Independent
+record corruption must fail even after the behavioral fix is accepted.
+
+The authenticated production API test joins explicit project/profile onboarding,
+registration, shared start/runner, actual mixed-language services, scripted Python
+gateway peer, result/export/history and reopen. Passed, failed, cancelled, late
+instability and cancellation during stability stay distinct. This graph path
+uses explicit existing project files, not a generated source-plan snapshot.
+
+This requires Node with built-in `node:sqlite` (locally exercised on v22.23.4,
+where it is experimental). The local gate probes the module and fails explicitly
+when absent; no packages are installed. The fixture Dockerfile declares
+`node:22-alpine` but that image has not been built or executed here. Docker
+lifecycle/image/volume answers and provider choices remain simulated, so these
+checks do not prove real container isolation or mount persistence. SQLite
+read-projection preservation is not PostgreSQL, general DB/framework support,
+transaction durability, replica membership, concurrent workload or live model
+repair competence. API model execution remains disabled.
