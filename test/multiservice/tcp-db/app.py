@@ -13,7 +13,13 @@ class Handler(socketserver.StreamRequestHandler):
             request = self.rfile.readline(257)
             if request != b'{"operation":"records"}\n':
                 return
-            if os.environ.get("RECORDS_MODE", "ok") != "ok":
+            mode = os.environ.get("RECORDS_MODE", "ok")
+            config_path = os.environ.get("CONFIG_FILE")
+            if config_path:
+                with open(config_path) as f:
+                    config = json.load(f)
+                mode = config["RECORDS_MODE"]
+            if mode != "ok":
                 reply = {"error": "records unavailable"}
             else:
                 work_ms = int(os.environ.get("QUERY_CPU_MS", "0"))
@@ -27,7 +33,7 @@ class Handler(socketserver.StreamRequestHandler):
                     rows = c.execute(query).fetchall()
                 reply = {"records": rows}
             self.wfile.write(json.dumps(reply).encode() + b"\n")
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error, ValueError, KeyError):
             return
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
