@@ -69,3 +69,21 @@ func TestJSONConfigRequiresKeyGrant(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func (f *reconnectFake) RestoreSQLiteBackup(context.Context, string) (string, error) {
+	return "restored", nil
+}
+func TestSQLiteRestoreRequiresExplicitServiceAndRejectsPathsSQL(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolRestoreSQLite}, nil, Limits{})
+	s := Server{Policy: p, Exec: &reconnectFake{}, AllowedServices: map[string]bool{"db": true}}
+	for _, args := range []map[string]string{{"service": "other"}, {"service": "db", "archive": "/host/path"}, {"service": "db", "sql": "DROP TABLE anything"}} {
+		_, v := s.Do(context.Background(), Request{Tool: ToolRestoreSQLite, Args: args})
+		if v.OK {
+			t.Fatal("unscoped restore accepted")
+		}
+	}
+	_, v := s.Do(context.Background(), Request{Tool: ToolRestoreSQLite, Args: map[string]string{"service": "db"}})
+	if !v.OK {
+		t.Fatal(v)
+	}
+}
