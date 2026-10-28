@@ -78,7 +78,7 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		response[name] = json.RawMessage(b)
 		found = true
 	}
-	for _, name := range []string{"source-repair.jsonl", "runtime-recovery.jsonl", "ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "sqlite-recovery.jsonl", "acknowledged-replay.jsonl", "trajectory-private.jsonl"} {
+	for _, name := range []string{"fresh-work.jsonl", "postgres-lock.jsonl", "source-repair.jsonl", "runtime-recovery.jsonl", "ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "sqlite-recovery.jsonl", "acknowledged-replay.jsonl", "trajectory-private.jsonl"} {
 		b, e := read(name)
 		if os.IsNotExist(e) {
 			missing = append(missing, name)
