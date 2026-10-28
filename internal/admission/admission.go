@@ -106,8 +106,8 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Compose == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return p, errors.New("generic app.data schema/fixtures unsupported: explicit data adapter required")
 	}
-	if s.App.Source != nil {
-		if s.Mode == scenario.ModeResilience || s.Agent == nil || s.App.Build == nil || s.App.Compose != nil || s.App.Data != nil || s.App.Build.Dockerfile != "" {
+	if s.App.Source != nil && s.App.Compose == nil {
+		if s.Mode == scenario.ModeResilience || s.Agent == nil || s.App.Build == nil || s.App.Source.Service != "" || s.App.Data != nil || s.App.Build.Dockerfile != "" {
 			return p, errors.New("source repair requires explicit single build with default Dockerfile and no data/graph")
 		}
 		plan, e := sourcerepair.Prepare(filepath.Join(root, s.App.Build.Context), *s.App.Source)
@@ -152,6 +152,38 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, errors.New("graph primary missing")
 		}
 	}
+	if s.App.Source != nil && s.App.Compose != nil {
+		cfg := s.App.Source
+		if s.Mode == scenario.ModeResilience || s.Agent == nil || cfg.Service == "" {
+			return p, errors.New("graph source needs one explicit service and agent")
+		}
+		allowed := false
+		for _, id := range s.Agent.AllowedServices {
+			allowed = allowed || id == cfg.Service
+		}
+		if !allowed {
+			return p, errors.New("source service must be explicitly allowed")
+		}
+		found := false
+		for _, svc := range p.Graph.Application.Services {
+			if svc.ID != cfg.Service {
+				continue
+			}
+			if svc.Build == nil || (svc.Build.Dockerfile != "" && svc.Build.Dockerfile != "Dockerfile") {
+				return p, errors.New("source service needs default Dockerfile build")
+			}
+			plan, e := sourcerepair.Prepare(filepath.Join(root, svc.Build.Context), *cfg)
+			if e != nil {
+				return p, e
+			}
+			p.Source = &plan
+			found = true
+		}
+		if !found {
+			return p, errors.New("source service missing")
+		}
+	}
+
 	if s.App.Data != nil {
 		d, e := dataseed.Prepare(root, *s.App.Data.Seed, *p.Graph)
 		if e != nil {
@@ -318,7 +350,11 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			continue
 		}
 		if f.Type == scenario.FaultSourceOverlay {
-			if p.Source == nil || f.Target != "app" || !p.Source.Allows(f.Params["file"]) || len(resolved.Faults) != 1 {
+			target := "app"
+			if p.Source != nil && p.Graph != nil {
+				target = p.Source.Config.Service
+			}
+			if p.Source == nil || f.Target != target || !p.Source.Allows(f.Params["file"]) || len(resolved.Faults) != 1 {
 				return p, errors.New("source replacement requires one declared editable single-build input")
 			}
 			b, e := sourcerepair.Read(root, f.Params["patch"])
