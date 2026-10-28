@@ -137,3 +137,10 @@ and `services_checked` (0..4). Stopped service identities stay private. A stoppe
 required service remains independent of functional/data/topology results and
 can fail a run whose API checks pass. Unreadable state is unscored. Absence of
 the field means no result was collected, not proof all services were running.
+
+Run detail/result also expose optional `service_readiness`: only `verified`,
+`passed`, and `services_checked` (0..4), never private unready service IDs or
+error/endpoint details. Missing evidence remains absent. Private result files
+retain the full selected evidence, including pre-restart readiness; this does
+not make them safe to share. Readiness is independent final/restart evidence,
+not a new API for observing arbitrary services.
