@@ -116,3 +116,83 @@ func TestExistingJSONDataWorkIncidentRoundTripsThroughOnboarding(t *testing.T) {
 		t.Fatal("onboarding altered explicit shared-engine contract")
 	}
 }
+
+func singleOwned(t *testing.T, build bool) (Profile, string) {
+	p, root, _ := owned(t)
+	p.Compose = ""
+	p.Primary = ""
+	p.Single = &Single{Image: "owned-api:test", Port: 8080, Health: scenario.Health{Path: "/ready"}}
+	if build {
+		os.Mkdir(filepath.Join(root, "web"), 0700)
+		os.WriteFile(filepath.Join(root, "web/Dockerfile"), []byte("FROM scratch\n"), 0600)
+		p.Single.Image = ""
+		p.Single.Port = 0
+		p.Single.Build = &scenario.Build{Context: "web", Port: 8080}
+	}
+	p.Incident = scenario.Incident{ID: "service-process-crash", Version: "1", Target: "app", ExpectedCheck: "business"}
+	p.Agent.Tools = []string{"http_get", "restart_app", "submit"}
+	p.Agent.AllowedServices = nil
+	return p, root
+}
+func TestOwnedSingleImageAndDockerfileCompileThroughSameAdmission(t *testing.T) {
+	for _, build := range []bool{false, true} {
+		p, root := singleOwned(t, build)
+		raw, _ := yaml.Marshal(p)
+		parsed, e := Parse(bytes.NewReader(raw))
+		if e != nil {
+			t.Fatal(e)
+		}
+		c, e := Compile(parsed, root, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if c.Admission.Runtime != "docker-single" || !c.Admission.Runnable || c.Scenario.App.Compose != nil || c.Scenario.App.Health.Path != "/ready" || c.Scenario.Checks[0].Body != "owned-response" || c.Scenario.Agent.LLM != nil {
+			t.Fatal(c)
+		}
+		if build && c.Scenario.App.Build.Context != "web" || !build && c.Scenario.App.Image != "owned-api:test" {
+			t.Fatal(c.Scenario.App)
+		}
+		before, _ := yaml.Marshal(c.Scenario)
+		again, e := scenario.Parse(bytes.NewReader(before))
+		if e != nil {
+			t.Fatal(e)
+		}
+		after, _ := yaml.Marshal(again)
+		if !bytes.Equal(before, after) {
+			t.Fatal("single roundtrip changed")
+		}
+	}
+}
+func TestSingleOnboardingRejectsAmbiguousMissingAndGraphOnlyInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Profile)
+	}{
+		{"compose also", func(p *Profile) { p.Compose = "compose.yaml" }},
+		{"primary also", func(p *Profile) { p.Primary = "app" }},
+		{"missing readiness", func(p *Profile) { p.Single.Health.Path = "" }},
+		{"missing image", func(p *Profile) { p.Single.Image = "" }},
+		{"both sources", func(p *Profile) { p.Single.Build = &scenario.Build{Context: "web", Port: 8080} }},
+		{"missing port", func(p *Profile) { p.Single.Port = 0 }},
+		{"dependency incident", func(p *Profile) { p.Incident.ID = "dependency-process-crash"; p.Incident.Target = "worker" }},
+		{"graph data", func(p *Profile) { p.Data = &scenario.Data{} }},
+		{"unsafe writable", func(p *Profile) { p.Single.WritablePaths = []string{"/"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, root := singleOwned(t, false)
+			tc.change(&p)
+			if _, e := Compile(p, root, ""); e == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+	p, root := singleOwned(t, true)
+	p.Single.Port = 8080
+	if _, e := Compile(p, root, ""); e == nil {
+		t.Fatal("ambiguous port accepted")
+	}
+	p, root = singleOwned(t, false)
+	if _, e := Compile(p, root, "some-policy.json"); e == nil {
+		t.Fatal("ignored policy")
+	}
+}
