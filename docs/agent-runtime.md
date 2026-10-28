@@ -275,3 +275,23 @@ price changes are not covered; OpenRouter's data policy tags are "not a
 definitive source". The cap is an application limit, not a hard guarantee. A
 key-level credit limit set in the provider account is a separate defense and
 has not been set or read.
+
+## Durable private terminal artifacts
+
+The CLI's terminal `result.json`, incident manifest and application plan now use
+the same private atomic publication as other evidence: create a 0600 temporary
+file in the output directory, write, fsync, close, rename and sync the directory.
+A final-result publication failure exits unscored and does not print PASSED,
+even when the engine and cleanup finished successfully. Existing journals remain
+available; failure is not replaced with invented completion. Run output reuse is
+still refused by the separate ownership/lock checks.
+
+Tests kill a separate process repeatedly publishing a large terminal artifact,
+then reopen a complete 0600 JSON result through inspect-run. Other tests cover a
+permissive existing output directory, an existing symlink destination whose
+outside target stays unchanged, refused directory replacement, temporary-file
+cleanup on ordinary errors, and CLI final-publication failure after teardown.
+This verifies process-death atomicity on the test filesystem, not power-loss
+survival, daemon/host recovery, protection against malicious parent-directory
+replacement or a complete transaction across all evidence files. A killed
+writer may leave a private unfinished temporary file; it is not terminal proof.
