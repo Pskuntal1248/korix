@@ -28,7 +28,8 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
-	InitialEnv map[string]string // explicit admitted non-secret startup config
+	TCPProbe   func(context.Context) error // fixed controller probe, not caller selection
+	InitialEnv map[string]string           // explicit admitted non-secret startup config
 
 	RunID           string // unique, valid per dockercli.ValidRunID
 	ProjectDir      string // base for relative build contexts
@@ -299,6 +300,9 @@ func (b *Backend) setEnv(e *checks.Env) {
 
 // WaitHealthy polls the health path until it returns the expected status.
 func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
+	if s.App.Health.TCP {
+		return b.waitTCP(ctx, s)
+	}
 	want := s.App.Health.Status
 	if want == 0 {
 		want = http.StatusOK
