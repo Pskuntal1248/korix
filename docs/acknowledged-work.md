@@ -1,6 +1,6 @@
 # Acknowledged synthetic application work
 
-`app.data.acknowledged` adds a bounded pre-fault write phase to the explicit
+`app.data.acknowledged` adds a bounded synthetic write phase to the explicit
 own-app graph path. It is not enough for `preserve-original` merely to allow
 new identities: declared accepted work must survive the incident and repair.
 
@@ -86,3 +86,14 @@ and exercises Python/LangGraph tool calls over actual local HTTP, TCP and SQLite
 It covers successful repair, missing accepted rows, false acknowledgements and
 receipt-sink failure. Docker topology/provider responses in that test remain
 simulated. This does not add actual Docker or paid model execution evidence.
+
+The durable result retains a separate `fault_work_checkpoint` with the post-write
+functional verdict, symptom presence, preservation verdict, direct data result
+and selected runtime result. This is a pre-agent constraint checkpoint, not a
+repair success. Early failures retain only the evidence actually collected and
+never mark the checkpoint verified/passed. Dedicated controller negatives cover
+cleared symptom, unrelated HTTP failure, changed/unreadable/unverified data,
+changed/unreadable/unchecked runtime, and nil/unverified/failed write reports.
+These are controller test doubles; the joined native success path also writes
+and reopens the serialized checkpoint. It does not establish actual Docker
+behavior for any new path.
