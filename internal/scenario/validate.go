@@ -138,6 +138,22 @@ func (s *Scenario) Validate() error {
 		ps = append(ps, Problem{field, fmt.Sprintf(format, a...)})
 	}
 
+	if len(s.RestartProbe) > 4 {
+		add("restartProbe", "at most four unique declared services")
+	}
+	seenProbe := map[string]bool{}
+	for _, id := range s.RestartProbe {
+		if !idRe.MatchString(id) || seenProbe[id] {
+			add("restartProbe", "invalid or duplicate service")
+		}
+		seenProbe[id] = true
+		if s.App.Compose == nil && id != "app" {
+			add("restartProbe", "single runtime only supports app")
+		}
+	}
+	if len(s.RestartProbe) > 0 && s.Mode == ModeResilience {
+		add("restartProbe", "requires an agent repair mode")
+	}
 	if s.APIVersion != APIVersion {
 		add("apiVersion", "must be %q, got %q", APIVersion, s.APIVersion)
 	}
