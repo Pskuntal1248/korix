@@ -39,7 +39,7 @@ func (e *ValidationError) Error() string {
 var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-var knownFaults = map[FaultType]bool{FaultSQLiteTableLoss: true, FaultConfigKeyMissing: true,
+var knownFaults = map[FaultType]bool{FaultPostgresLock: true, FaultSQLiteTableLoss: true, FaultConfigKeyMissing: true,
 	FaultCPUQuota: true, FaultNetworkIsolation: true, FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
 	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
 }
@@ -110,6 +110,7 @@ func validateConfigFailure(p string, f Fault, add func(string, string, ...any)) 
 
 // requiredParams lists the params each fault recipe needs.
 var requiredParams = map[FaultType][]string{
+	FaultPostgresLock:   {"table"},
 	FaultNetworkBlock:   {"to"},
 	FaultConfigFailure:  {"key", "value"},
 	FaultSourceOverlay:  {"file", "patch"},
@@ -125,7 +126,7 @@ var allowedTools = map[string]bool{
 	"submit_diagnosis": true, "shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"replay_acknowledged_work": true, "restore_sqlite_backup": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"postgres_lock_status": true, "release_postgres_lock": true, "replay_acknowledged_work": true, "restore_sqlite_backup": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -485,6 +486,17 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 				add(p+".params."+k, "is required for %s", f.Type)
 			}
 		}
+		if f.Type == FaultPostgresLock {
+			if s.App.Data == nil || s.App.Data.Postgres == nil || s.App.Compose == nil || f.Target != s.App.Data.Postgres.Service || len(s.Faults) != 1 || len(f.Params) != 1 || !idRe.MatchString(f.Params["table"]) {
+				add(p, "one declared PostgreSQL table lock required")
+			}
+			if s.App.Data != nil && s.App.Data.Acknowledged != nil {
+				add(p, "initial lock adapter refuses acknowledged-write combinations")
+			}
+			if s.Limits.Agent.Duration <= 0 || s.Limits.Grade.Duration <= 0 || s.Limits.Agent.Duration > 90*time.Second || s.Limits.Grade.Duration > 30*time.Second {
+				add(p, "lock adapter requires agent at most90s and grade at most30s")
+			}
+		}
 		if f.Type == FaultSQLiteTableLoss {
 			if len(f.Params) != 0 {
 				add(p+".params", "sqlite_table_loss accepts no caller SQL/table/path parameters")
@@ -618,7 +630,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "replay_acknowledged_work" || tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_metrics" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "postgres_lock_status" || tool == "release_postgres_lock" || tool == "replay_acknowledged_work" || tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_metrics" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
