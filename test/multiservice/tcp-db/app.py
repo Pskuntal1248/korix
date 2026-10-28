@@ -10,8 +10,23 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(2)
         try:
-            request = self.rfile.readline(257)
+            request = self.rfile.readline(32769)
+            if len(request)>32768 or not request.endswith(b"\n"):
+                return
             if request != b'{"operation":"records"}\n':
+                message=json.loads(request)
+                if os.environ.get("ACK_WRITES")!="enabled" or set(message)!={"operation","record"} or message["operation"]!="create":
+                    return
+                record=message["record"]
+                if set(record)!={"table","row"} or record["table"]!="records" or not isinstance(record["row"],list) or len(record["row"])!=2 or type(record["row"][0]) is not int or type(record["row"][1]) is not str:
+                    return
+                # Commit before acknowledgment. A repeated identity is refused,
+                # never overwritten or silently treated as a second success.
+                if os.environ.get("TEST_FALSE_ACK")!="enabled":
+                    with sqlite3.connect(DATABASE,timeout=2) as c:
+                        c.execute("INSERT INTO records(id,value) VALUES(?,?)",record["row"])
+                        c.commit()
+                self.wfile.write(json.dumps({"accepted":True,"record":record}).encode()+b"\n")
                 return
             mode = os.environ.get("RECORDS_MODE", "ok")
             config_path = os.environ.get("CONFIG_FILE")
