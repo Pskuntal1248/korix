@@ -218,3 +218,36 @@ and scoped restart through the shared runner; unrelated API health is preserved.
 Parser, selected observer exec, actual TCP listener/closed-port, cancellation,
 unknown observer and HTTP-only primary refusal are covered. Fake Docker remains
 in that joined test. No new real-Docker native-protocol evidence is claimed.
+
+
+## Joined native-port own-app path
+
+`test/multiservice/native-port-scenario.yaml` is a second explicitly authored
+synthetic application path: an HTTP API uses configured DB_HOST/DB_PORT to query
+a separate SQLite-backed line-JSON TCP service. The dependency has no HTTP
+health wrapper. It handles only a bounded read-only records operation; this is
+NOT a Redis/Postgres/MySQL or arbitrary SQL adapter. Declarative seed setup and
+the independent read-only volume oracle remain controller-owned.
+
+The custom fault changes only the dependency's approved RECORDS_MODE config.
+TCP readiness and API /health remain successful while /records fails. A native
+Python graph uses service_status, scoped set_service_env and API operation
+checks. An unchanged or wrong repair cannot pass on TCP/liveness alone. The
+incident-library dependency-config recipe retains its HTTP-tool requirements;
+this path uses the ordinary explicit custom-fault contract, not a silent recipe
+version change. Both share the same runner and verification stages.
+
+Local regression executes these actual Python API/TCP-service processes, actual
+SQLite seed/direct-oracle code and the native Python agent with a scripted local
+provider. Only the Docker/network/image/volume selection is simulated. Fresh
+success repeats, no repair, still-broken repair, changed original, allowed new
+identity and missing original are checked. Hidden exact HTTP checks are
+explicitly narrowed to a projection in the last two policy tests; the direct
+DB oracle independently catches the missing original. Processes bind loopback
+and are stopped after testing. This is stronger application integration, NOT
+new real-Docker, public deployment or live-model evidence.
+
+The optional Docker gate includes TestLiveNativePortSQLiteRecoveryCLI, requiring
+two fresh deployments, native tool cycles, pre-agent and final direct data
+verdicts, topology evidence, image identities and cleanup. It has compiled here
+but remains unexecuted here. No generic own-app auto-import claim follows.
