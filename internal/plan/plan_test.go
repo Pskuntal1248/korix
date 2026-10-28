@@ -88,3 +88,21 @@ func TestPlanShowsEffectiveFilesystemPolicy(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestExplicitRestartBeforeTeardownAndAckBeforeFault(t *testing.T) {
+	s, e := scenario.Load("../../test/multiservice/json-incident-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := Build(s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	positions := map[string]int{}
+	for i, step := range p.Steps {
+		positions[step.Phase] = i
+	}
+	if positions["acknowledged-work"] >= positions[PhaseInject] || positions["restart-probe"] >= positions[PhaseTeardown] || positions[PhaseGrade] >= positions["restart-probe"] {
+		t.Fatal(phases(p))
+	}
+}
