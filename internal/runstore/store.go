@@ -309,3 +309,16 @@ func (s *Store) Close() error {
 	}
 	return ce
 }
+
+// Snapshot reads one record and its complete ordered events under one lock.
+// It is a point-in-time view, not a claim that an active run has finished.
+func (s *Store) Snapshot(id string) (Record, []Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, e := s.get(id)
+	if e != nil {
+		return r, nil, e
+	}
+	rows, e := s.events(id)
+	return r, rows, e
+}
