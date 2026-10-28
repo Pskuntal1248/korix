@@ -1,0 +1,66 @@
+# Explicit source to prepared single-app build
+
+A trusted local owner no longer has to write an app Dockerfile for the bounded
+single-app route. The backend can generate one from explicit choices, copy only
+selected source files into a private snapshot, and register that snapshot through
+the same own-app onboarding/run/history flow. This is not arbitrary-repo inference
+or a hosted hostile-build sandbox.
+
+`POST /v1/source-plan` accepts `project_id` and a `source` spec. The project ID
+must be operator-allowlisted. The spec contains:
+
+```json
+{
+  "base_image": "python:3.12-slim",
+  "files": ["requirements.txt", "server.py"],
+  "install": [["python", "-m", "pip", "install", "-r", "requirements.txt"]],
+  "command": ["python", "server.py"],
+  "port": 8080,
+  "agent_context": "agent",
+  "agent_files": ["agent/Dockerfile", "agent/agent.py"]
+}
+```
+
+These are examples, not defaults or a recommendation to run unreviewed installs.
+The owner selects the base image, install/start argv, port and file list; nothing
+is guessed from language manifests. Preparation executes no build, source,
+package manager or agent. It returns the exact generated Dockerfile, selected
+file sizes/hashes, limitations and a content-derived digest for review.
+
+After review, send `POST /v1/onboarding` with the same `source`, the exact digest
+as `confirm_source_digest`, and the structured `profile`. Its single build must
+select `context: app`, the matching port, and the agent build `context: agent`.
+The other normal fields are still required: pinned incident/symptom, explicit
+readiness, agent/tool grants, real business and unrelated preservation checks,
+and limits. The source route is single-app only, without graph config/data
+volumes. API models remain blocked.
+
+Registration rechecks the digest and copies only selected regular files into
+separate private app/agent contexts. There is no implicit COPY of the repository.
+App COPY instructions name exact files, and the generated Dockerfile uses JSON
+argv for explicit install/start commands. Standard secret/output names, path
+traversal, wildcards, symlinks and files over the bounds are rejected before copy.
+Bounds:256 total files,8MiB per file,32MiB total,8install argv sequences.
+Filename filters are not credential detection: an owner can put a secret in any
+ordinary source file. Select only reviewed non-secret inputs. Package/install
+scripts and base images are executable code under the existing trusted-local
+build boundary, not safely isolated hostile submissions.
+
+The registration retains the selected source digest and verifies the private
+snapshot before execution and reopening. Original source changes need a new
+plan/digest to register; they do not mutate an already prepared snapshot. This
+freezes selected bytes only. Mutable base image tags, package resolution,
+external build inputs and reproducible deployment remain unsolved. Snapshot
+creation uses private files but is not a power-loss transaction.
+
+The joined API test now goes from source-plan review/confirmation to source
+snapshot registration, shared runner, actual local HTTP fault/repair and reopened
+registration. With KORIX_NATIVE_PYTHON, an actual local Python scripted gateway
+agent performs repair. Missing confirmation and changed-source digest are
+rejected. Source/symlink/secret-name/argv tests also run. Docker builds/lifecycle
+are simulated, so this does not prove the generated example app deploys on real
+Docker or a model can diagnose it.
+
+SREGym's explicit application metadata/deploy/workload split remains the reference
+for the surrounding lifecycle. This preparation/confirmation/snapshot product
+flow is Korix's own implementation, not copied upstream deployment code.
