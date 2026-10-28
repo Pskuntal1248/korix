@@ -23,19 +23,26 @@ import (
 
 // Real Docker + real native Python graph + local scripted provider. No external
 // model, user key or paid requests. Must not be called a model-quality test.
-func TestLiveNativeIncidentCLI(t *testing.T)     { liveNative(t, false, false, false, false, false) }
-func TestLiveNativeMultiServiceCLI(t *testing.T) { liveNative(t, true, false, false, false, false) }
-func TestLiveNativeExplicitSeedCLI(t *testing.T) { liveNative(t, true, true, false, false, false) }
+func TestLiveNativeIncidentCLI(t *testing.T) { liveNative(t, false, false, false, false, false, false) }
+func TestLiveNativeMultiServiceCLI(t *testing.T) {
+	liveNative(t, true, false, false, false, false, false)
+}
+func TestLiveNativeExplicitSeedCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, false)
+}
 func TestLiveNativeProcessDataPreservationCLI(t *testing.T) {
-	liveNative(t, true, true, true, false, false)
+	liveNative(t, true, true, true, false, false, false)
 }
 func TestLiveNativeDependencyDataRecoveryCLI(t *testing.T) {
-	liveNative(t, true, true, false, true, false)
+	liveNative(t, true, true, false, true, false, false)
 }
 func TestLiveNativeDependencyConfigRecoveryCLI(t *testing.T) {
-	liveNative(t, true, true, false, false, true)
+	liveNative(t, true, true, false, false, true, false)
 }
-func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, config bool) {
+func TestLiveNativePortSQLiteRecoveryCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true)
+}
+func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, config, nativePort bool) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
 	}
@@ -61,7 +68,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		if dependency {
 			wantTools = 4
 		}
-		if config {
+		if config || nativePort {
 			wantTools = 5
 		}
 		if len(req.Tools) != wantTools {
@@ -76,6 +83,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		}
 		if config {
 			names = []string{"http_get", "service_http_get", "set_service_env", "service_http_get", "submit"}
+		}
+		if nativePort {
+			names = []string{"http_get", "service_status", "set_service_env", "http_get", "submit"}
 		}
 		if hits >= len(names) {
 			t.Error("unexpected call")
@@ -99,7 +109,10 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		if config && (hits == 1 || hits == 3) {
 			args = `{"service":"db","path":"/records"}`
 		}
-		if config && hits == 2 {
+		if nativePort && hits == 1 {
+			args = `{"service":"db"}`
+		}
+		if (config || nativePort) && hits == 2 {
 			args = `{"service":"db","key":"RECORDS_MODE","value":"ok"}`
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: string(rune('a' + hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
@@ -135,6 +148,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if config {
 		fixture = "test/multiservice/dependency-config-scenario.yaml"
+	}
+	if nativePort {
+		fixture = "test/multiservice/native-port-scenario.yaml"
 	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
@@ -194,7 +210,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	if explicitSeed && (res.DataVerification == nil || !res.DataVerification.Verified || !res.DataVerification.Passed || res.DataVerification.TablesChecked != 1) {
 		t.Fatalf("direct database oracle evidence missing: %s", raw)
 	}
-	if config && (res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.FaultRuntimeInvariants == nil || !res.FaultRuntimeInvariants.Passed) {
+	if (config || nativePort) && (res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.FaultRuntimeInvariants == nil || !res.FaultRuntimeInvariants.Passed) {
 		t.Fatal("pre-agent evidence absent", string(raw))
 	}
 	if hits != 5 {
@@ -210,6 +226,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if config {
 		expectedTools = []string{"http_get", "service_http_get", "set_service_env", "submit"}
+	}
+	if nativePort {
+		expectedTools = []string{"http_get", "service_status", "set_service_env", "submit"}
 	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(string(audit), tool) {
