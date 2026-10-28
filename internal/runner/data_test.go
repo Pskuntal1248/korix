@@ -15,10 +15,10 @@ type directDataFake struct {
 
 func (f *directDataFake) VerifySeededData(context.Context) (*dataseed.Verification, error) {
 	f.calls++
-	if f.calls > 1 && f.unavailable {
+	if f.calls > 2 && f.unavailable {
 		return nil, errors.New("unavailable")
 	}
-	return &dataseed.Verification{Verified: true, Passed: !(f.calls > 1 && f.changed), TablesChecked: 1}, nil
+	return &dataseed.Verification{Verified: true, Passed: !(f.calls > 2 && f.changed), TablesChecked: 1}, nil
 }
 func TestHealthyHTTPDoesNotMaskChangedDatabase(t *testing.T) {
 	for _, mode := range []string{"intact", "changed", "unavailable"} {
