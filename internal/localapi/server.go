@@ -24,7 +24,7 @@ type Route struct {
 	Implemented bool   `json:"implemented"`
 }
 
-var Routes = []Route{{"POST", "/v1/source-plan", true}, {"GET", "/v1/onboarding/schema", true}, {"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}}
+var Routes = []Route{{"POST", "/v1/source-plan", true}, {"GET", "/v1/onboarding/schema", true}, {"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}, {"GET", "/v1/runs/{id}/export", true}}
 
 type StartRequest struct {
 	ExperimentID string `json:"experiment_id"`
@@ -226,6 +226,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				write(w, 202, map[string]string{"run_id": id, "state": "cancelling"})
+				return
+			}
+		case "export":
+			if r.Method == "GET" {
+				record, events, e := s.Service.Store.Snapshot(id)
+				if e != nil {
+					fail(w, 409, "export_unavailable", "record or complete ordered event history unavailable")
+					return
+				}
+				w.Header().Set("Content-Disposition", "attachment; filename=korix-history.json")
+				write(w, 200, exportHistory(record, events))
 				return
 			}
 		case "result":
