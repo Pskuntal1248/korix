@@ -155,8 +155,8 @@ func prepareVersion(root string, c Config, seed dataseed.Plan, version string) (
 	if e = dataseed.ValidateVerificationPolicy("preserve-original", p.Combined); e != nil {
 		return p, e
 	}
-	if c.Timing == "after-repair" && len(p.Combined.Fixture.Tables) != 1 {
-		return p, errors.New("fresh read initially requires one declared table")
+	if c.Timing == "after-repair" && len(p.Prepared.Fixture.Tables) != 1 {
+		return p, errors.New("fresh read requires one declared write table")
 	}
 	p.Rows = p.Prepared.Rows
 	p.SHA256 = p.Prepared.SHA256
