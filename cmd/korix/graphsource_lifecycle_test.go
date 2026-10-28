@@ -15,6 +15,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/localapi"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"go.yaml.in/yaml/v3"
 	"io"
@@ -32,9 +33,14 @@ import (
 // Production authenticated onboarding/run/result/export/reopen with the production
 // graph/source backends and actual app/TCP/SQLite/Python protocol processes.
 // Docker replies and agent choices are simulated. No model calls or Docker proof.
-func TestGraphSourceAPIProductionLifecycle(t *testing.T)           { graphSourceAPILifecycle(t, false) }
-func TestNodeSQLiteGraphSourceAPIProductionLifecycle(t *testing.T) { graphSourceAPILifecycle(t, true) }
-func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
+func TestGraphSourceAPIProductionLifecycle(t *testing.T) { graphSourceAPILifecycle(t, false, false) }
+func TestNodeSQLiteGraphSourceAPIProductionLifecycle(t *testing.T) {
+	graphSourceAPILifecycle(t, true, false)
+}
+func TestConfirmedProjectGraphSourceAPIProductionLifecycle(t *testing.T) {
+	graphSourceAPILifecycle(t, true, true)
+}
+func graphSourceAPILifecycle(t *testing.T, nodeDB, snapshot bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -360,13 +366,61 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
 				api.ServeHTTP(w, req)
 				return w
 			}
-			w := request("POST", "/v1/onboarding", localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(profile)})
+			input := localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(profile)}
+			originalRoot := root
+			var projectPlan sourceprep.ProjectPlan
+			if snapshot {
+				files := []string{}
+				filepath.WalkDir(root, func(path string, d os.DirEntry, e error) error {
+					if e != nil {
+						return e
+					}
+					if !d.IsDir() {
+						rel, _ := filepath.Rel(root, path)
+						files = append(files, filepath.ToSlash(rel))
+					}
+					return nil
+				})
+				// Operator policy stays outside copied project, read through its original path.
+				selected := []string{}
+				for _, p := range files {
+					if p != "test/multiservice/runtime-policy.json" {
+						selected = append(selected, p)
+					}
+				}
+				spec := &sourceprep.ProjectSpec{Files: selected}
+				planResponse := request("POST", "/v1/project-plan", map[string]any{"project_id": project.ID, "project_snapshot": spec})
+				if planResponse.Code != 200 || json.Unmarshal(planResponse.Body.Bytes(), &projectPlan) != nil {
+					t.Fatal(planResponse.Code, planResponse.Body.String())
+				}
+				input.ProjectSnapshot = spec
+				if denied := request("POST", "/v1/onboarding", input); denied.Code != 422 {
+					t.Fatal("unconfirmed project accepted", denied.Code)
+				}
+				input.ConfirmProject = projectPlan.Digest
+				originalFile, _ := os.ReadFile(filepath.Join(root, sourcePath))
+				os.WriteFile(filepath.Join(root, sourcePath), []byte("stale before registration"), 0600)
+				if denied := request("POST", "/v1/onboarding", input); denied.Code != 422 {
+					t.Fatal("changed confirmed input accepted", denied.Code)
+				}
+				os.WriteFile(filepath.Join(root, sourcePath), originalFile, 0600)
+			}
+			w := request("POST", "/v1/onboarding", input)
 			if w.Code != 201 {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			var reg localapi.Registration
 			if e = json.Unmarshal(w.Body.Bytes(), &reg); e != nil {
 				t.Fatal(e)
+			}
+			if snapshot {
+				root = filepath.Join(history, ".onboarding", ".projects", projectPlan.Digest)
+				if e = sourceprep.VerifyProject(root, projectPlan); e != nil {
+					t.Fatal(e)
+				}
+				// Original source/replacement changes cannot alter already confirmed snapshot.
+				os.WriteFile(filepath.Join(originalRoot, sourcePath), []byte("changed original source"), 0600)
+				os.WriteFile(filepath.Join(originalRoot, "broken.py"), []byte("changed original fixture"), 0600)
 			}
 			oldStart, oldExec := agentStart, agentExec
 			defer func() { agentStart = oldStart; agentExec = oldExec }()
@@ -583,6 +637,23 @@ for q in json.loads(sys.argv[1]):
 			}
 			if snapshots != 1 || deploys != want {
 				t.Fatalf("missing durable source events %+v", events)
+			}
+			if snapshot {
+				os.WriteFile(filepath.Join(root, "test/multiservice/node-sqlite/unselected.js"), []byte("unselected input"), 0600)
+				stale := &localapi.Server{Execute: map[string]execution.Execute{}}
+				if e = configureOnboarding(stale, []serverProject{project}, history); e != nil || stale.Execute[reg.Experiment.ID] != nil {
+					t.Fatal("extra graph input restored", e)
+				}
+				if _, e = api.Execute[reg.Experiment.ID](context.Background(), "run-stale-snapshot", t.TempDir(), func(string, any) error { return nil }); e == nil {
+					t.Fatal("stale graph closure executed")
+				}
+				os.Remove(filepath.Join(root, "test/multiservice/node-sqlite/unselected.js"))
+				os.WriteFile(project.Policy, []byte("changed operator policy"), 0600)
+				policyStale := &localapi.Server{Execute: map[string]execution.Execute{}}
+				if e = configureOnboarding(policyStale, []serverProject{project}, history); e != nil || policyStale.Execute[reg.Experiment.ID] != nil {
+					t.Fatal("changed operator policy restored snapshot", e)
+				}
+
 			}
 
 		})
