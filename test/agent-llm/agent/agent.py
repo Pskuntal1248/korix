@@ -104,12 +104,18 @@ def set_service_config(service: str, key: str, value: str) -> str:
 
 
 @tool
+def restore_sqlite_backup(service: str) -> str:
+    """Restore only the declared verified run-owned SQLite archive after table loss."""
+    return call("restore_sqlite_backup", {"service": service})
+
+
+@tool
 def submit_diagnosis(component: str, cause: str) -> str:
     """Record exact root-cause component/cause labels; does not end repair."""
     return call("submit_diagnosis", {"component": component, "cause": cause})
 
 
-TOOLS = [submit_diagnosis, set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
+TOOLS = [restore_sqlite_backup, submit_diagnosis, set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
