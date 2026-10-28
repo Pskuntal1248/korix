@@ -253,10 +253,13 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		return "", nil
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "wrong-repair", "no-rebuild", "corrupt-data", "other-runtime-drift", "evidence-failure"} {
+	for repeat, mode := range []string{"repair", "wrong-repair", "no-rebuild", "corrupt-data", "other-runtime-drift", "evidence-failure", "stable", "stability-data", "stability-runtime", "stability-readiness"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
+		}
+		if mode == "stable" || strings.HasPrefix(mode, "stability-") {
+			s.Stability = &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}
 		}
 		otherRuntimeDrift = false
 		candidateScript = ""
@@ -359,14 +362,37 @@ func TestNativeSourceRepairGraphWithFakeDocker(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		l.Observe(func(r ledger.Record) error {
+			if r.Phase == "repair-stability-sample" && r.Sample == 1 {
+				switch mode {
+				case "stability-data":
+					out, e := exec.CommandContext(context.Background(), python, "-c", `import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute("UPDATE records SET value='late-change' WHERE id=1");c.commit();c.close()`, database).CombinedOutput()
+					if e != nil {
+						return fmt.Errorf("late synthetic data mutation %s %w", out, e)
+					}
+				case "stability-runtime":
+					otherRuntimeDrift = true
+				case "stability-readiness":
+					stopDB()
+				}
+			}
+			return nil
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		res, e := runner.Run(ctx, s, b, agent, l)
 		cancel()
 		l.Close()
 		provider.Close()
-		if mode == "repair" {
+		if mode == "repair" || mode == "stable" {
 			if e != nil || !res.Passed || !res.Scored || res.DataVerification == nil || !res.DataVerification.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed || res.SourceRepair == nil || res.SourceRepair.Deployments != 2 {
 				t.Fatalf("repeat%d %+v %v", repeat, res, e)
+			}
+			if mode == "stable" && (res.Stability == nil || !res.Stability.Verified || !res.Stability.Passed || res.Stability.Samples != 2) {
+				t.Fatal(res.Stability)
+			}
+		} else if strings.HasPrefix(mode, "stability-") {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "repair_not_stable" || res.Stability == nil || !res.Stability.Verified || res.Stability.Passed || res.Stability.Samples != 2 || res.RestartProbe == nil || !res.RestartProbe.Passed {
+				t.Fatalf("late regression accepted %+v %v", res, e)
 			}
 		} else if mode == "evidence-failure" {
 			if e == nil || res.Passed || res.SourceRepair == nil || !res.SourceRepair.EvidenceFailed {
