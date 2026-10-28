@@ -30,14 +30,15 @@ type Plan struct {
 
 // Phase names, shared with the ledger and runner.
 const (
-	PhaseSetup    = "setup"
-	PhaseBaseline = "baseline"
-	PhaseInject   = "inject"
-	PhaseManifest = "manifest"
-	PhaseAgent    = "agent"
-	PhaseObserve  = "observe"
-	PhaseGrade    = "grade"
-	PhaseTeardown = "teardown"
+	PhaseSetup             = "setup"
+	PhaseBaseline          = "baseline"
+	PhaseInject            = "inject"
+	PhaseManifest          = "manifest"
+	PhaseFaultPreservation = "fault-preservation"
+	PhaseAgent             = "agent"
+	PhaseObserve           = "observe"
+	PhaseGrade             = "grade"
+	PhaseTeardown          = "teardown"
 )
 
 // Build validates and plans. It returns the validation error if the scenario
@@ -85,6 +86,7 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		add(PhaseManifest, action, ManifestLimit(s))
 	}
 
+	add(PhaseFaultPreservation, "independently verify declared seeded-data preservation and selected runtime invariants before agent or observation; changed or unavailable evidence is unscored", s.Limits.Grade.Duration)
 	switch s.Mode {
 	case scenario.ModeResilience:
 		p.Runs = 0
