@@ -323,7 +323,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// Refuse attribution to repair when already broken before agent handoff.
 	// These controller-only oracles do not require HTTP service recovery.
 	if e := phase(ctx, l, plan.PhaseFaultPreservation, s.Limits.Grade.Duration, func(c context.Context) error {
-		data, e := verifySeededData(c, b)
+		data, e := verifyFaultSeededData(c, b)
 		if e != nil {
 			return failure.New(failure.Environment, "fault_data_unverifiable", e)
 		}
