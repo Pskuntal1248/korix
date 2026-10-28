@@ -333,6 +333,7 @@ func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
 				}
 			}
 			if lock {
+				s.Stability = &scenario.Stability{Samples: 5, Interval: scenario.Duration{Duration: 2 * time.Second}}
 				seed, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-seed.json"))
 				var f map[string]any
 				json.Unmarshal(seed, &f)
@@ -350,7 +351,7 @@ func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
 				s.Limits.Agent.Duration = 90 * time.Second
 				s.Limits.Grade.Duration = 30 * time.Second
 			}
-			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "postgres-owned", "compose": s.App.Compose.File, "primary": "api", "source": cfg, "incident": incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "postgres-owned", "compose": s.App.Compose.File, "primary": "api", "source": cfg, "incident": incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits, "stability": s.Stability})
 			if e != nil {
 				t.Fatal(e)
 			}
