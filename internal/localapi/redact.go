@@ -149,6 +149,19 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 		}
 	}
 
+	if b := source["during_workload"]; len(b) > 0 && string(b) != "null" {
+		var v struct {
+			Verified        bool `json:"verified"`
+			Samples         int  `json:"samples"`
+			Requests        int  `json:"requests"`
+			Failed          int  `json:"failed"`
+			BudgetExhausted bool `json:"budget_exhausted"`
+			Stopped         bool `json:"stopped"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.Samples >= 0 && v.Samples <= 120 && v.Requests >= 0 && v.Requests <= 480 && v.Failed >= 0 && v.Failed <= v.Requests {
+			out["during_workload"], _ = json.Marshal(v)
+		}
+	}
 	out["detail_redacted"] = json.RawMessage("true")
 	b, _ := json.Marshal(out)
 	return b
@@ -160,11 +173,11 @@ func safeRecord(r runstore.Record) runstore.Record {
 	return r
 }
 func safeEvent(e runstore.Event) runstore.Event {
-	if e.Type == "phase.started" || e.Type == "phase.ended" {
+	if e.Type == "phase.started" || e.Type == "phase.ended" || e.Type == "phase.sample" {
 		var p map[string]json.RawMessage
 		if json.Unmarshal(e.Payload, &p) == nil {
 			out := map[string]json.RawMessage{}
-			for _, k := range []string{"phase", "event", "wall", "mono_ms", "status", "class", "reason", "seconds"} {
+			for _, k := range []string{"phase", "event", "wall", "mono_ms", "status", "class", "reason", "seconds", "sample", "requests", "failed"} {
 				if p[k] != nil {
 					out[k] = p[k]
 				}
