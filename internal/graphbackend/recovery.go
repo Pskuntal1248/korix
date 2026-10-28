@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -82,16 +84,26 @@ func (b *Backend) injectTableLoss(c context.Context, f scenario.Fault) (runner.I
 	if e = b.stopForRecovery(c, f.Target); e != nil {
 		return v, e
 	}
-	hash, e := b.recoveryOperation(c, "snapshot")
-	if e != nil {
-		return v, e
-	}
-	b.recoveryHash = hash
-	if b.RecoverySink == nil {
-		return v, errors.New("archive evidence sink unavailable")
-	}
-	if e = b.RecoverySink(sqliterecovery.Event{State: "snapshot_verified", ArchiveSHA256: hash}); e != nil {
-		return v, errors.New("archive evidence persistence failed before data-loss")
+	hash := b.recoveryHash
+	if p.Config.Snapshot == "before-acknowledged" {
+		if hash == "" {
+			return v, errors.New("pre-work archive missing")
+		}
+		if _, e = b.recoveryOperation(c, "verify"); e != nil {
+			return v, e
+		}
+	} else {
+		hash, e = b.recoveryOperation(c, "snapshot")
+		if e != nil {
+			return v, e
+		}
+		b.recoveryHash = hash
+		if b.RecoverySink == nil {
+			return v, errors.New("archive evidence sink unavailable")
+		}
+		if e = b.RecoverySink(sqliterecovery.Event{State: "snapshot_verified", ArchiveSHA256: hash}); e != nil {
+			return v, errors.New("archive evidence persistence failed before data-loss")
+		}
 	}
 	// Snapshot contains the current accepted application rows, not just seed.
 	if _, e = b.recoveryOperation(c, "drop"); e != nil {
@@ -127,12 +139,106 @@ func (b *Backend) RestoreSQLiteBackup(c context.Context, id string) (string, err
 	if _, e := b.RestartService(c, id); e != nil {
 		return "", e
 	}
-	v, e := b.VerifySeededData(c)
+	b.recoveryRestored = true
+	var v *dataseed.Verification
+	var e error
+	if b.recoveryPlan.Config.Snapshot == "before-acknowledged" {
+		v, e = b.verifyRecoveryBase(c)
+	} else {
+		v, e = b.VerifySeededData(c)
+	}
 	if e != nil || v == nil || !v.Passed {
 		return "", fmt.Errorf("restored data verification failed")
 	}
-	if e = b.RecoverySink(sqliterecovery.Event{State: "restore_verified", ArchiveSHA256: b.recoveryHash}); e != nil {
+	if e = b.RecoverySink(sqliterecovery.Event{State: func() string {
+		if b.recoveryPlan.Config.Snapshot == "before-acknowledged" {
+			return "restore_snapshot_verified"
+		}
+		return "restore_verified"
+	}(), ArchiveSHA256: b.recoveryHash}); e != nil {
 		return "", errors.New("restore evidence persistence failed")
+	}
+	if b.recoveryPlan.Config.Snapshot == "before-acknowledged" {
+		return "retained pre-work archive restored; acknowledged tail still requires explicit replay; strict final oracle not yet satisfied", nil
 	}
 	return "declared archive restored; independent data readback passed; final functional and restart grading remain separate", nil
 }
+
+// PrepareRecoverySnapshot is controller-only and called once before accepted
+// work. It never replaces an existing archive or resumes uncertain effects.
+func (b *Backend) PrepareRecoverySnapshot(c context.Context) error {
+	p := b.recoveryPlan
+	if p == nil || p.Config.Snapshot != "before-acknowledged" || b.recoveryHash != "" || b.ackStarted {
+		return errors.New("pre-work snapshot unavailable or repeated")
+	}
+	v, e := b.VerifySeededData(c)
+	if e != nil || v == nil || !v.Passed {
+		return errors.New("snapshot original data not verified")
+	}
+	if e = b.stopForRecovery(c, p.Config.Service); e != nil {
+		return e
+	}
+	hash, e := b.recoveryOperation(c, "snapshot")
+	if e != nil {
+		return e
+	}
+	b.recoveryHash = hash
+	if b.RecoverySink == nil {
+		return errors.New("archive evidence sink unavailable")
+	}
+	if e = b.RecoverySink(sqliterecovery.Event{State: "snapshot_verified", ArchiveSHA256: hash}); e != nil {
+		return e
+	}
+	_, e = b.RestartService(c, p.Config.Service)
+	return e
+}
+func (b *Backend) verifyRecoveryBase(c context.Context) (*dataseed.Verification, error) {
+	if b.recoveryPlan == nil || b.dataPlan == nil {
+		return nil, errors.New("base recovery unavailable")
+	}
+	// Use independent snapshot-era fixture, never the agent's report.
+	original := b.dataPlan.Prepared
+	b.dataPlan.Prepared = b.recoveryPlan.Data.Prepared
+	defer func() { b.dataPlan.Prepared = original }()
+	return b.VerifySeededData(c)
+}
+func (b *Backend) ReplayAcknowledgedWork(c context.Context, id string) (string, error) {
+	if !b.replayGrant || b.replayUsed || b.recoveryPlan == nil || b.recoveryPlan.Config.Snapshot != "before-acknowledged" || id != b.recoveryPlan.Config.Service || !b.recoveryRestored || b.ackPlan == nil || b.AckReport == nil || !b.AckReport.Passed || b.ReplaySink == nil {
+		return "", errors.New("no confirmed one-attempt acknowledged recovery tail")
+	}
+	if e := ackwork.ValidateReceipts(*b.ackPlan, *b.AckReport); e != nil {
+		return "", e
+	}
+	v, e := b.verifyRecoveryBase(c)
+	if e != nil || v == nil || !v.Passed {
+		return "", errors.New("base snapshot not verified before replay")
+	}
+	// Require every acknowledged identity absent, not merely full-oracle failure.
+	if _, e = b.replayAbsence(c); e != nil {
+		return "", e
+	}
+	b.replayUsed = true
+	report, e := ackwork.Execute(c, *b.ackPlan, func() string {
+		env := b.CheckEnv()
+		if env == nil {
+			return ""
+		}
+		return env.BaseURL
+	}, b.ReplaySink)
+	if e != nil || report.Acknowledged != b.AckReport.Acknowledged {
+		b.recoveryEvidenceError = errors.New("replay uncertain or incomplete; no retry")
+		return "", b.recoveryEvidenceError
+	}
+	v, e = b.VerifySeededData(c)
+	if e != nil || v == nil || !v.Passed {
+		b.recoveryEvidenceError = errors.New("replayed backing rows absent or changed")
+		return "", b.recoveryEvidenceError
+	}
+	if e = b.RecoverySink(sqliterecovery.Event{State: "replay_verified", ArchiveSHA256: b.recoveryHash}); e != nil {
+		b.recoveryEvidenceError = errors.New("replay evidence unavailable")
+		return "", b.recoveryEvidenceError
+	}
+	return "previously acknowledged synthetic tail replayed once; backing rows verified; final functional/restart checks remain independent", nil
+}
+
+func (b *Backend) EvidenceError() error { return b.recoveryEvidenceError }
