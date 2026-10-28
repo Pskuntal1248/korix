@@ -9,6 +9,18 @@ import (
 )
 
 func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification, error) {
+	return b.verifyData(ctx, "")
+}
+func (b *Backend) VerifyFaultSeededData(ctx context.Context) (*dataseed.Verification, error) {
+	if b.recoveryLost && b.recoveryPlan != nil {
+		if _, e := b.recoveryOperation(ctx, "missing"); e != nil {
+			return nil, e
+		}
+		return b.verifyData(ctx, b.recoveryPlan.Config.Table)
+	}
+	return b.VerifySeededData(ctx)
+}
+func (b *Backend) verifyData(ctx context.Context, absent string) (*dataseed.Verification, error) {
 	if b.dataPlan == nil {
 		return nil, nil
 	}
@@ -25,7 +37,7 @@ func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification,
 	if json.Unmarshal([]byte(out), &vols) != nil || len(vols) != 1 || vols[0].Name != t.Volume || vols[0].Labels[dockercli.LabelRun] != b.RunID || vols[0].Labels[dockercli.LabelManaged] != "true" {
 		return nil, errors.New("verification volume ownership mismatch")
 	}
-	v, e := dataseed.VerifyPolicy(ctx, t, p.Prepared, p.Config.VerificationPolicy, func(c context.Context, argv ...string) (string, error) {
+	executor := func(c context.Context, argv ...string) (string, error) {
 		name := "korix-data-check-" + b.RunID
 		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "data-oracle"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: t.Volume, Target: t.Mount, ReadOnly: true, NoCopy: true}}, Command: argv})
 		if e != nil {
@@ -43,6 +55,12 @@ func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification,
 			return "", errors.New("direct database helper execution/identity/cleanup unavailable")
 		}
 		return result, nil
-	})
+	}
+	var v dataseed.Verification
+	if absent != "" {
+		v, e = dataseed.VerifyAbsentTable(ctx, t, p.Prepared, p.Config.VerificationPolicy, absent, executor)
+	} else {
+		v, e = dataseed.VerifyPolicy(ctx, t, p.Prepared, p.Config.VerificationPolicy, executor)
+	}
 	return &v, e
 }
