@@ -84,4 +84,21 @@ class ServiceLogsGraphTests(unittest.TestCase):
         self.assertEqual(seen[1],("service_logs",{"service":"db"}))
         self.assertEqual([x[0] for x in seen],["llm","service_logs","llm","submit"])
 
+class ServiceConfigGraphTests(unittest.TestCase):
+    def test_native_dependency_config_repair(self):
+        seen=[]
+        def fake(name,args=None):
+            seen.append((name,args))
+            if name=="llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                if n: self.assertEqual(history[-1]["tool_call_id"],"cfg-call")
+                return json.dumps({"role":"assistant","tool_calls":[{"id":"done" if n else "cfg-call","type":"function","function":{"name":"submit" if n else "set_service_env","arguments":"{}" if n else json.dumps({"service":"db","key":"MODE","value":"fixed"})}}]})
+            return "recreated" if name=="set_service_env" else "submitted"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="restore dependent operation; writable db MODE")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual(seen[1],("set_service_env",{"service":"db","key":"MODE","value":"fixed"}))
+        self.assertEqual([x[0] for x in seen],["llm","set_service_env","llm","submit"])
+
 if __name__ == "__main__": unittest.main()
