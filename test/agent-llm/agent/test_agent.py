@@ -101,4 +101,23 @@ class ServiceConfigGraphTests(unittest.TestCase):
         self.assertEqual(seen[1],("set_service_env",{"service":"db","key":"MODE","value":"fixed"}))
         self.assertEqual([x[0] for x in seen],["llm","set_service_env","llm","submit"])
 
+class ServiceHTTPGraphTests(unittest.TestCase):
+    def test_native_dependency_http_observation_correlation(self):
+        seen=[]
+        def fake(name,args=None):
+            seen.append((name,args))
+            if name=="llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                if n:
+                    self.assertEqual(history[-1]["tool_call_id"],"dependency-http")
+                    self.assertIn("dependency unavailable",history[-1]["content"])
+                return json.dumps({"role":"assistant","tool_calls":[{"id":"done" if n else "dependency-http","type":"function","function":{"name":"submit" if n else "service_http_get","arguments":"{}" if n else json.dumps({"service":"db","path":"/operation"})}}]})
+            return "dependency unavailable" if name=="service_http_get" else "submitted"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="investigate permitted dependency db")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual(seen[1],("service_http_get",{"service":"db","path":"/operation"}))
+        self.assertEqual([x[0] for x in seen],["llm","service_http_get","llm","submit"])
+
 if __name__ == "__main__": unittest.main()
