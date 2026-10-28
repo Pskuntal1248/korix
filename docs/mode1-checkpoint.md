@@ -137,3 +137,9 @@ checks and pinned incident/agent inputs, rejects mixed/graph-only requirements
 and never invents build/start/business truth. Both native single-app CLI repair
 flows now consume its generated configuration and verify preservation/history.
 Docker/provider remain simulated; this does not close general code-only import.
+
+Recovery evidence audit closed a false-pass risk: scoped restore now has a
+one-attempt durable intent/verified receipt boundary. Physical restore with a
+missing receipt cannot be scored successful even if the agent submits; uncertain
+restore blocks replay and retry. Joined full-current/stale-backup native cases
+cover intent/helper/receipt failure with no new actual Docker/model evidence.
