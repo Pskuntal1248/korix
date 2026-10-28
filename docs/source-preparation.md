@@ -92,3 +92,8 @@ separate production-backend native test uses the generated snapshot/Dockerfile,
 checks all generated COPY inputs exist in candidate context and confirms fixture
 exclusion, runs actual Python app/LangGraph repair and restart regrade, with
 simulated Docker/provider replies. No real generated-image build is proven.
+
+The selected-source route is also exercised with an actual dependency-free Node
+HTTP app using `command: [node, server.js]` and selected immutable `records.json`.
+Its native repair and production API/history evidence remain simulated at the
+Docker/provider layer. See [explicit Node compatibility](node-source-compatibility.md).
