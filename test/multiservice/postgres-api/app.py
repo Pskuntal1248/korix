@@ -25,7 +25,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.environ.get('RECORDS_MODE','ok') != 'ok':
             self.send_error(503);return
         try:
-            body=subprocess.check_output([os.environ.get('TEST_PSQL','psql'),'-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h',os.environ.get('DB_HOST','db'),'-U','postgres','-d','postgres','-c',"SELECT COALESCE(json_agg(r),'[]'::json) FROM (SELECT json_build_array(id,value) r FROM records ORDER BY id) t;"],timeout=3)
+            body=subprocess.check_output([os.environ.get('TEST_PSQL','psql'),'-X','-qAt','-w','-v','ON_ERROR_STOP=1','-h',os.environ.get('DB_HOST','db'),'-U','postgres','-d','postgres','-c',"BEGIN READ ONLY; SET LOCAL lock_timeout='200ms'; SELECT COALESCE(json_agg(r),'[]'::json) FROM (SELECT json_build_array(id,value) r FROM records ORDER BY id) t; COMMIT;"],timeout=3)
             body=json.dumps(json.loads(body)).encode()
         except (subprocess.SubprocessError,ValueError,OSError):
             self.send_error(502);return
