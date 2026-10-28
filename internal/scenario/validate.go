@@ -39,7 +39,7 @@ var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 var knownFaults = map[FaultType]bool{
-	FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
+	FaultNetworkIsolation: true, FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
 	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
 }
 
@@ -124,7 +124,7 @@ var allowedTools = map[string]bool{
 	"shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -386,6 +386,9 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 				add(p+".params."+k, "is required for %s", f.Type)
 			}
 		}
+		if f.Type == FaultNetworkIsolation && len(f.Params) != 0 {
+			add(p+".params", "network_isolation accepts no network/host/directional parameters")
+		}
 		if f.Type == FaultProcessKill {
 			validateProcessKill(p, f, add)
 		}
@@ -491,7 +494,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
