@@ -13,7 +13,7 @@ import (
 )
 
 func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
-	for _, mode := range []string{"ok", "sink", "wrong-image", "runtime-change", "immutable-edit", "build-fails"} {
+	for _, mode := range []string{"ok", "sink", "wrong-image", "runtime-change", "immutable-edit", "build-fails", "fixture-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			os.Mkdir(filepath.Join(root, "app"), 0700)
@@ -79,6 +79,13 @@ func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
 			}
 			if _, e = b.WriteSource(context.Background(), "app.py", "bad"); e != nil {
 				t.Fatal(e)
+			}
+			if mode == "fixture-drift" {
+				b.PinSourceFault(strings.Repeat("a", 64))
+				if _, e := b.injectSource(context.Background(), scenario.Fault{ID: "fault", Type: scenario.FaultSourceOverlay, Target: "app", Params: map[string]string{"file": "app.py", "patch": "broken.py"}}); e == nil {
+					t.Fatal("drifted replacement accepted")
+				}
+				return
 			}
 			failed = true
 			if mode == "immutable-edit" {
