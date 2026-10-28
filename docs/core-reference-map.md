@@ -189,3 +189,13 @@ own explicitly service/key-scoped env repair through gateway/native/Python,
 using current confirmed recreation and retained image/run volume. This is not
 that feature flag/ConfigMap or checkout/payment workflow. File/source repair,
 full telemetry, broad adapters and transaction correctness remain open.
+
+## Direct seeded database preservation
+
+Gitea `database_recovery.py` grades database records independently of app health,
+then archive/git/journal state. Korix adds a separate controller read-only SQLite
+fixture oracle before injection and after repair so correct-looking HTTP cannot
+mask changed backing records. See [direct data oracle](direct-data-oracle.md).
+Exact seeded tables only: no new-work policy, journal, PostgreSQL/MySQL,
+replicas/archive/git or general transaction correctness. Unavailable storage is
+unscored; new real-Docker oracle execution remains unverified.
