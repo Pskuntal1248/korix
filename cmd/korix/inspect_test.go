@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,5 +52,20 @@ func TestInspectAckIntentsWithoutResultNeverInventsCompletion(t *testing.T) {
 	os.WriteFile(filepath.Join(d, "acknowledged-work.jsonl"), []byte("{torn"), 0600)
 	if code, _, _ := do("inspect-run", "--out", d); code != 3 {
 		t.Fatal("torn receipt claimed readable", code)
+	}
+}
+
+func TestInspectSourceBuildIntentIsReopenableButNotSuccess(t *testing.T) {
+	d := t.TempDir()
+	if e := appendSourceEvidence(filepath.Join(d, "source-repair.jsonl"), sourcerepair.Event{Stage: "repair_build_intent", Sequence: 2, SourceSHA256: "digest"}); e != nil {
+		t.Fatal(e)
+	}
+	code, view, se := do("inspect-run", "--out", d)
+	if code != 0 || !strings.Contains(view, "repair_build_intent") || !strings.Contains(view, "result.json") {
+		t.Fatal(code, view, se)
+	}
+	os.WriteFile(filepath.Join(d, "source-repair.jsonl"), []byte("{torn"), 0600)
+	if code, _, _ := do("inspect-run", "--out", d); code != 3 {
+		t.Fatal("torn source evidence accepted")
 	}
 }
