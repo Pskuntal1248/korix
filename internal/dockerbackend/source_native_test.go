@@ -43,7 +43,7 @@ MODE='ok'
 http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),H).serve_forever()
 `
 	broken := strings.Replace(good, "MODE='ok'", "MODE='broken'", 1)
-	for _, mode := range []string{"repair", "wrong-repair", "no-rebuild"} {
+	for _, mode := range []string{"repair", "wrong-repair", "no-rebuild", "restart-regression"} {
 		t.Run(mode, func(t *testing.T) {
 			project := t.TempDir()
 			os.Mkdir(filepath.Join(project, "app"), 0700)
@@ -71,8 +71,12 @@ checks:
  - {id: business, type: http, path: /business, bodyContains: business}
  - {id: unrelated, type: http, path: /unrelated}
 preserve: [unrelated]
+restart: [app]
 limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 `
+			if mode == "repair" {
+				yml += "workload: {duringRepair: true, maxDuringSamples: 6, samples: 2, interval: 1s, checks: [business]}\n"
+			}
 			pp := filepath.Join(project, "profile.yaml")
 			os.WriteFile(pp, []byte(yml), 0600)
 			compiler := exec.Command("go", "run", "./cmd/korix", "onboard", "--project", project, "--scenario", pp)
@@ -106,6 +110,31 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 				}
 			}
 			defer stop()
+
+			marker := filepath.Join(project, "boot-marker")
+			launch := func(image string) (string, error) {
+				ln, e := net.Listen("tcp", "127.0.0.1:0")
+				if e != nil {
+					return "", e
+				}
+				port = strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+				ln.Close()
+				proc = exec.Command(python, "-c", sources[image])
+				proc.Env = []string{"PATH=" + os.Getenv("PATH"), "PORT=" + port, "BOOT_MARKER=" + marker}
+				if e = proc.Start(); e != nil {
+					return "", e
+				}
+				deadline := time.Now().Add(2 * time.Second)
+				for time.Now().Before(deadline) {
+					conn, e := net.DialTimeout("tcp", "127.0.0.1:"+port, 20*time.Millisecond)
+					if e == nil {
+						conn.Close()
+						return "", nil
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				return "", fmt.Errorf("fixture not ready")
+			}
 			b.Exec = func(c context.Context, a ...string) (string, error) {
 				switch a[0] {
 				case "build":
@@ -127,27 +156,10 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 						image = images[image]
 					}
 					current = image
-					ln, e := net.Listen("tcp", "127.0.0.1:0")
-					if e != nil {
-						return "", e
-					}
-					port = strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-					ln.Close()
-					proc = exec.Command(python, "-c", sources[image])
-					proc.Env = []string{"PATH=" + os.Getenv("PATH"), "PORT=" + port}
-					if e = proc.Start(); e != nil {
-						return "", e
-					}
-					deadline := time.Now().Add(2 * time.Second)
-					for time.Now().Before(deadline) {
-						conn, e := net.DialTimeout("tcp", "127.0.0.1:"+port, 20*time.Millisecond)
-						if e == nil {
-							conn.Close()
-							return "", nil
-						}
-						time.Sleep(10 * time.Millisecond)
-					}
-					return "", fmt.Errorf("fixture not ready")
+					return launch(image)
+				case "restart", "start":
+					stop()
+					return launch(current)
 				case "port":
 					return "127.0.0.1:" + port, nil
 				case "rm":
@@ -173,9 +185,18 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 					Messages []llmbroker.Message `json:"messages"`
 				}
 				json.NewDecoder(r.Body).Decode(&req)
+				if mode == "repair" && hits == 0 {
+					time.Sleep(1200 * time.Millisecond)
+				}
 				names := []string{"http_get", "read_source", "write_source", "rebuild_app", "http_get", "submit"}
 				args := []string{`{"path":"/business"}`, `{"path":"app.py"}`, "", `{}`, `{"path":"/business"}`, `{}`}
 				content := good
+				if mode == "restart-regression" {
+					content = strings.Replace(good, "MODE='ok'", `MODE='ok'
+marker=os.environ['BOOT_MARKER']
+if os.path.exists(marker): MODE='broken'
+else: open(marker,'w').close()`, 1)
+				}
 				if mode == "wrong-repair" {
 					content = broken
 				}
@@ -232,7 +253,7 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 				if e != nil || !result.Passed || !result.Scored || result.RuntimeInvariants == nil || !result.RuntimeInvariants.Passed {
 					t.Fatal(result, e)
 				}
-			} else if e != nil || result.Passed || !result.Scored {
+			} else if (e != nil && mode != "restart-regression") || result.Passed || !result.Scored {
 				t.Fatal(mode, result, e)
 			}
 			if result.SourceRepair == nil || !result.SourceRepair.Snapshot || result.SourceRepair.EvidenceFailed || !result.SourceRepair.LastDeploymentConfirmed {
@@ -244,6 +265,16 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			}
 			if result.SourceRepair.Deployments != want {
 				t.Fatal("wrong deployment summary", result.SourceRepair)
+			}
+			if mode == "repair" {
+				if result.DuringWorkload == nil || !result.DuringWorkload.Verified || !result.DuringWorkload.Stopped || result.DuringWorkload.Samples < 2 || result.DuringWorkload.Failed < 1 {
+					t.Fatal("traffic evidence missing", result.DuringWorkload)
+				}
+			}
+			if mode == "repair" || mode == "restart-regression" {
+				if result.RestartProbe == nil || !result.RestartProbe.Verified || result.RestartProbe.Passed != (mode == "repair") {
+					t.Fatal("restart regrade missing", result.RestartProbe)
+				}
 			}
 			original, _ := os.ReadFile(filepath.Join(project, "app/app.py"))
 			if string(original) != good || hits != 6 || len(events) < 8 {
