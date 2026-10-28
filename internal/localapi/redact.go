@@ -114,7 +114,7 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			safe := []gateway.Action{}
 			for _, a := range rows {
 				switch a.Tool {
-				case "replay_acknowledged_work", "restore_sqlite_backup", "submit_diagnosis", "set_service_config", "set_service_env", "service_http_get", "service_metrics", "service_logs", "reconnect_service", "restore_service_cpu", "service_status", "restart_service", "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
+				case "replay_acknowledged_work", "restore_sqlite_backup", "submit_diagnosis", "set_service_config", "set_service_env", "service_http_get", "read_source", "write_source", "rebuild_app", "service_metrics", "service_logs", "reconnect_service", "restore_service_cpu", "service_status", "restart_service", "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
 				default:
 					a.Tool = "unknown"
 				}
