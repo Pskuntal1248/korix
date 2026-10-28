@@ -28,6 +28,8 @@ Usage:
   korix plan [--json] <scenario.yaml>   show the steps a run would take
   korix admit --project DIR [--runtime-policy FILE] scenario.yaml
                                         shared effect-free runtime admission
+  korix onboard --project DIR --runtime-policy FILE [--scenario] profile.yaml
+                                        compile explicit own-app inputs, no execution
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix compare --plan|--out DIR comparison.json
                                         bounded fresh-run comparison (no paid models)
@@ -51,6 +53,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "onboard":
+		return onboardCmd(args[1:], out, errw)
 	case "inspect-run":
 		return inspectCmd(args[1:], out, errw)
 	case "admit":
