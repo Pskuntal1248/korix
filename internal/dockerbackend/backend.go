@@ -32,6 +32,7 @@ type Backend struct {
 	InitialEnv map[string]string           // explicit admitted non-secret startup config
 
 	RunID           string // unique, valid per dockercli.ValidRunID
+	InitialCommand  []string
 	ProjectDir      string // base for relative build contexts
 	Exec            dockercli.Exec
 	Poll            time.Duration                         // health poll gap; default 500ms
@@ -99,6 +100,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		return errors.New("invalid run id")
 	}
 	a := s.App
+	if e := application.ValidateCommand(b.InitialCommand); e != nil {
+		return e
+	}
 	if e := application.ValidateEnvironment(b.InitialEnv); e != nil {
 		return e
 	}
@@ -176,7 +180,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	b.port = port
 	b.base = dockercli.RunSpec{
-		Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
+		Command: append([]string(nil), b.InitialCommand...), Name: b.name, Image: image, Labels: dockercli.Labels(b.RunID, "app"),
 		Network: net, Publish: "127.0.0.1::" + strconv.Itoa(port), MemoryMB: b.memoryMB(), ReadOnly: !b.WritableRoot,
 		Tmpfs:        append([]string(nil), a.WritablePaths...),
 		NetworkAlias: b.ServiceID, CPUs: b.CPUQuota, PIDs: b.PIDs, TmpfsMiB: b.TmpfsMiB, Volumes: b.Volumes,
