@@ -43,7 +43,7 @@ func retentionValue(v any, depth int) any {
 	case map[string]any:
 		// Native function arguments are a JSON string and can reappear in
 		// every later model history. Withhold env writes even under safe keys.
-		if x["name"] == ToolSetEnv || x["name"] == ToolSetServiceEnv {
+		if x["name"] == ToolSetServiceConfig || x["name"] == ToolSetEnv || x["name"] == ToolSetServiceEnv {
 			x["arguments"] = "<withheld: environment arguments>"
 		}
 		for k, y := range x {
@@ -105,7 +105,7 @@ func RetainedTrace(row TraceEvent) TraceEvent {
 		r := *row.Request
 		r.Args = map[string]string{}
 		for k, v := range row.Request.Args {
-			if ((r.Tool == ToolSetEnv || r.Tool == ToolSetServiceEnv) && k == "value") || k == "headers" {
+			if ((r.Tool == ToolSetServiceConfig || r.Tool == ToolSetEnv || r.Tool == ToolSetServiceEnv) && k == "value") || k == "headers" {
 				r.Args[k] = "<withheld>"
 			} else {
 				r.Args[k] = RetentionText(v)
