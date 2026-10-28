@@ -146,6 +146,11 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			}
 		}
 	}
+	for _, id := range s.RestartProbe {
+		if !ids[id] {
+			return p, errors.New("restart probe target missing from admitted app")
+		}
+	}
 	for _, c := range s.Checks {
 		if p.Graph != nil && c.Target != "" && c.Type == scenario.CheckHTTP {
 			for _, svc := range p.Graph.Application.Services {
