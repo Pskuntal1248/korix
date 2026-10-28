@@ -22,6 +22,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"go.yaml.in/yaml/v3"
 )
 
 // Actual Python graph + broker/gateway + graph runner + local SQLite oracle.
@@ -40,6 +41,23 @@ func TestNativeDiagnosisGraphWithFakeDocker(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e := scenario.Parse(strings.NewReader(string(raw)))
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": s.Metadata.Name, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": s.Incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "config": s.App.Config, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits, "diagnosis": map[string]string{"component": "db", "cause": "json-config-value-invalid"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pp := filepath.Join(t.TempDir(), "profile.yaml")
+	os.WriteFile(pp, profile, 0600)
+	compiler := exec.Command("go", "run", "./cmd/korix", "onboard", "--project", root, "--runtime-policy", filepath.Join(root, "test/multiservice/runtime-policy.json"), "--scenario", pp)
+	compiler.Dir = root
+	raw, e = compiler.Output()
+	if e != nil {
+		t.Fatal("own-app diagnosis compilation", e)
+	}
+	s, e = scenario.Parse(strings.NewReader(string(raw)))
 	if e != nil {
 		t.Fatal(e)
 	}
