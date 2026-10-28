@@ -36,7 +36,11 @@ func (b *Backend) seedData(ctx context.Context, p dataseed.Plan) (dataseed.Evide
 		return evidence, errors.New("seed volume already attached or unverifiable")
 	}
 	return dataseed.Apply(ctx, target, p.Prepared, func(c context.Context, argv ...string) (string, error) {
-		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: "korix-seed-" + b.RunID, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "data-seed"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: target.Volume, Target: target.Mount, NoCopy: true}}, Command: argv})
+		image, e := b.fixedHelperImage()
+		if e != nil {
+			return "", e
+		}
+		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: "korix-seed-" + b.RunID, Image: image, Labels: dockercli.Labels(b.RunID, "data-seed"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: target.Volume, Target: target.Mount, NoCopy: true}}, Command: argv})
 		if e != nil {
 			return "", e
 		}
@@ -47,10 +51,7 @@ func (b *Backend) seedData(ctx context.Context, p dataseed.Plan) (dataseed.Evide
 		out, runErr := b.Exec(c, args...)
 		// The short-lived helper must remain inspectable after it exits.
 		// Global label-scoped teardown still owns cleanup on every failure.
-		imageID, identityErr := dockercli.ContainerImage(c, b.Exec, name)
-		if identityErr == nil {
-			b.Images = append(b.Images, dockercli.ImageIdentity{Role: "data-seed", Service: target.Service, Requested: "python:3.12-alpine", LocalID: imageID})
-		}
+		identityErr := b.observeFixedHelper(c, name, "data-seed", target.Service)
 		_, removeErr := b.Exec(c, "rm", "-f", name)
 		if runErr != nil || identityErr != nil || removeErr != nil {
 			return "", fmt.Errorf("fixed SQLite seed helper execution/identity/cleanup not confirmed")
