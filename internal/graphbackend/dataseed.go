@@ -41,10 +41,19 @@ func (b *Backend) seedData(ctx context.Context, p dataseed.Plan) (dataseed.Evide
 			return "", e
 		}
 		args = append(args[:1], args[2:]...)
-		args = append(args[:1], append([]string{"--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"}, args[1:]...)...)
-		out, e := b.Exec(c, args...)
-		if e != nil {
-			return "", fmt.Errorf("fixed SQLite seed helper failed")
+		args = append(args[:1], append([]string{"--cap-drop", "ALL", "--security-opt", "no-new-privileges"}, args[1:]...)...)
+
+		name := "korix-seed-" + b.RunID
+		out, runErr := b.Exec(c, args...)
+		// The short-lived helper must remain inspectable after it exits.
+		// Global label-scoped teardown still owns cleanup on every failure.
+		imageID, identityErr := dockercli.ContainerImage(c, b.Exec, name)
+		if identityErr == nil {
+			b.Images = append(b.Images, dockercli.ImageIdentity{Role: "data-seed", Service: target.Service, Requested: "python:3.12-alpine", LocalID: imageID})
+		}
+		_, removeErr := b.Exec(c, "rm", "-f", name)
+		if runErr != nil || identityErr != nil || removeErr != nil {
+			return "", fmt.Errorf("fixed SQLite seed helper execution/identity/cleanup not confirmed")
 		}
 		return out, nil
 	})
