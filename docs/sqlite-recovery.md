@@ -57,3 +57,8 @@ at53c03e, including retained archive, acknowledged tail and independent oracle.
 This implementation stores a full current snapshot: it does NOT reproduce
 PostgreSQL physical replicas, truncated-vs-older backup selection, post-backup
 journal replay, git recovery, production transactions or full upstream parity.
+
+Opt-in [acknowledged tail replay](acknowledged-replay.md) now captures the retained
+snapshot before accepted writes. It requires a separate scoped one-attempt replay
+and strict original receipt binding; restore alone cannot pass final data checks.
+Default full-current snapshot behavior remains unchanged.
