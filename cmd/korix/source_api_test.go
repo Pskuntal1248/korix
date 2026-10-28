@@ -13,6 +13,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"go.yaml.in/yaml/v3"
 	"io"
@@ -139,7 +140,9 @@ func (f *sourceAPIBackend) SourceRepairSummary() *sourcerepair.Summary { return 
 
 // Joined authenticated API/shared-runner/history plumbing. App/backend build
 // effects are simulated; separate native production-backend test owns semantics.
-func TestSourceAPIStartResultExportAndReopen(t *testing.T) {
+func TestSourceAPIStartResultExportAndReopen(t *testing.T)    { sourceAPILifecycle(t, false) }
+func TestSourceAPIPreparedSourceRepairAndReopen(t *testing.T) { sourceAPILifecycle(t, true) }
+func sourceAPILifecycle(t *testing.T, prepared bool) {
 	for _, mode := range []string{"passed", "failed", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
@@ -152,6 +155,12 @@ func TestSourceAPIStartResultExportAndReopen(t *testing.T) {
 			parsed := parseS(t, agentYAML)
 			parsed.Agent.Tools = []string{"read_source", "write_source", "rebuild_app", "submit"}
 			p := onboarding.Profile{APIVersion: onboarding.Version, Name: "source-api", Single: &onboarding.Single{Build: parsed.App.Build, Health: parsed.App.Health, Source: &sourcerepair.Config{Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}}, Incident: scenario.Incident{ID: "source-behavior-regression", Version: "1", Target: "app", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}, Agent: parsed.Agent, Checks: append(parsed.Checks, scenario.Check{ID: "unrelated", Type: scenario.CheckHTTP, Path: "/unrelated"}), Preserve: []string{"unrelated"}, Limits: parsed.Limits}
+			if prepared {
+				p.Incident.Value = "fixtures/broken.py"
+				os.Remove(filepath.Join(root, "app/Dockerfile"))
+				os.WriteFile(filepath.Join(root, "app.py"), []byte("healthy"), 0600)
+				os.WriteFile(filepath.Join(root, "agent/agent.py"), []byte("scripted test peer"), 0600)
+			}
 			raw, _ := yaml.Marshal(p)
 			history := t.TempDir()
 			st, e := runstore.Open(history)
@@ -174,7 +183,21 @@ func TestSourceAPIStartResultExportAndReopen(t *testing.T) {
 				api.ServeHTTP(w, r)
 				return w
 			}
-			w := request("POST", "/v1/onboarding", localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(raw)})
+			input := localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(raw)}
+			var preparedPlan sourceprep.Plan
+			if prepared {
+				spec := sourceprep.Spec{BaseImage: "python:3.12-slim", Files: []string{"app.py"}, FixtureFiles: []string{"broken.py"}, Command: []string{"python", "app.py"}, Port: 8080, AgentContext: "agent", AgentFiles: []string{"agent/Dockerfile", "agent/agent.py"}}
+				w := request("POST", "/v1/source-plan", map[string]any{"project_id": project.ID, "source": spec})
+				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &preparedPlan) != nil {
+					t.Fatal("source plan", w.Code, w.Body.String())
+				}
+				input.Source = &spec
+				if w = request("POST", "/v1/onboarding", input); w.Code != 422 {
+					t.Fatal("unconfirmed source accepted", w.Code)
+				}
+				input.ConfirmSource = preparedPlan.Digest
+			}
+			w := request("POST", "/v1/onboarding", input)
 			if w.Code != 201 {
 				t.Fatal(w.Code, w.Body.String())
 			}
@@ -191,7 +214,7 @@ func TestSourceAPIStartResultExportAndReopen(t *testing.T) {
 			f := &sourceAPIBackend{agentFake: &agentFake{fakeBackend: fb, env: map[string]string{}}, project: root}
 			oldB, oldS, oldE := newAgentBackend, agentStart, agentExec
 			defer func() { newAgentBackend, agentStart, agentExec = oldB, oldS, oldE }()
-			newAgentBackend = func(string, string) agentBackend { return f }
+			newAgentBackend = func(_ string, project string) agentBackend { f.project = project; return f }
 			ready := make(chan struct{})
 			var proc *pipeProc
 			agentStart = func(c context.Context, a ...string) (dockercli.Proc, error) {
@@ -305,6 +328,16 @@ for q in json.loads(sys.argv[1]):
 			}
 			if safe.Source == nil || !safe.Source.Configured || !safe.Source.Snapshot || safe.Source.Deployments != want || safe.Source.Builds != want || !safe.Source.LastDeploymentConfirmed || safe.Source.EvidenceFailed {
 				t.Fatal("source summary lost across reopen", safe.Source)
+			}
+			if prepared {
+				snapshot := filepath.Join(history, ".onboarding/.sources", preparedPlan.Digest)
+				if e = sourceprep.VerifySnapshot(snapshot, preparedPlan); e != nil {
+					t.Fatal("registration snapshot mutated", e)
+				}
+				os.WriteFile(filepath.Join(root, "app.py"), []byte("unconfirmed drift"), 0600)
+				if w = request("POST", "/v1/onboarding", input); w.Code != 422 {
+					t.Fatal("stale confirmation accepted", w.Code)
+				}
 			}
 			original, _ := os.ReadFile(filepath.Join(root, "app/app.py"))
 			if string(original) != "healthy" {
