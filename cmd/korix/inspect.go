@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"io"
 	"os"
@@ -114,9 +115,36 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 	}
 	if raw, ok := response["run-contract.json"].(json.RawMessage); ok {
 		var contract struct {
-			Source *sourcerepair.Plan `json:"source"`
+			Source       *sourcerepair.Plan `json:"source"`
+			Acknowledged *struct {
+				Rows   int    `json:"rows"`
+				SHA256 string `json:"sha256"`
+			} `json:"acknowledged"`
 		}
-		if json.Unmarshal(raw, &contract) == nil && contract.Source != nil {
+		if json.Unmarshal(raw, &contract) != nil {
+			fmt.Fprintln(errw, "invalid run contract")
+			return 3
+		}
+		if contract.Acknowledged != nil {
+			var events []ackwork.Event
+			if rows, ok := response["acknowledged-work.jsonl"].([]json.RawMessage); ok {
+				for _, raw := range rows {
+					var v ackwork.Event
+					if json.Unmarshal(raw, &v) != nil {
+						fmt.Fprintln(errw, "invalid acknowledged recovery journal")
+						return 3
+					}
+					events = append(events, v)
+				}
+			}
+			view, e := ackwork.InspectRecovery(contract.Acknowledged.Rows, contract.Acknowledged.SHA256, events)
+			if e != nil {
+				fmt.Fprintln(errw, "acknowledged recovery evidence unverified:", e)
+				return 3
+			}
+			response["acknowledged_recovery"] = view
+		}
+		if contract.Source != nil {
 			var events []sourcerepair.Event
 			if rows, ok := response["source-repair.jsonl"].([]json.RawMessage); ok {
 				for _, row := range rows {
