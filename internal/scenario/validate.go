@@ -125,7 +125,7 @@ var allowedTools = map[string]bool{
 	"submit_diagnosis": true, "shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
-	"replay_acknowledged_work": true, "restore_sqlite_backup": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
+	"replay_acknowledged_work": true, "restore_sqlite_backup": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "service_http_get": true, "set_service_env": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true, "restart_app": true, // admitted runtime capability; not a live-proof claim
 }
 
 // ValidTool reports whether the scenario validator accepts a tool name.
@@ -596,7 +596,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			services[id] = true
 		}
 		for _, tool := range a.Tools {
-			if (tool == "replay_acknowledged_work" || tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "replay_acknowledged_work" || tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_metrics" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
