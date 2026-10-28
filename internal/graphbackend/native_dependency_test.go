@@ -41,12 +41,16 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	var readinessBroken atomic.Bool
 	var broken atomic.Bool
 	var dbEnv string
 	var volume string
 	database := filepath.Join(t.TempDir(), "records.sqlite")
 	db := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
+			if readinessBroken.Load() {
+				w.WriteHeader(503)
+			}
 			return
 		}
 		if broken.Load() {
@@ -120,7 +124,29 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 		return "", nil
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original"} {
+	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original", "dependency-unready"} {
+		readinessBroken.Store(false)
+		s, e = scenario.Parse(strings.NewReader(string(raw)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if mode == "dependency-unready" {
+			checks := s.Checks[:0]
+			for _, check := range s.Checks {
+				if check.ID != "db-health" {
+					checks = append(checks, check)
+				}
+			}
+			s.Checks = checks
+			preserve := s.Preserve[:0]
+			for _, id := range s.Preserve {
+				if id != "db-health" {
+					preserve = append(preserve, id)
+				}
+			}
+			s.Preserve = preserve
+		}
+
 		s.App.Data.Seed.VerificationPolicy = ""
 		if mode == "new-record" || mode == "missing-original" {
 			s.App.Data.Seed.VerificationPolicy = "preserve-original"
@@ -201,6 +227,9 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 					return fmt.Errorf("test mutation failed %s: %w", out, e)
 				}
 			}
+			if streamErr == nil && mode == "dependency-unready" {
+				readinessBroken.Store(true)
+			}
 			return streamErr
 		})
 		l, e := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"), b.RunID)
@@ -212,7 +241,12 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 		cancel()
 		l.Close()
 		provider.Close()
-		if mode == "no-repair" {
+		if mode == "dependency-unready" {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "required_service_unready" || res.ServiceReadiness == nil || !res.ServiceReadiness.Verified || res.ServiceReadiness.Passed || len(res.ServiceReadiness.Unready) != 1 || res.Verdict == nil || !res.Verdict.Passed || res.DataVerification == nil || !res.DataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed {
+				raw, _ := json.Marshal(res)
+				t.Fatal("cached healthy operation masked actual dependency readiness", string(raw), e)
+			}
+		} else if mode == "no-repair" {
 			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" || hits != 5 {
 				t.Fatalf("no-repair false pass result=%+v err=%v", res, e)
 			}
