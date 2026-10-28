@@ -85,3 +85,10 @@ func TestReadinessProjectionWithholdsIdentities(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestDuringWorkloadProjectionWithholdsChecksAndRows(t *testing.T) {
+	b := safeResult(json.RawMessage(`{"during_workload":{"verified":true,"samples":4,"requests":4,"failed":2,"stopped":true,"budget_exhausted":false,"rows":[{"PRIVATE":"SECRET"}],"detail":"SECRET"}}`))
+	if strings.Contains(string(b), "SECRET") || strings.Contains(string(b), "PRIVATE") || !strings.Contains(string(b), `"failed":2`) {
+		t.Fatal(string(b))
+	}
+}
