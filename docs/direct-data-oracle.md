@@ -66,7 +66,7 @@ new real-Docker execution of the extra checkpoint remains unverified.
 
 An operator can set `app.data.seed.verification_policy: preserve-original`.
 Omitting it keeps `exact`; unknown policies fail admission. Every declared table
-must have exactly one non-null INTEGER or TEXT primary key and unambiguous
+must have one to four non-null INTEGER or TEXT primary-key columns and unambiguous
 fixture identities. Schema/integrity checks stay required. The read-only oracle
 looks up each original identity with parameterized SQL, at most two rows per
 lookup, and requires exactly one row with every original value unchanged. Added
@@ -88,3 +88,27 @@ Python dependency lifecycle now also exercises an accepted additional record and
 rejected missing original against actual temp SQLite while HTTP claims intact
 records. Docker/provider decisions stay simulated. No new real-Docker or live
 transaction/acknowledgement evidence is claimed.
+
+
+## Composite identity tuples
+
+Fixture columns marked primary_key form an ordered identity tuple (column order,
+one to four columns). Composite tables use a table-level PRIMARY KEY and explicit
+NOT NULL for each key column. The oracle compares actual PRAGMA key ordinals,
+not merely whether each column is some key. preserve-original uses parameterized
+AND-equality tuple lookups, bounded to two matching rows per original, and compares
+the full original row. Same local id in two different tenants is valid; duplicate
+whole tuples and NULL key parts are refused. Exact default continues to reject
+added rows. Source guide: SREGym Gitea compare_records identifies issues by
+(repo_id,index), distinct from globally identified users/repositories.
+
+Actual local SQLite tests cover same id/different tenant, additions, changed
+values, deletion and key movement, strict default, duplicate/null identities,
+ordinal schema and unchanged DB bytes. The joined composite-scenario exercises
+actual native-port API/SQLite/native-Python repair plus controller DB-process
+restart/regrade. Its hidden functional checks include both tenants; direct data
+verification independently catches changes. Docker/provider decisions remain
+simulated. Optional TestLiveNativeCompositeIdentityCLI compiled, not executed.
+This does not add foreign-key/business-duplicate checks, journal/acknowledged
+transactions or a general SQL adapter. URI-escaped fixed readback paths avoid
+special-character filesystem names becoming SQLite URI query parameters.
