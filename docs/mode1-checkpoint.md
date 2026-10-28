@@ -119,3 +119,13 @@ separate durable replay intents/receipts. Restore alone fails; uncertain/partial
 replay is refused without retry and unscored. This is bounded SQLite/HTTP work,
 not general production journal/replica correctness. See
 [acknowledged replay](acknowledged-replay.md). Docker/model proof remains unchanged.
+
+Explicit abandoned-run reconciliation now records runtime ownership and holds a
+local output lock before effects. `recover-run` previews a doubly label-scoped,
+independently inspected inventory and requires its exact current digest before
+removing runtime resources. Data volumes remain by default; deletion needs its
+own plan/flag. Durable intents/receipts and final absence checks are reopened by
+inspect-run without resuming or changing original grades/history. An actual
+killed-controller test uses simulated Docker; no new daemon/model proof. See
+[abandoned runtime recovery](abandoned-run-recovery.md). Global daemon concurrency,
+automatic resumption and complete host-death recovery remain open.
