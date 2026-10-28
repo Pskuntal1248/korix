@@ -39,6 +39,8 @@ Usage:
                                         owner-local API, no public hosting
   korix inspect-run --out DIR [--private-trajectory]
                                         reopen local evidence without Docker/model calls
+  korix recover-run --out DIR [--delete-data] [--confirm PLAN_SHA256]
+                                        inspect/apply explicit abandoned runtime cleanup
   korix version
 
   korix run [--project DIR] [--out DIR] <scenario.yaml>
@@ -53,6 +55,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "recover-run":
+		return reapCmd(args[1:], out, errw)
 	case "onboard":
 		return onboardCmd(args[1:], out, errw)
 	case "inspect-run":
