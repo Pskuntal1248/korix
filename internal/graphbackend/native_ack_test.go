@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/ledger"
@@ -215,11 +216,24 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		return originalExec(c, a...)
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "transient-runtime-drift", "runtime-unavailable-after-action", "transient-config-drift", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
+	livenessMode := ""
+	trackedExec := b.Exec
+	b.Exec = func(c context.Context, a ...string) (string, error) {
+		if livenessMode != "" && len(a) > 4 && a[0] == "container" && a[3] == dockerbackend.RunningStateFormat && strings.HasSuffix(a[4], "-db") {
+			if livenessMode == "liveness-unavailable" {
+				return "unknown", nil
+			}
+			return `{"running":false}`, nil
+		}
+		return trackedExec(c, a...)
+	}
+
+	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "transient-runtime-drift", "runtime-unavailable-after-action", "transient-config-drift", "stopped-required-service", "liveness-unavailable", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
 		}
+		livenessMode = ""
 		helperDrift = ""
 		runtimeDrift = ""
 		s.App.Data.Acknowledged.Timing = ""
@@ -371,6 +385,9 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				}
 				helperDrift = ""
 			}
+			if streamErr == nil && (mode == "stopped-required-service" || mode == "liveness-unavailable") {
+				livenessMode = mode
+			}
 			return streamErr
 		})
 		l, e := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"), b.RunID)
@@ -427,7 +444,20 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("checkpoint roundtrip", err)
 			}
 		}
-		if mode == "transient-runtime-drift" || mode == "runtime-unavailable-after-action" || mode == "transient-config-drift" {
+		if mode == "stopped-required-service" || mode == "liveness-unavailable" {
+			reason := "required_service_stopped"
+			scored := true
+			if mode == "liveness-unavailable" {
+				reason = "service_liveness_unverifiable"
+				scored = false
+			}
+			if e == nil || res.Passed || res.Scored != scored || res.Reason != reason || res.ServiceLiveness == nil || hits != 5 {
+				t.Fatal(mode, res, e, hits)
+			}
+			if mode == "stopped-required-service" && (res.Verdict == nil || !res.Verdict.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || !res.ServiceLiveness.Verified || res.ServiceLiveness.Passed || len(res.ServiceLiveness.Stopped) != 1) {
+				t.Fatal("healthy HTTP/topology masked stopped service", res, e)
+			}
+		} else if mode == "transient-runtime-drift" || mode == "runtime-unavailable-after-action" || mode == "transient-config-drift" {
 			reason := "action_constraint_violated"
 			scored := true
 			if mode == "runtime-unavailable-after-action" {
