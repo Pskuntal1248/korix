@@ -25,7 +25,7 @@ func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification,
 	if json.Unmarshal([]byte(out), &vols) != nil || len(vols) != 1 || vols[0].Name != t.Volume || vols[0].Labels[dockercli.LabelRun] != b.RunID || vols[0].Labels[dockercli.LabelManaged] != "true" {
 		return nil, errors.New("verification volume ownership mismatch")
 	}
-	v, e := dataseed.Verify(ctx, t, p.Prepared, func(c context.Context, argv ...string) (string, error) {
+	v, e := dataseed.VerifyPolicy(ctx, t, p.Prepared, p.Config.VerificationPolicy, func(c context.Context, argv ...string) (string, error) {
 		name := "korix-data-check-" + b.RunID
 		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "data-oracle"), Network: "none", ReadOnly: true, MemoryMB: 128, CPUs: "0.5", PIDs: 32, Volumes: []dockercli.VolumeMount{{Name: t.Volume, Target: t.Mount, ReadOnly: true, NoCopy: true}}, Command: argv})
 		if e != nil {
