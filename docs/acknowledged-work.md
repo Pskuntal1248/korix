@@ -58,3 +58,31 @@ The design was checked against SREGym's Gitea `database_recovery.py` and
 application receipts and independently verify acknowledged business state.
 Korix does not reproduce its issue replay, PostgreSQL, git/archive or replica
 checks. The implementation is Korix's bounded synthetic contract.
+
+## Fault-time accepted writes (opt-in)
+
+`app.data.acknowledged.timing: after-fault` moves the bounded synthetic write
+sequence after the intended symptom and original preservation constraints have
+been independently confirmed, but before the agent runs. Omit `timing` to keep
+existing pre-fault writes. Other timing values are rejected before execution.
+Use the same field under `data.acknowledged` in an own-app onboarding profile.
+
+This is sequential accepted work during an active fault, not continuous or
+concurrent production traffic. The application's declared write endpoint must
+still work during this particular incident. Every write has the same durable
+intent, strict application acknowledgement, receipt and independent backing-row
+check as pre-fault work; an uncertain or false acknowledgement stops the run as
+unscored before agent handoff. Writes are never retried. After writes, the runner
+rechecks the intended symptom, unrelated behavior, seeded rows and runtime
+constraints. Accepted rows must survive agent repair and the restart probe.
+
+Snapshot recovery and replay cannot currently combine with fault-time writes;
+admission rejects the combination. Existing recovery supports pre-fault accepted
+work only. This restriction avoids treating post-snapshot effects as safely
+replayable without a separately designed recovery contract.
+
+The local native joined test begins at the public own-app onboarding compiler
+and exercises Python/LangGraph tool calls over actual local HTTP, TCP and SQLite.
+It covers successful repair, missing accepted rows, false acknowledgements and
+receipt-sink failure. Docker topology/provider responses in that test remain
+simulated. This does not add actual Docker or paid model execution evidence.
