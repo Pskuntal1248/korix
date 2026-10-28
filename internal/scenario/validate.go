@@ -173,11 +173,15 @@ func (s *Scenario) Validate() error {
 		add("app.data.recovery", "requires explicit seeded graph")
 	}
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
-		timing := s.App.Data.Acknowledged.Timing
-		if timing != "" && timing != "after-fault" {
-			add("app.data.acknowledged.timing", "must be omitted or after-fault")
+		interval := s.App.Data.Acknowledged.IntervalMS
+		if interval != 0 && (s.App.Data.Acknowledged.Timing != "during-repair" || interval < 100 || interval > 5000) {
+			add("app.data.acknowledged.interval_ms", "requires during-repair and100..5000")
 		}
-		if timing == "after-fault" && s.App.Data.Recovery != nil {
+		timing := s.App.Data.Acknowledged.Timing
+		if timing != "" && timing != "after-fault" && timing != "during-repair" {
+			add("app.data.acknowledged.timing", "must be omitted, after-fault or during-repair")
+		}
+		if timing != "" && s.App.Data.Recovery != nil {
 			add("app.data.acknowledged.timing", "cannot combine with snapshot recovery")
 		}
 	}
