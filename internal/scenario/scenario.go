@@ -13,6 +13,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"sort"
 	"time"
 )
@@ -38,10 +39,11 @@ const (
 
 // Scenario is the root document.
 type Scenario struct {
-	APIVersion string   `yaml:"apiVersion"`
-	Kind       string   `yaml:"kind"`
-	Metadata   Metadata `yaml:"metadata"`
-	Mode       Mode     `yaml:"mode"`
+	Diagnosis  *diagnosis.Expected `yaml:"diagnosis,omitempty" json:"-"`
+	APIVersion string              `yaml:"apiVersion"`
+	Kind       string              `yaml:"kind"`
+	Metadata   Metadata            `yaml:"metadata"`
+	Mode       Mode                `yaml:"mode"`
 
 	App       App        `yaml:"app"`
 	Incident  *Incident  `yaml:"incident,omitempty"`
