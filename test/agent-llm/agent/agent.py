@@ -142,7 +142,17 @@ def submit_diagnosis(component: str, cause: str) -> str:
     return call("submit_diagnosis", {"component": component, "cause": cause})
 
 
-TOOLS = [read_source, write_source, rebuild_app,service_metrics,replay_acknowledged_work,restore_sqlite_backup, submit_diagnosis, set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
+@tool
+def postgres_lock_status(service: str) -> str:
+    """Inspect only the confirmed run-owned declared PostgreSQL table lock."""
+    return call("postgres_lock_status", {"service": service})
+
+@tool
+def release_postgres_lock(service: str) -> str:
+    """Release only the exact confirmed run-owned lock, no SQL or PID input."""
+    return call("release_postgres_lock", {"service": service})
+
+TOOLS = [postgres_lock_status, release_postgres_lock,read_source, write_source, rebuild_app,service_metrics,replay_acknowledged_work,restore_sqlite_backup, submit_diagnosis, set_service_config, restore_service_cpu, reconnect_service, service_http_get, set_service_env, service_logs, get_env, set_env, http_get, restart_app, service_status, restart_service, submit]
 BY_NAME = {t.name: t for t in TOOLS}
 
 
