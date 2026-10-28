@@ -25,7 +25,7 @@ def read():
     if len(data) > 65536:
         raise ValueError('bounded config required')
     data = json.loads(data, object_pairs_hook=pairs)
-    if not isinstance(data, dict) or set(data) != set(expected) or any(not isinstance(v,str) for v in data.values()):
+    if not isinstance(data, dict) or not set(data).issubset(expected) or any(not isinstance(v,str) for v in data.values()):
         raise ValueError('flat declared config required')
     return data
 def write(filename, data):
@@ -43,11 +43,16 @@ if operation == 'seed':
     data = read()
 elif operation == 'read':
     data = read()
-elif operation == 'set':
+elif operation in ('set', 'remove'):
     data = read()
     if key not in expected:
         raise ValueError('key outside declaration')
-    data[key] = value
+    if operation == "remove":
+        if key not in data:
+            raise ValueError("declared key already missing")
+        del data[key]
+    else:
+        data[key] = value
     temp = name + '.korix-write'
     write(temp, data)
     os.replace(temp,name,src_dir_fd=directory,dst_dir_fd=directory)
