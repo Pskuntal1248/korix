@@ -53,6 +53,9 @@ func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
 func TestNativePostgresContinuityAPIOnboardRunAndReopen(t *testing.T) {
 	nativePostgresAPIContinuity(t, true, true, false, true, true)
 }
+func TestNativePostgresLockContinuityAPIOnboardRunAndReopen(t *testing.T) {
+	nativePostgresAPIContinuity(t, false, true, true, true, true)
+}
 func nativePostgresAPIProfile(t *testing.T, source, ack, lock, fresh bool) {
 	nativePostgresAPIContinuity(t, source, ack, lock, fresh, false)
 }
@@ -363,6 +366,9 @@ func nativePostgresAPIContinuity(t *testing.T, source, ack, lock, fresh, continu
 				}
 			}
 			if lock {
+				if continuity {
+					s.App.Data.Acknowledged.Timing = ""
+				}
 				s.Stability = &scenario.Stability{Samples: 5, Interval: scenario.Duration{Duration: 2 * time.Second}}
 				seed, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-seed.json"))
 				var f map[string]any
