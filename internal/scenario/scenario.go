@@ -154,6 +154,8 @@ type Agent struct {
 	VisibleEnv []string `yaml:"visibleEnv,omitempty"`
 	// AllowedServices authorizes only explicit graph-service observations/restarts.
 	AllowedServices []string `yaml:"allowedServices,omitempty"`
+	// ServiceEnvKeys grants specific service/key writes; allowedServices alone never grants config edits.
+	ServiceEnvKeys map[string][]string `yaml:"serviceEnvKeys,omitempty"`
 	// Task is the symptom statement the agent receives, written by the
 	// scenario author. Korix never derives it from faults, checks or the
 	// baseline, so it cannot leak them on its own; the author must not put the
