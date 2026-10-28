@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"strings"
 	"time"
 
@@ -57,6 +58,7 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
+	SourceRepair     *sourcerepair.Summary    `json:"source_repair,omitempty"`
 	DuringWorkload   *workload.SpanningReport `json:"during_workload,omitempty"`
 	ServiceReadiness *ServiceReadiness        `json:"service_readiness,omitempty"`
 	ServiceLiveness  *ServiceLiveness         `json:"service_liveness,omitempty"`
@@ -139,6 +141,11 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// cancel, using its own bounded context so a cancelled parent does not
 	// skip it. It cannot run if the process or host dies; a Backend must also
 	// label what it creates so leftovers can be found and removed later.
+	defer func() {
+		if reporter, ok := b.(interface{ SourceRepairSummary() *sourcerepair.Summary }); ok {
+			res.SourceRepair = reporter.SourceRepairSummary()
+		}
+	}()
 	defer func() {
 		limit := s.Limits.Teardown.Duration
 		if limit <= 0 {
