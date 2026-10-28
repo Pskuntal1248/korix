@@ -269,7 +269,8 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		})
 	}
 	faultTimeWork := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-fault"
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork {
+	duringWrite := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "during-repair"
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork && !duringWrite {
 		if e := createAcknowledged("acknowledged-work"); e != nil {
 			return fail(failure.Environment, "acknowledged_work_unverified", e)
 		}
@@ -460,6 +461,39 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return fail(failure.Environment, "fault_work_constraints_unverified", e)
 		}
 	}
+	var pending *ackwork.Pending
+	if duringWrite {
+		starter, ok := b.(interface {
+			StartAcknowledgedWork(context.Context) (*ackwork.Pending, error)
+		})
+		if !ok {
+			return fail(failure.Environment, "during_write_unavailable", errors.New("writer unavailable"))
+		}
+		endWrites := l.Start("during-repair-acknowledged-work")
+		var e error
+		pending, e = starter.StartAcknowledgedWork(ctx)
+		if e != nil || pending == nil {
+			endWrites("failed", string(failure.Environment), "during_write_unavailable")
+			return fail(failure.Environment, "during_write_unavailable", errors.Join(e, errors.New("writer not started")))
+		}
+		defer func() {
+			pending.Cancel()
+			report, e := pending.Wait(context.Background())
+			res.AcknowledgedWork = report
+			if e != nil {
+				endWrites("failed", string(failure.Environment), "during_write_unverifiable")
+			} else {
+				endWrites("ok", "", "")
+			}
+			if e != nil {
+				res.Scored = false
+				res.Passed = false
+				res.Class = failure.Environment
+				res.Reason = "during_write_unverifiable"
+				err = errors.Join(err, e)
+			}
+		}()
+	}
 	// agent (or observe)
 	if s.Mode == scenario.ModeResilience {
 		// Wait out the grade window with the fault active, then grade.
@@ -501,6 +535,31 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
 	}
 
+	if pending != nil {
+		if e := phase(ctx, l, "during-write-reconciliation", s.Limits.Grade.Duration, func(c context.Context) error {
+			r, e := pending.Wait(c)
+			res.AcknowledgedWork = r
+			if e != nil {
+				return e
+			}
+			if c.Err() != nil {
+				return c.Err()
+			}
+			reconciler, ok := b.(interface {
+				ReconcileAcknowledgedWork(context.Context, *ackwork.Report) error
+			})
+			if !ok {
+				return errors.New("write reconciliation unavailable")
+			}
+			return reconciler.ReconcileAcknowledgedWork(c, r)
+		}); e != nil {
+			class := failure.ClassOf(e)
+			if class == failure.Unknown {
+				class = failure.Environment
+			}
+			return fail(class, reasonOf(e, "during_write_unverifiable"), e)
+		}
+	}
 	if during != nil {
 		report, e := during.Stop()
 		res.DuringWorkload = report
