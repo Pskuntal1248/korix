@@ -39,6 +39,12 @@ func TestNativePostgresAcknowledgedAPIOnboardRunAndReopen(t *testing.T) {
 }
 func nativePostgresAPI(t *testing.T, source bool) { nativePostgresAPIACK(t, source, false) }
 func nativePostgresAPIACK(t *testing.T, source, ack bool) {
+	nativePostgresAPIAll(t, source, ack, false)
+}
+func TestNativePostgresLockAPIOnboardRunAndReopen(t *testing.T) {
+	nativePostgresAPIAll(t, false, false, true)
+}
+func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -197,6 +203,15 @@ func nativePostgresAPIACK(t *testing.T, source, ack bool) {
 			case "inspect":
 				return fmt.Sprintf(`[{"State":{"Running":true},"Config":{"Env":[%q]}}]`, "RECORDS_MODE="+apiEnv), nil
 			case "exec":
+				if a[1] == "-d" && lock {
+					cmd := exec.Command(filepath.Join(bin, "psql"), "-X", "-qAt", "-w", "-v", "ON_ERROR_STOP=1", "-h", sock, "-U", "postgres", "-d", "postgres", "-c", a[len(a)-1])
+					if e := cmd.Start(); e != nil {
+						return "", e
+					}
+					go cmd.Wait()
+					return "", nil
+				}
+
 				if a[1] == "korix-app-"+runID+"-db" {
 					if len(a) != 16 || a[2] != "psql" || a[10] != "-U" || a[11] != "postgres" || a[14] != "-c" {
 						return "", fmt.Errorf("unbound PG command %v", a)
@@ -317,6 +332,24 @@ func nativePostgresAPIACK(t *testing.T, source, ack bool) {
 					}
 				}
 			}
+			if lock {
+				seed, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-seed.json"))
+				var f map[string]any
+				json.Unmarshal(seed, &f)
+				tables := f["tables"].([]any)
+				var other map[string]any
+				original, _ := json.Marshal(tables[0])
+				json.Unmarshal(original, &other)
+				other["name"] = "unaffected"
+				f["tables"] = append(tables, other)
+				seed, _ = json.Marshal(f)
+				os.WriteFile(filepath.Join(root, "test/multiservice/postgres-seed.json"), seed, 0600)
+				incident = scenario.Incident{ID: "dependency-postgres-lock", Version: "1", Target: "db", Key: "records", ExpectedCheck: "up"}
+				s.Agent.Tools = []string{"postgres_lock_status", "release_postgres_lock", "submit"}
+				s.Agent.AllowedServices = []string{"db"}
+				s.Limits.Agent.Duration = 90 * time.Second
+				s.Limits.Grade.Duration = 30 * time.Second
+			}
 			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "postgres-owned", "compose": s.App.Compose.File, "primary": "api", "source": cfg, "incident": incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 			if e != nil {
 				t.Fatal(e)
@@ -383,6 +416,12 @@ func nativePostgresAPIACK(t *testing.T, source, ack bool) {
 					}
 					qs = []gateway.Request{{Tool: "read_source", Args: map[string]string{"path": "app.py"}}, {Tool: "write_source", Args: map[string]string{"path": "app.py", "content": content}}, {Tool: "rebuild_app"}, {Tool: "submit"}}
 				}
+				if lock {
+					qs = []gateway.Request{{Tool: "postgres_lock_status", Args: map[string]string{"service": "db"}}, {Tool: "release_postgres_lock", Args: map[string]string{"service": "db"}}, {Tool: "submit"}}
+					if mode == "failed" {
+						qs = append(qs[:1], qs[2:]...)
+					}
+				}
 				enc, _ := json.Marshal(qs)
 				cmd := exec.CommandContext(c, python, "-c", `import json,sys
 for q in json.loads(sys.argv[1]):
@@ -441,6 +480,12 @@ for q in json.loads(sys.argv[1]):
 				}
 				if json.Unmarshal(record.Result, &r) != nil || r.Ack == nil || !r.Ack.Passed || r.Ack.Acknowledged != 2 {
 					t.Fatal("ACK summary missing", string(record.Result))
+				}
+			}
+			if lock {
+				receipt, e := os.ReadFile(filepath.Join(history, row.ID, "postgres-lock.jsonl"))
+				if e != nil || !strings.Contains(string(receipt), `"state":"lock_confirmed"`) || mode == "passed" && !strings.Contains(string(receipt), `"state":"release_confirmed"`) {
+					t.Fatal("private lock evidence absent", string(receipt), e)
 				}
 			}
 			st.Close()
