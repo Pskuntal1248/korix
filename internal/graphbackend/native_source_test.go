@@ -300,7 +300,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 		return "", nil
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "wrong-repair", "no-rebuild", "corrupt-data", "other-runtime-drift", "evidence-failure", "stable", "stability-data", "stability-runtime", "stability-readiness", "lost-accepted-row", "false-ack", "during-source-repair"} {
+	for repeat, mode := range []string{"repair", "wrong-repair", "no-rebuild", "corrupt-data", "other-runtime-drift", "evidence-failure", "stable", "stability-data", "stability-runtime", "stability-readiness", "lost-accepted-row", "false-ack", "during-source-repair", "candidate-extra-input"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
@@ -448,6 +448,11 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 					return fmt.Errorf("test mutation %s %w", out, e)
 				}
 			}
+			if streamErr == nil && mode == "candidate-extra-input" {
+				if e := os.WriteFile(filepath.Join(filepath.Dir(candidateScript), "unselected.js"), []byte("unexpected build input"), 0600); e != nil {
+					return e
+				}
+			}
 			return streamErr
 		})
 		l, e := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"), b.RunID)
@@ -475,7 +480,11 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 		cancel()
 		l.Close()
 		provider.Close()
-		if mode == "false-ack" {
+		if mode == "candidate-extra-input" {
+			if e == nil || res.Passed || res.Scored {
+				t.Fatalf("candidate closure drift accepted %+v %v", res, e)
+			}
+		} else if mode == "false-ack" {
 			if e == nil || res.Passed || res.Scored || res.Reason != "fault_acknowledged_work_unverified" || hits != 0 {
 				t.Fatalf("false ack accepted %+v %v", res, e)
 			}
