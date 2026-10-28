@@ -179,3 +179,13 @@ at setup/baseline/grade for every app service. Changed runtime topology cannot
 pass merely on healthy HTTP, unreadable state is unscored, environment repair
 is not frozen. See [runtime invariants](runtime-invariants.md). This is not
 all forbidden fixes, continuous/host/network-policy integrity or diagnosis.
+
+
+## Scoped dependent-service config repair
+
+Inspected `payment_service_unreachable.py`: failing dependent operations stem
+from app-specific configuration, not necessarily a dead process. Korix adds its
+own explicitly service/key-scoped env repair through gateway/native/Python,
+using current confirmed recreation and retained image/run volume. This is not
+that feature flag/ConfigMap or checkout/payment workflow. File/source repair,
+full telemetry, broad adapters and transaction correctness remain open.
