@@ -158,3 +158,36 @@ faults, broad incident-library parity or real-model competence.
 crash. It requires [scoped service tools](service-tools.md), not primary-only
 restart. This is an authored archetype and does not inflate the catalog with
 claims of historical incident reproduction or SREGym parity.
+
+
+## Dependency-operation configuration recipe
+
+`dependency-config-invalid` v1 requires a policy-admitted graph, explicitly
+nonprimary target and named non-secret env key, expected hidden operation check,
+and independent allowedServices/serviceEnvKeys repair grant. It requires
+service_http_get, set_service_env and submit; it never derives the key/value or
+hidden check answer into the agent's task. The existing lifecycle/injector and
+independent baseline/fault-preservation/final data/topology oracles are shared.
+
+Reference: SREGym's [payment_service_unreachable.py](https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/payment_service_unreachable.py)
+configures paymentUnreachable in flagd so checkout's payment-client calls use an
+unreachable destination while browsing/cart may work. Korix's recipe is inspired
+by this dependent-operation/config separation. It does NOT implement that flag,
+ConfigMap, gRPC client redirect, payment workflow, diagnosis judge or alert oracle.
+
+`test/multiservice/dependency-config-scenario.yaml` demonstrates a safe synthetic
+binding: API and DB /health stay up; DB record operation fails under RECORDS_MODE;
+only db/RECORDS_MODE is writable. Initial admitted env, service HTTP observation,
+native Python tool calling, dependent repair, direct SQLite fixture preservation
+and topology checks are joined in one path. A local integration runs the actual
+Python graph through broker/gateway/shared graph runner and executes only fixed
+controller seed/oracle code against real temp SQLite. Docker/network/image
+behavior and provider decisions are simulated. Two fresh successful local DB
+attempts, no-repair failure and healthy-looking HTTP with corrupted backing data
+are tested. None establishes arbitrary own-app import or model competence.
+
+The single mode1 gate now includes this local integration and explicit scenario
+admission. Its opt-in real-Docker route adds TestLiveNativeDependencyConfigRecoveryCLI
+with two fresh deployments and required direct DB/pre-agent/topology evidence.
+It compiles here but has NOT succeeded on real Docker here. The old synthetic
+user-run evidence remains the only runtime success record; no parity claim.
