@@ -117,3 +117,32 @@ transient runtime and unrelated JSON-config drift restored before submit, plus
 observation failure. Docker/provider responses are simulated. Existing network,
 CPU, missing-key, full/stale snapshot restore and replay native paths pass the
 guard; no new actual Docker or model-quality evidence follows.
+
+## Independent final service liveness
+
+Final grading now reads only `.State.Running` for every declared app service,
+separately from runtime topology and functional/data checks. The private result
+records `service_liveness` with verified/passed, number checked and stopped
+service IDs. A healthy primary API, intact SQLite contents and unchanged
+image/mount/resource projection cannot hide a stopped required dependency.
+Stopped state is a scored app failure (`required_service_stopped`), not proof
+that the agent caused it. Unavailable/missing/malformed/duplicate state is
+unscored (`service_liveness_unverifiable`). Cleanup still runs.
+
+The restart probe retains its original liveness result and reruns the same
+all-service check after selected restarts. A dependency stopped afterward fails
+restart durability. No liveness checkpoint runs during agent mutations, where
+allowed restart/restore downtime is expected. This is a running-state assertion,
+not readiness, replicas, endpoint correctness, rollout completion or continuous
+availability. Existing business/HTTP/TCP/data checks remain necessary. All
+current graph services are long-running required services; one-shot jobs are
+not supported by this adapter.
+
+Browser result/detail exposes only verified/passed/services_checked, not private
+service IDs. Automated tests cover healthy primary plus stopped dependency,
+unknown state, restart regression and withheld private names. The joined native
+own-app Python/HTTP/TCP/SQLite path includes a healthy functional/topology result
+but simulated stopped required-service state and must fail. New Docker state
+inspection has no actual Docker evidence here. Owning SREGym env-shadowing
+mitigation at1793a738a9a9113ae7d44f9659970cac5cb2a66f independently requires desired
+replicas/current rollout/ready endpoint; Korix does not reproduce those K8s checks.
