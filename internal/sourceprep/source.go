@@ -159,25 +159,31 @@ func jsonNumber(v int) string { b, _ := json.Marshal(v); return string(b) }
 // Materialize re-verifies every selected byte before copying to a new private
 // directory. No source directory traversal, implicit COPY . or source mutation.
 func Materialize(ctx context.Context, project, destination string, want Plan) error {
+	return materialize(ctx, project, destination, want, nil)
+}
+func materialize(ctx context.Context, project, destination string, want Plan, checkpoint func(string) error) error {
 	now, e := Prepare(ctx, project, want.Spec)
 	if e != nil || now.Digest != want.Digest {
 		return errors.New("selected source changed; prepare and confirm again")
 	}
-	if e = os.Mkdir(destination, 0700); e != nil {
+	if _, e = os.Lstat(destination); !os.IsNotExist(e) {
+		return errors.New("prepared source destination exists or unavailable")
+	}
+	final := destination
+	destination, e = os.MkdirTemp(filepath.Dir(final), ".prepared-source-stage-")
+	if e != nil {
 		return e
 	}
-	ok := false
-	defer func() {
-		if !ok {
-			os.RemoveAll(destination)
-		}
-	}()
+	defer os.RemoveAll(destination)
 	root, e := os.OpenRoot(project)
 	if e != nil {
 		return e
 	}
 	defer root.Close()
 	for _, f := range now.Files {
+		if e = ctx.Err(); e != nil {
+			return e
+		}
 		b, e := read(root, f.Path)
 		if e != nil {
 			return e
@@ -201,21 +207,120 @@ func Materialize(ctx context.Context, project, destination string, want Plan) er
 		if e = os.MkdirAll(filepath.Dir(target), 0700); e != nil {
 			return e
 		}
-		if e = os.WriteFile(target, b, 0600); e != nil {
+		if e = writeSynced(target, b); e != nil {
+			return e
+		}
+		if checkpoint != nil {
+			if e = checkpoint("copied"); e != nil {
+				return e
+			}
+		}
+	}
+	if e = writeSynced(filepath.Join(destination, "app/Dockerfile"), []byte(now.Dockerfile)); e != nil {
+		return e
+	}
+	if e = writeSynced(filepath.Join(destination, "app/.dockerignore"), []byte(".env\n.env.*\n.git\n")); e != nil {
+		return e
+	}
+	if e = VerifySnapshot(destination, now); e != nil {
+		return e
+	}
+	dirs := []string{}
+	if e = filepath.WalkDir(destination, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	}); e != nil {
+		return e
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
+	for _, d := range dirs {
+		if e = syncDirectory(d); e != nil {
 			return e
 		}
 	}
-	if e = os.WriteFile(filepath.Join(destination, "app/Dockerfile"), []byte(now.Dockerfile), 0600); e != nil {
+	if e = ctx.Err(); e != nil {
 		return e
 	}
-	if e = os.WriteFile(filepath.Join(destination, "app/.dockerignore"), []byte(".env\n.env.*\n.git\n"), 0600); e != nil {
+	if checkpoint != nil {
+		if e = checkpoint("prepared"); e != nil {
+			return e
+		}
+	}
+	if _, e = os.Lstat(final); !os.IsNotExist(e) {
+		return errors.New("prepared source destination appeared")
+	}
+	if e = os.Rename(destination, final); e != nil {
 		return e
 	}
-	ok = true
-	return nil
+	return syncDirectory(filepath.Dir(final))
+}
+func writeSynced(path string, b []byte) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	_, e = f.Write(b)
+	if e == nil {
+		e = f.Sync()
+	}
+	return errors.Join(e, f.Close())
+}
+func syncDirectory(path string) error {
+	d, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 func VerifySnapshot(dir string, p Plan) error {
+	st, e := os.Lstat(dir)
+	if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return errors.New("prepared source snapshot must be real directory")
+	}
+	allowed := map[string]bool{"app/Dockerfile": true, "app/.dockerignore": true}
+	for _, f := range p.Files {
+		allowed[snapshotTarget(p, f.Path)] = true
+	}
+	count := 0
+	visited := 0
+	if e = filepath.WalkDir(dir, func(name string, d os.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		visited++
+		if visited > 1024 {
+			return errors.New("prepared snapshot exceeds traversal bound")
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return errors.New("snapshot symlink excluded")
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, e := filepath.Rel(dir, name)
+		if e != nil {
+			return e
+		}
+		rel = filepath.ToSlash(rel)
+		if !allowed[rel] {
+			return errors.New("unexpected prepared snapshot input")
+		}
+		count++
+		return nil
+	}); e != nil {
+		return e
+	}
+	if count != len(allowed) {
+		return errors.New("prepared snapshot selected inputs missing")
+	}
+
 	root, e := os.OpenRoot(dir)
 	if e != nil {
 		return e
@@ -251,4 +356,18 @@ func VerifySnapshot(dir string, p Plan) error {
 		return errors.New("snapshot ignore metadata changed")
 	}
 	return nil
+}
+
+func snapshotTarget(p Plan, name string) string {
+	for _, v := range p.Spec.AgentFiles {
+		if v == name {
+			return "agent/" + strings.TrimPrefix(name, p.Spec.AgentContext+"/")
+		}
+	}
+	for _, v := range p.Spec.FixtureFiles {
+		if v == name {
+			return "fixtures/" + name
+		}
+	}
+	return "app/" + name
 }
