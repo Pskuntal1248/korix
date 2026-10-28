@@ -15,6 +15,9 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
+	"github.com/Pskuntal1248/korix/internal/onboarding"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"go.yaml.in/yaml/v3"
 )
 
 // Opt-in integration runs the ACTUAL LangGraph agent process and HTTP broker
@@ -84,10 +87,37 @@ func nativeCLI(t *testing.T, process bool) {
 		yml = strings.Replace(yml, "tools: [get_env, set_env, http_get, llm, submit]", "tools: [get_env, set_env, restart_app, http_get, llm, submit]", 1)
 		yml = strings.Replace(yml, "id: config-propagation-invalid, version: '1', target: app, key: APP_MODE, value: broken", "id: service-process-crash, version: '1', target: app", 1)
 	}
+
+	// The public own-app compiler, not a directly authored internal scenario,
+	// supplies this single-container run input. Preservation is independent.
+	parsed, e := scenario.Parse(strings.NewReader(yml))
+	if e != nil {
+		t.Fatal(e)
+	}
+	parsed.Checks = append(parsed.Checks, scenario.Check{ID: "unrelated", Type: scenario.CheckHTTP, Path: "/unrelated"})
+	parsed.Preserve = []string{"unrelated"}
+	p := onboarding.Profile{APIVersion: onboarding.Version, Name: parsed.Metadata.Name, Single: &onboarding.Single{Image: parsed.App.Image, Build: parsed.App.Build, Port: parsed.App.Port, Health: parsed.App.Health, WritablePaths: parsed.App.WritablePaths}, Incident: *parsed.Incident, Agent: parsed.Agent, Checks: parsed.Checks, Preserve: parsed.Preserve, Limits: parsed.Limits}
+	profileBytes, e := yaml.Marshal(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	profilePath := filepath.Join(project, "owned-input.yaml")
+	os.WriteFile(profilePath, profileBytes, 0600)
+	code, generated, errs := do("onboard", "--project", project, "--scenario", profilePath)
+	if code != 0 {
+		t.Fatal(code, errs)
+	}
+	yml = generated
 	path := filepath.Join(project, "own-app.yaml")
 	os.WriteFile(path, []byte(yml), 0600)
 	fb := &fakeBackend{}
 	useFake(t, fb)
+	fb.srv.Close()
+	fb.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/unrelated" && !fb.healthy.Load() {
+			w.WriteHeader(500)
+		}
+	}))
 	af := &agentFake{fakeBackend: fb, env: map[string]string{"APP_MODE": "ok"}}
 	oldB, oldS, oldE, oldBroker := newAgentBackend, agentStart, agentExec, newBroker
 	t.Cleanup(func() { newAgentBackend, agentStart, agentExec, newBroker = oldB, oldS, oldE, oldBroker })
