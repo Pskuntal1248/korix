@@ -6,6 +6,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runstore"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"time"
 )
 
@@ -21,6 +22,12 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 	for _, k := range []string{"mode", "passed", "scored", "class", "reason", "fault_manifested", "repair_passed"} {
 		if b := source[k]; len(b) > 0 {
 			out[k] = b
+		}
+	}
+	if b := source["source_repair"]; len(b) > 0 {
+		var v sourcerepair.Summary
+		if json.Unmarshal(b, &v) == nil && v.Builds >= 0 && v.Builds <= 4 && v.Deployments >= 0 && v.Deployments <= v.Builds {
+			out["source_repair"], _ = json.Marshal(v)
 		}
 	}
 	// Expose only independent verdict booleans/counts, never hidden labels,
