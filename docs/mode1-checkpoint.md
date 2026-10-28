@@ -62,7 +62,12 @@ do not describe all mode1 paths as runtime-verified. No paid model/infra was
 used for these changes. No laptop check is requested during the college/status
 checkpoint. Continue work after status; completion is a separate evidence bar.
 
-Focused contracts: [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md), [CPU quota](cpu-quota.md),
+Declared flat JSON file config repair now joins the own-app native TCP/data
+path with a separate config volume, explicit native key tool and restart
+probe. Local actual-process checks use fake Docker/scripted model replies;
+this adds no new real-Docker or model-quality evidence.
+
+Focused contracts: [JSON file config](json-file-config.md), [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md), [CPU quota](cpu-quota.md),
 [direct data oracle](direct-data-oracle.md),
 [runtime invariants](runtime-invariants.md),
 [runtime identities](runtime-identities.md),
