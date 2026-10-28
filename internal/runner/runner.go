@@ -310,7 +310,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		if data != nil && !data.Passed {
 			return failure.New(failure.Environment, "fault_changed_preserved_data", errors.New("seeded fixture changed before agent handoff"))
 		}
-		v, e := verifyRuntimeInvariants(c, b)
+		v, e := verifyFaultRuntimeInvariants(c, b)
 		if e != nil {
 			return failure.New(failure.Environment, "fault_invariants_unverifiable", e)
 		}
