@@ -1,0 +1,83 @@
+# Bounded PostgreSQL graph adapter
+
+Korix now has an explicit PostgreSQL data declaration for a reviewed synthetic
+own-app graph. This is a narrow adapter, not general PostgreSQL or SREGym parity.
+
+## Contract
+
+`app.data.postgres` selects `service`, `volume`, `mount`, `fixture` and an explicit
+`verification_policy` (`exact` or `preserve-original`). The service is a
+nonprimary TCP5432 leaf, image exactly `postgres:16-alpine`, no build/command,
+exactly three non-secret environment entries: `POSTGRES_HOST_AUTH_METHOD=trust`,
+`POSTGRES_USER=postgres`, `POSTGRES_DB=postgres`. Its only declared mount is an
+exclusive writable run-owned volume at `/var/lib/postgresql/data`. No external
+host, DSN, password, password-file or arbitrary SQL script is accepted.
+
+Trust authentication is deliberately synthetic. It is confined to the existing
+run-owned internal application network, not a production credential workflow.
+Apps remain read-only-root. The adapter adds only a bounded noexec/nosuid/nodev
+`/var/run/postgresql` tmpfs for the official entrypoint's temporary initialization
+server and local socket. No writable root, host mount or extra capability is added.
+The official entrypoint's default initialization path is preserved.
+
+Fixtures explicitly use `korix/postgres-fixture-v1alpha1`. Their typed table
+shape is the same bounded declarative structure as existing fixtures, but SQLite
+fixture versions are rejected at the PostgreSQL entry point. INTEGER is mapped
+to BIGINT; TEXT and null are supported. Primary keys are required. REAL, NUL text,
+unknown fields, symlinked fixture paths and unsupported combinations are refused.
+SQLite backup/table-loss/acknowledged-write/replay declarations cannot be combined
+with this adapter. Added rows with preserve-original are not ACK receipt proof.
+
+The selected server starts and reaches readiness before controller seed. Seed
+refuses existing public tables and runs transactionally. Seed is independently
+checked before a dependent app starts. Grading uses fixed local-socket `psql`
+commands, not application-reported counts. Checks include selected volume labels
+and live container mount, cluster system identifier, writable primary role,
+fsync/full_page_writes/synchronous_commit, declared column order/types/nullability/
+primary keys and original row values. Failure to observe identity/settings/mount
+or direct data is unscored and latched, not healthy-by-default. Content mismatch
+is a scored data failure. Restart probes use the same direct checks.
+
+`test/multiservice/postgres-compose.yaml` and `postgres-scenario.yaml` show the
+explicit local example. The API onboarding profile uses `data.postgres` with the
+same declaration; the generated API contract includes it. API model execution
+remains disabled. Public history excludes fixture/cluster identities and values;
+private run artifacts retain seed evidence under the existing private boundary.
+
+## Development evidence and remaining runtime evidence
+
+The official PostgreSQL16.10 release archive was SHA256 checked and built to a
+temporary prefix with no system install. Tests actually run initdb, postgres,
+psql, a Python HTTP app and a Python/LangGraph agent through the shared graph
+runner. Positive cases repair manifested config failure and retain data after
+server restart. Negative cases cover no repair, original row corruption/deletion,
+changed server durability settings, wrong live mount, changed cluster identity
+and unavailable direct evidence. Added-row policy is tested separately.
+
+Authenticated API tests run actual local database/app processes through
+onboarding, shared execution, result/export and reopen for passed, failed and
+cancelled runs. Container/image/network replies and API agent choices are
+simulated. The separate joined graph test runs the actual Python/LangGraph native
+tool loop against a scripted zero-cost provider. This proves protocol/lifecycle
+behavior, not real-model repair intelligence.
+
+No real Docker validation of this adapter has been performed. The official image
+entrypoint and read-only-root/tmpfs behavior still need an authorized real-Docker
+run. Local server tests are not container, replica membership, replication,
+production-auth, power-loss, transaction workload or generic imported-app proof.
+The image tag is resolved/pinned by the existing runtime identity path during a
+run, not a promise that future tag bytes are identical.
+
+Run the bounded native evidence with explicit local prerequisites:
+
+```
+KORIX_NATIVE_POSTGRES=/path/to/postgres16/bin \
+KORIX_NATIVE_PYTHON=/path/to/pinned/python \
+go test -race -count=1 ./internal/postgresdata ./internal/graphbackend ./cmd/korix -run Postgres
+```
+
+Official implementation reference inspected:
+https://raw.githubusercontent.com/docker-library/postgres/master/docker-entrypoint.sh
+
+Official source release:
+https://www.postgresql.org/ftp/source/v16.10/
