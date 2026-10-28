@@ -44,3 +44,28 @@ func TestDetachedExceptionLeavesOtherInvariantsStrict(t *testing.T) {
 		t.Fatal("arbitrary exemption")
 	}
 }
+
+func TestCPUFaultExceptionChangesOnlyQuota(t *testing.T) {
+	f := &fake{}
+	b, _ := setup(t, f)
+	if e := b.Setup(context.Background(), scn("app:latest")); e != nil {
+		t.Fatal(e)
+	}
+	original := b.Exec
+	for _, bad := range []bool{false, true} {
+		b.Exec = func(c context.Context, a ...string) (string, error) {
+			o, e := original(c, a...)
+			if len(a) > 3 && a[3] == dockercli.InvariantFormat {
+				o = strings.Replace(o, `"nano_cpus":0`, `"nano_cpus":50000000`, 1)
+				if bad {
+					o = strings.Replace(o, `"memory":268435456`, `"memory":536870912`, 1)
+				}
+			}
+			return o, e
+		}
+		v, e := b.VerifyCPUFaultInvariant(context.Background(), 50000000)
+		if e != nil || v.Passed == bad {
+			t.Fatal(v, e, bad)
+		}
+	}
+}
