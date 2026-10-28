@@ -17,10 +17,11 @@ import (
 )
 
 type Config struct {
-	Service string `yaml:"service" json:"service"`
-	Volume  string `yaml:"volume" json:"volume"`
-	Archive string `yaml:"archive" json:"archive"`
-	Table   string `yaml:"table" json:"table"`
+	Snapshot string `yaml:"snapshot,omitempty" json:"snapshot,omitempty"`
+	Service  string `yaml:"service" json:"service"`
+	Volume   string `yaml:"volume" json:"volume"`
+	Archive  string `yaml:"archive" json:"archive"`
+	Table    string `yaml:"table" json:"table"`
 }
 type Plan struct {
 	Config Config        `json:"config"`
@@ -34,6 +35,9 @@ var Script string
 
 func Prepare(c Config, g application.ComposePlan, d dataseed.Plan) (Plan, error) {
 	p := Plan{Config: c, Data: d}
+	if c.Snapshot != "" && c.Snapshot != "before-acknowledged" {
+		return p, errors.New("unsupported snapshot timing")
+	}
 	if c.Service != d.Config.Service || c.Volume == d.Config.Volume || !path.IsAbs(c.Archive) || path.Clean(c.Archive) != c.Archive || strings.ContainsAny(c.Archive, "\x00\r\n") || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$`).MatchString(path.Base(c.Archive)) {
 		return p, errors.New("recovery needs distinct archive volume-root file on seeded service")
 	}
