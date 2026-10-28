@@ -19,6 +19,7 @@ type Report struct {
 	TablesChecked int  `json:"tables_checked"`
 }
 
+func ValidatePrepared(p dataseed.Prepared) error { return checked(p) }
 func checked(p dataseed.Prepared) error {
 	b, e := json.Marshal(p.Fixture)
 	if e != nil {
