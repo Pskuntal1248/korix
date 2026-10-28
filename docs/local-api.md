@@ -131,3 +131,9 @@ or violation details are exposed by this projection. Failed checkpoint results
 remain unscored. The history-list route stays summary-only; select a run for
 the detail/result projection. Tests close and reopen the store before reading
 history/detail/result. This is backend behavior, not a completed frontend.
+
+Run result/detail may include `service_liveness` with only `verified`, `passed`
+and `services_checked` (0..4). Stopped service identities stay private. A stopped
+required service remains independent of functional/data/topology results and
+can fail a run whose API checks pass. Unreadable state is unscored. Absence of
+the field means no result was collected, not proof all services were running.
