@@ -165,3 +165,18 @@ func TestNativeServiceHTTPArgumentContract(t *testing.T) {
 		}
 	}
 }
+
+func TestReconnectNativeSchemaAndArgumentBoundary(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"reconnect_service"}}}
+	if len(b.nativeTools()) != 1 {
+		t.Fatal("schema missing")
+	}
+	for _, args := range []string{`{}`, `{"service":"db","network":"host"}`, `{"service":null}`} {
+		if e := b.validCall(ToolCall{ID: "one", Type: "function", Function: FunctionCall{Name: "reconnect_service", Arguments: args}}); e == nil {
+			t.Fatal("accepted", args)
+		}
+	}
+	if e := b.validCall(ToolCall{ID: "one", Type: "function", Function: FunctionCall{Name: "reconnect_service", Arguments: `{"service":"db"}`}}); e != nil {
+		t.Fatal(e)
+	}
+}
