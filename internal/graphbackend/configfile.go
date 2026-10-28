@@ -31,7 +31,7 @@ func (b *Backend) configOperation(c context.Context, op, key, value string) (map
 	}
 	values, e := configfile.Run(c, *p, op, key, value, func(c context.Context, argv ...string) (string, error) {
 		name := "korix-config-" + b.RunID
-		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "config-helper"), Network: "none", ReadOnly: true, MemoryMB: 64, CPUs: "0.25", PIDs: 16, Volumes: []dockercli.VolumeMount{{Name: volume, Target: p.Mount, NoCopy: true}}, Command: argv})
+		args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "config-helper"), Network: "none", ReadOnly: true, MemoryMB: 64, CPUs: "0.25", PIDs: 16, Volumes: []dockercli.VolumeMount{{Name: volume, Target: p.Mount, NoCopy: true, ReadOnly: op == "read"}}, Command: argv})
 		if e != nil {
 			return "", e
 		}
