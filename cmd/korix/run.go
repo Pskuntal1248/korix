@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"io"
 	"os"
@@ -150,6 +151,22 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			}
 			ab = graph
 		}
+		if admitted.Source != nil {
+			configure, ok := ab.(interface {
+				ConfigureSource(sourcerepair.Plan, string, func(sourcerepair.Event) error) error
+			})
+			if !ok {
+				fmt.Fprintln(errw, "source repair backend unavailable")
+				return 3
+			}
+			e := configure.ConfigureSource(*admitted.Source, filepath.Join(dir, "source-candidate"), func(ev sourcerepair.Event) error {
+				return appendSourceEvidence(filepath.Join(dir, "source-repair.jsonl"), ev)
+			})
+			if e != nil {
+				fmt.Fprintln(errw, e)
+				return 3
+			}
+		}
 		a, closer, err := newAgentWithEnv(s, ab, runID, dir, *envFile)
 		if err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
@@ -201,13 +218,14 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			return 3
 		}
 	}
-	if admitted.Recovery != nil || admitted.Config != nil || admitted.Acknowledged != nil {
+	if admitted.Source != nil || admitted.Recovery != nil || admitted.Config != nil || admitted.Acknowledged != nil {
 		raw, e := json.MarshalIndent(struct {
 			APIVersion   string `json:"api_version"`
 			Config       any    `json:"config,omitempty"`
 			Acknowledged any    `json:"acknowledged,omitempty"`
 			Recovery     any    `json:"recovery,omitempty"`
-		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Acknowledged, admitted.Recovery}, "", "  ")
+			Source       any    `json:"source,omitempty"`
+		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Acknowledged, admitted.Recovery, admitted.Source}, "", "  ")
 		if e == nil {
 			e = durableEvidence(filepath.Join(dir, "run-contract.json"), append(raw, '\n'))
 		}
@@ -329,4 +347,23 @@ func appendRecoveryEvidence(path string, event sqliterecovery.Event) error {
 		return e
 	}
 	return ce
+}
+
+func appendSourceEvidence(path string, ev sourcerepair.Event) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(f).Encode(ev); e == nil {
+		e = f.Sync()
+	}
+	e = errors.Join(e, f.Close())
+	if e != nil {
+		return e
+	}
+	d, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
