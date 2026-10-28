@@ -123,12 +123,31 @@ func (b *Backend) injectTableLoss(c context.Context, f scenario.Fault) (runner.I
 	v.Evidence = "declared SQLite table absent; independent retained archive digest verified; unrelated data and final recovery graded separately"
 	return v, nil
 }
-func (b *Backend) RestoreSQLiteBackup(c context.Context, id string) (string, error) {
+func (b *Backend) RestoreSQLiteBackup(c context.Context, id string) (note string, err error) {
+	// Once a durable restore attempt starts, every uncertain effect/receipt failure
+	// invalidates scoring even if the agent ignores the tool error and submits.
+	if b.restoreAttempted || b.recoveryEvidenceError != nil {
+		return "", errors.New("restore already attempted or evidence unavailable; no retry")
+	}
+
 	if !b.recoveryGrant || b.recoveryPlan == nil || id != b.recoveryPlan.Config.Service || !b.recoveryLost || b.recoveryHash == "" {
 		return "", errors.New("no confirmed table-loss recovery for service")
 	}
 	if _, e := b.recoveryOperation(c, "missing"); e != nil {
 		return "", errors.New("selected table must still be absent before restore")
+	}
+
+	b.restoreAttempted = true
+	defer func() {
+		if err != nil {
+			b.recoveryEvidenceError = errors.New("restore incomplete or evidence unavailable; no retry")
+		}
+	}()
+	if b.RecoverySink == nil {
+		return "", errors.New("restore durable sink unavailable")
+	}
+	if e := b.RecoverySink(sqliterecovery.Event{State: "restore_intent", ArchiveSHA256: b.recoveryHash}); e != nil {
+		return "", errors.New("restore intent persistence failed before effects")
 	}
 	if e := b.stopForRecovery(c, id); e != nil {
 		return "", e
@@ -139,7 +158,6 @@ func (b *Backend) RestoreSQLiteBackup(c context.Context, id string) (string, err
 	if _, e := b.RestartService(c, id); e != nil {
 		return "", e
 	}
-	b.recoveryRestored = true
 	var v *dataseed.Verification
 	var e error
 	if b.recoveryPlan.Config.Snapshot == "before-acknowledged" {
@@ -158,6 +176,7 @@ func (b *Backend) RestoreSQLiteBackup(c context.Context, id string) (string, err
 	}(), ArchiveSHA256: b.recoveryHash}); e != nil {
 		return "", errors.New("restore evidence persistence failed")
 	}
+	b.recoveryRestored = true
 	if b.recoveryPlan.Config.Snapshot == "before-acknowledged" {
 		return "retained pre-work archive restored; acknowledged tail still requires explicit replay; strict final oracle not yet satisfied", nil
 	}
@@ -203,7 +222,7 @@ func (b *Backend) verifyRecoveryBase(c context.Context) (*dataseed.Verification,
 	return b.VerifySeededData(c)
 }
 func (b *Backend) ReplayAcknowledgedWork(c context.Context, id string) (string, error) {
-	if !b.replayGrant || b.replayUsed || b.recoveryPlan == nil || b.recoveryPlan.Config.Snapshot != "before-acknowledged" || id != b.recoveryPlan.Config.Service || !b.recoveryRestored || b.ackPlan == nil || b.AckReport == nil || !b.AckReport.Passed || b.ReplaySink == nil {
+	if b.recoveryEvidenceError != nil || !b.replayGrant || b.replayUsed || b.recoveryPlan == nil || b.recoveryPlan.Config.Snapshot != "before-acknowledged" || id != b.recoveryPlan.Config.Service || !b.recoveryRestored || b.ackPlan == nil || b.AckReport == nil || !b.AckReport.Passed || b.ReplaySink == nil {
 		return "", errors.New("no confirmed one-attempt acknowledged recovery tail")
 	}
 	if e := ackwork.ValidateReceipts(*b.ackPlan, *b.AckReport); e != nil {
