@@ -7,7 +7,16 @@ import (
 )
 
 func (b *Backend) VerifyRuntimeInvariants(ctx context.Context) (runner.RuntimeInvariants, error) {
+
 	v := runner.RuntimeInvariants{Checked: true, Passed: true, Scope: "all declared app services' selected runtime projection; helpers, volumes' contents and network policy beyond attachment are excluded"}
+	if e := b.verifyConfigProjection(ctx, false); e != nil {
+		if e == errConfigChanged {
+			v.Passed = false
+			v.Violations = append(v.Violations, "declared_json_config_changed")
+		} else {
+			return v, e
+		}
+	}
 	if len(b.order) == 0 {
 		return v, errors.New("graph invariant baseline unavailable")
 	}
@@ -23,3 +32,26 @@ func (b *Backend) VerifyRuntimeInvariants(ctx context.Context) (runner.RuntimeIn
 	}
 	return v, nil
 }
+
+func (b *Backend) verifyConfigProjection(c context.Context, fault bool) error {
+	if b.configPlan == nil {
+		return nil
+	}
+	values, e := b.configOperation(c, "read", "", "")
+	if e != nil {
+		return e
+	}
+	for key, want := range b.configPlan.Config.Values {
+		if fault {
+			if injected, ok := b.configFaultValues[key]; ok {
+				want = injected
+			}
+		}
+		if values[key] != want {
+			return errConfigChanged
+		}
+	}
+	return nil
+}
+
+var errConfigChanged = errors.New("declared JSON config projection changed")
