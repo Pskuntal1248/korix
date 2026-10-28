@@ -29,3 +29,21 @@ func verifyRuntimeInvariants(ctx context.Context, b Backend) (*RuntimeInvariants
 	}
 	return &v, nil
 }
+
+// A runtime may allow only its confirmed injected fault at the pre-agent
+// boundary. Final grading deliberately uses the strict original invariant.
+func verifyFaultRuntimeInvariants(ctx context.Context, b Backend) (*RuntimeInvariants, error) {
+	if v, ok := b.(interface {
+		VerifyFaultRuntimeInvariants(context.Context) (RuntimeInvariants, error)
+	}); ok {
+		one, e := v.VerifyFaultRuntimeInvariants(ctx)
+		if e != nil {
+			return nil, e
+		}
+		if !one.Checked {
+			return nil, errors.New("fault invariants not checked")
+		}
+		return &one, nil
+	}
+	return verifyRuntimeInvariants(ctx, b)
+}
