@@ -110,3 +110,15 @@ func TestNetworkIsolationAdmissionIsGraphDependencyOnly(t *testing.T) {
 		t.Fatal("single isolation admitted")
 	}
 }
+
+func TestRestartProbeDeclaredTargetAdmission(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	s, e := scenario.Load("../../test/multiservice/native-port-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.RestartProbe = []string{"outside"}
+	if _, e = Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+		t.Fatal("unknown restart target")
+	}
+}
