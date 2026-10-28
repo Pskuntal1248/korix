@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
+	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"sort"
 	"time"
 )
@@ -107,10 +108,11 @@ type Health struct {
 }
 
 type Data struct {
-	Acknowledged *ackwork.Config  `yaml:"acknowledged,omitempty"`
-	Seed         *dataseed.Config `yaml:"seed,omitempty"`
-	Schema       string           `yaml:"schema,omitempty"`   // schema or migrations path
-	Fixtures     string           `yaml:"fixtures,omitempty"` // fixture path
+	Recovery     *sqliterecovery.Config `yaml:"recovery,omitempty"`
+	Acknowledged *ackwork.Config        `yaml:"acknowledged,omitempty"`
+	Seed         *dataseed.Config       `yaml:"seed,omitempty"`
+	Schema       string                 `yaml:"schema,omitempty"`   // schema or migrations path
+	Fixtures     string                 `yaml:"fixtures,omitempty"` // fixture path
 }
 
 // Incident references an entry in the postmortem-derived library.
@@ -127,6 +129,7 @@ type Incident struct {
 type FaultType string
 
 const (
+	FaultSQLiteTableLoss  FaultType = "sqlite_table_loss"
 	FaultConfigKeyMissing FaultType = "config_key_missing"
 	FaultCPUQuota         FaultType = "cpu_quota"
 	FaultNetworkIsolation FaultType = "network_isolation"
