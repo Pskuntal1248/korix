@@ -78,7 +78,7 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		response[name] = json.RawMessage(b)
 		found = true
 	}
-	for _, name := range []string{"fresh-work.jsonl", "postgres-lock.jsonl", "source-repair.jsonl", "runtime-recovery.jsonl", "ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "sqlite-recovery.jsonl", "acknowledged-replay.jsonl", "trajectory-private.jsonl"} {
+	for _, name := range []string{"fresh-write-receipts.jsonl", "fresh-work.jsonl", "postgres-lock.jsonl", "source-repair.jsonl", "runtime-recovery.jsonl", "ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "sqlite-recovery.jsonl", "acknowledged-replay.jsonl", "trajectory-private.jsonl"} {
 		b, e := read(name)
 		if os.IsNotExist(e) {
 			missing = append(missing, name)
@@ -115,6 +115,10 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 	}
 	if raw, ok := response["run-contract.json"].(json.RawMessage); ok {
 		var contract struct {
+			Fresh *struct {
+				Rows   int    `json:"rows"`
+				SHA256 string `json:"sha256"`
+			} `json:"fresh"`
 			Source       *sourcerepair.Plan `json:"source"`
 			Acknowledged *struct {
 				Rows   int    `json:"rows"`
@@ -143,6 +147,24 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 				return 3
 			}
 			response["acknowledged_recovery"] = view
+		}
+		if contract.Fresh != nil {
+			events := []ackwork.Event{}
+			if rows, ok := response["fresh-write-receipts.jsonl"].([]json.RawMessage); ok {
+				for _, raw := range rows {
+					var ev ackwork.Event
+					if json.Unmarshal(raw, &ev) != nil {
+						return 3
+					}
+					events = append(events, ev)
+				}
+			}
+			view, e := ackwork.InspectRecovery(contract.Fresh.Rows, contract.Fresh.SHA256, events)
+			if e != nil {
+				fmt.Fprintln(errw, "fresh recovery unverified:", e)
+				return 3
+			}
+			response["fresh_recovery"] = view
 		}
 		if contract.Source != nil {
 			var events []sourcerepair.Event
