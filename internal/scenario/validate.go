@@ -487,6 +487,9 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			}
 		}
 		if f.Type == FaultPostgresLock {
+			if s.Stability == nil || s.Stability.Samples < 5 || s.Stability.Interval.Duration < 2*time.Second || time.Duration(s.Stability.Samples-1)*s.Stability.Interval.Duration < 8*time.Second {
+				add(p, "lock adapter requires at least five stability samples across at least8s")
+			}
 			if s.App.Data == nil || s.App.Data.Postgres == nil || s.App.Compose == nil || f.Target != s.App.Data.Postgres.Service || len(s.Faults) != 1 || len(f.Params) != 1 || !idRe.MatchString(f.Params["table"]) {
 				add(p, "one declared PostgreSQL table lock required")
 			}
