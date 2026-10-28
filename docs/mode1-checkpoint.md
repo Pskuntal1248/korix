@@ -129,3 +129,11 @@ inspect-run without resuming or changing original grades/history. An actual
 killed-controller test uses simulated Docker; no new daemon/model proof. See
 [abandoned runtime recovery](abandoned-run-recovery.md). Global daemon concurrency,
 automatic resumption and complete host-death recovery remain open.
+
+
+The own-app compiler now also admits an explicit single owned image or local
+Dockerfile plus port/readiness, not only the Compose route. It preserves owner
+checks and pinned incident/agent inputs, rejects mixed/graph-only requirements
+and never invents build/start/business truth. Both native single-app CLI repair
+flows now consume its generated configuration and verify preservation/history.
+Docker/provider remain simulated; this does not close general code-only import.
