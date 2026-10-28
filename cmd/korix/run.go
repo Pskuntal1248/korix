@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"io"
 	"os"
 	"os/signal"
@@ -126,6 +127,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			graph.AckSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
 			}
+			graph.RecoverySink = func(event sqliterecovery.Event) error {
+				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
+			}
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
 			if admitted.Data != nil {
 				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
@@ -148,6 +152,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			}
 			graph.AckSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
+			}
+			graph.RecoverySink = func(event sqliterecovery.Event) error {
+				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
 			}
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
 			if admitted.Data != nil {
@@ -177,12 +184,13 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			return 3
 		}
 	}
-	if admitted.Config != nil || admitted.Acknowledged != nil {
+	if admitted.Recovery != nil || admitted.Config != nil || admitted.Acknowledged != nil {
 		raw, e := json.MarshalIndent(struct {
 			APIVersion   string `json:"api_version"`
 			Config       any    `json:"config,omitempty"`
 			Acknowledged any    `json:"acknowledged,omitempty"`
-		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Acknowledged}, "", "  ")
+			Recovery     any    `json:"recovery,omitempty"`
+		}{"korix/run-contract-v1alpha1", admitted.Config, admitted.Acknowledged, admitted.Recovery}, "", "  ")
 		if e == nil {
 			e = durableEvidence(filepath.Join(dir, "run-contract.json"), append(raw, '\n'))
 		}
@@ -289,4 +297,19 @@ func appendAckEvidence(path string, event ackwork.Event) error {
 		return e
 	}
 	return errors.Join(directory.Sync(), directory.Close())
+}
+
+func appendRecoveryEvidence(path string, event sqliterecovery.Event) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(f).Encode(event); e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	return ce
 }
