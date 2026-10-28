@@ -20,6 +20,7 @@ import (
 )
 
 type Backend struct {
+	Images              []dockercli.ImageIdentity
 	DataEvidence        *dataseed.Evidence
 	ExpectedDataSHA256  string
 	ExpectedInputDigest string
@@ -361,4 +362,12 @@ func (b *Backend) RestartApp(c context.Context) (string, error) {
 		}
 	}
 	return note, nil
+}
+
+func (b *Backend) RuntimeImages() []dockercli.ImageIdentity {
+	out := append([]dockercli.ImageIdentity(nil), b.Images...)
+	for _, id := range b.order {
+		out = append(out, b.services[id].RuntimeImages()...)
+	}
+	return out
 }
