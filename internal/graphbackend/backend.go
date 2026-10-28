@@ -183,7 +183,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.postgresIdentity = nil
 	b.postgresEvidenceError = nil
 	if s.App.Data != nil && s.App.Data.Postgres != nil {
-		if s.App.Data.Seed != nil || s.App.Data.Acknowledged != nil || s.App.Data.Recovery != nil {
+		if s.App.Data.Seed != nil || s.App.Data.Recovery != nil {
 			return errors.New("unsupported PostgreSQL data combination")
 		}
 		p, e := postgresdata.Prepare(b.ProjectDir, *s.App.Data.Postgres, plan, s.App.Compose.Service)
@@ -344,10 +344,16 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	b.ackPlan = nil
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
-		if dataPlan == nil || b.AckSink == nil {
+		if (dataPlan == nil && b.postgresPlan == nil) || b.AckSink == nil {
 			return errors.New("ack work needs seed and durable receipt sink")
 		}
-		p, e := ackwork.Prepare(b.ProjectDir, *s.App.Data.Acknowledged, *dataPlan)
+		var p ackwork.Plan
+		var e error
+		if b.postgresPlan != nil {
+			p, e = ackwork.PreparePostgres(b.ProjectDir, *s.App.Data.Acknowledged, b.postgresPlan.Prepared, b.postgresPlan.Config.VerificationPolicy)
+		} else {
+			p, e = ackwork.Prepare(b.ProjectDir, *s.App.Data.Acknowledged, *dataPlan)
+		}
 		if e != nil {
 			return e
 		}
@@ -366,7 +372,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if e != nil {
 			return e
 		}
-		if dataPlan != nil && dataPlan.Config.Volume == p.Config.Volume {
+		if (dataPlan != nil && dataPlan.Config.Volume == p.Config.Volume) || (b.postgresPlan != nil && b.postgresPlan.Config.Volume == p.Config.Volume) {
 			return errors.New("separate config/data volumes required")
 		}
 		configPlan = &p
