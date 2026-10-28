@@ -122,3 +122,25 @@ func TestFaultTimeAcknowledgedPlan(t *testing.T) {
 		t.Fatal(phases(p))
 	}
 }
+
+func TestDuringRepairAcceptedWorkPlan(t *testing.T) {
+	s, e := scenario.Load("../../test/multiservice/ack-work-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.App.Data.Acknowledged.Timing = "during-repair"
+	p, e := Build(s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	positions := map[string]int{}
+	for i, step := range p.Steps {
+		positions[step.Phase] = i
+	}
+	if positions["during-repair-acknowledged-work"] <= positions[PhaseFaultPreservation] || positions["during-repair-acknowledged-work"] >= positions[PhaseAgent] {
+		t.Fatal(phases(p))
+	}
+	if _, ok := positions["acknowledged-work"]; ok {
+		t.Fatal("also executes prefault writes")
+	}
+}
