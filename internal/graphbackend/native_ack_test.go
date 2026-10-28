@@ -3,6 +3,7 @@ package graphbackend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -181,12 +182,37 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
+
+	helperDrift := ""
+	originalExec := b.Exec
+	b.Exec = func(c context.Context, a ...string) (string, error) {
+		if len(a) > 0 && a[0] == "run" {
+			line := strings.Join(a, " ")
+			helper := false
+			for _, role := range []string{"data-seed", "data-oracle", "config-helper", "sqlite-recovery", "observer"} {
+				helper = helper || strings.Contains(line, "korix.role="+role)
+			}
+			if helper && b.helperImageID != "" {
+				if strings.Contains(line, " "+fixedHelperReference+" ") || !strings.Contains(line, " "+b.helperImageID+" ") {
+					t.Fatal("helper not pinned", a)
+				}
+			}
+		}
+		if helperDrift != "" && len(a) == 5 && a[0] == "container" && a[1] == "inspect" && a[3] == "{{.Image}}" && strings.HasPrefix(a[4], "korix-config-") {
+			if helperDrift == "helper-image-missing" {
+				return "", errors.New("injected identity failure")
+			}
+			return "sha256:" + strings.Repeat("f", 64), nil
+		}
+		return originalExec(c, a...)
+	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
+	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "helper-image-drift", "helper-image-missing", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
 		}
+		helperDrift = ""
 		s.App.Data.Acknowledged.Timing = ""
 		if strings.HasPrefix(mode, "fault-time-") {
 			s.App.Data.Acknowledged.Timing = "after-fault"
@@ -311,6 +337,15 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 					return fmt.Errorf("test mutation failed %s: %w", out, e)
 				}
 			}
+
+			if streamErr == nil && (mode == "helper-image-drift" || mode == "helper-image-missing") {
+				helperDrift = mode
+				// A failed observation cannot be erased by an ignored error then a healthy response.
+				if _, e := b.configOperation(c, "read", "", ""); e == nil || b.EvidenceError() == nil {
+					t.Fatal("helper identity failure not latched", mode, e, b.EvidenceError(), b.helperImageID)
+				}
+				helperDrift = ""
+			}
 			return streamErr
 		})
 		l, e := ledger.Open(filepath.Join(t.TempDir(), "ledger.jsonl"), b.RunID)
@@ -367,7 +402,11 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("checkpoint roundtrip", err)
 			}
 		}
-		if mode == "fault-time-false-ack" || mode == "fault-time-sink" {
+		if mode == "helper-image-drift" || mode == "helper-image-missing" {
+			if e == nil || res.Scored || res.Passed || res.Reason != "helper_image_evidence_unavailable" || b.EvidenceError() == nil || hits != 5 {
+				t.Fatal("helper drift passed", res, e, hits)
+			}
+		} else if mode == "fault-time-false-ack" || mode == "fault-time-sink" {
 			if e == nil || res.Scored || res.Passed || hits != 0 || len(res.Injections) != 1 || res.Reason != "fault_acknowledged_work_unverified" {
 				t.Fatal(res, e, hits)
 			}
