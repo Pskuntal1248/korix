@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -57,7 +58,7 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
 			}
 			repo := root
 			root = t.TempDir()
-			for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py", "test/multiservice/node-sqlite/server.js", "test/multiservice/node-sqlite/Dockerfile"} {
+			for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/ack-work.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py", "test/multiservice/node-sqlite/server.js", "test/multiservice/node-sqlite/Dockerfile"} {
 				b, e := os.ReadFile(filepath.Join(repo, p))
 				if e != nil {
 					t.Fatal(e)
@@ -75,7 +76,7 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				os.WriteFile(composePath, []byte(strings.Replace(string(b), "context: tcp-db", "context: node-sqlite", 1)), 0600)
+				os.WriteFile(composePath, []byte(strings.ReplaceAll(strings.Replace(string(b), "context: tcp-db", "context: node-sqlite", 1), "environment: {", "environment: {ACK_WRITES: \"enabled\", ")), 0600)
 			}
 			good, _ := os.ReadFile(filepath.Join(root, sourcePath))
 			bad := strings.Replace(string(good), `mode = os.environ.get("RECORDS_MODE", "ok")`, `mode = "broken"`, 1)
@@ -96,6 +97,16 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
 			s.Agent.LLM = nil
 			s.Agent.Tools = []string{"http_get", "service_status", "read_source", "write_source", "rebuild_app", "submit"}
 			s.RestartProbe = []string{"db"}
+			if nodeDB {
+				s.App.Data.Seed.VerificationPolicy = "preserve-original"
+				s.App.Data.Acknowledged = &ackwork.Config{Path: "/synthetic-write", Fixture: "test/multiservice/ack-work.json", Timing: "after-fault"}
+				for i := range s.Checks {
+					if s.Checks[i].ID == "declared-data" {
+						s.Checks[i].JSONEquals = ""
+						s.Checks[i].Body = "declared-second-record"
+					}
+				}
+			}
 			cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", sourceFile}, Editable: []string{sourceFile}}
 			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "stability": &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}, "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: sourceFile, Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 			if e != nil {
@@ -131,7 +142,7 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
 					appRuntime = node
 				}
 				cmd := exec.Command(appRuntime, path)
-				cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1"}, env...)...)
+				cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1", "ACK_WRITES=enabled"}, env...)...)
 				if e := cmd.Start(); e != nil {
 					t.Fatal(e)
 				}
@@ -449,6 +460,12 @@ for q in json.loads(sys.argv[1]):
 				events, _ := os.ReadFile(filepath.Join(history, row.ID, "events.jsonl"))
 				t.Fatalf("state %s error %v result %s events %s", record.State, e, record.Result, events)
 			}
+			if nodeDB {
+				receipt, e := os.ReadFile(filepath.Join(history, row.ID, "acknowledged-work.jsonl"))
+				if e != nil || strings.Count(string(receipt), `"state":"acknowledged"`) != 2 {
+					t.Fatalf("private durable ACK history %s %v", receipt, e)
+				}
+			}
 			st.Close()
 			st, e = runstore.Open(history)
 			if e != nil {
@@ -465,7 +482,7 @@ for q in json.loads(sys.argv[1]):
 			}
 			for _, suffix := range []string{"result", "export"} {
 				w = request("GET", "/v1/runs/"+row.ID+"/"+suffix, nil)
-				if w.Code != 200 || !strings.Contains(w.Body.String(), `"source_repair"`) || strings.Contains(w.Body.String(), "app.py") || strings.Contains(w.Body.String(), "source_sha256") || strings.Contains(w.Body.String(), root) {
+				if w.Code != 200 || !strings.Contains(w.Body.String(), `"source_repair"`) || strings.Contains(w.Body.String(), "app.py") || strings.Contains(w.Body.String(), "source_sha256") || strings.Contains(w.Body.String(), "request_sha256") || strings.Contains(w.Body.String(), "acknowledged-eleven") || strings.Contains(w.Body.String(), root) {
 					t.Fatal(suffix, w.Code, w.Body.String())
 				}
 			}
@@ -478,10 +495,11 @@ for q in json.loads(sys.argv[1]):
 				t.Fatal(exp.Coverage)
 			}
 			var result struct {
-				Passed          bool   `json:"passed"`
-				Scored          bool   `json:"scored"`
-				Reason          string `json:"reason"`
-				FaultManifested bool   `json:"fault_manifested"`
+				Ack             *ackwork.Report `json:"acknowledged_work"`
+				Passed          bool            `json:"passed"`
+				Scored          bool            `json:"scored"`
+				Reason          string          `json:"reason"`
+				FaultManifested bool            `json:"fault_manifested"`
 				Runtime         *struct {
 					Passed bool `json:"passed"`
 				} `json:"runtime_invariants"`
@@ -507,6 +525,9 @@ for q in json.loads(sys.argv[1]):
 			}
 			if result.Source == nil || !result.Source.Snapshot || result.Source.Deployments != want || result.Source.EvidenceFailed || !result.Source.LastDeploymentConfirmed {
 				t.Fatalf("source summary %+v", result.Source)
+			}
+			if nodeDB && (result.Ack == nil || result.Ack.Acknowledged != 2 || !result.Ack.Verified || !result.Ack.Passed) {
+				t.Fatal("ACK history lost", string(exp.Run.Result))
 			}
 			if mode == "passed" && (result.Stability == nil || !result.Stability.Verified || !result.Stability.Passed || result.Stability.Samples != 2 || !result.Passed || !result.Scored || !result.FaultManifested || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed || result.Restart == nil || !result.Restart.Passed) {
 				t.Fatal(string(exp.Run.Result))
