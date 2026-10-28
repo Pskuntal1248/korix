@@ -48,3 +48,21 @@ The optional real-Docker FileConfig CLI gate is compiled, not executed here.
 Only an older synthetic multiservice case has a real-Docker success record.
 No external model, paid calls or new runtime proof is implied. This narrow
 own-app mechanism does not establish mode1 completion or SREGym parity.
+
+## Incident-library route
+
+Pinned authored recipe `dependency-json-config-invalid` version `1` compiles
+an explicit nonprimary service/key/value binding to the same file fault and
+shared lifecycle, not another injector. It requires matching `allowedServices`,
+`serviceConfigKeys`, status/config-repair/submit tools and a hidden expected
+operation. The template `test/multiservice/json-incident-scenario.yaml` combines
+that route with acknowledged app writes and restart verification. The native
+actual-process test keeps the requested `incident_library` mode and includes
+the same false-ack, data-loss and bad-repair negatives.
+Docker lifecycle/image replies and the provider are still fake.
+
+This recipe is inspired by the configuration-drift family inspected in
+SREGym `configmap_drift.py` at 53c03e673fbddc97cd285755f9b37957f9ae6d94.
+It changes a value in declared flat JSON, not a Kubernetes ConfigMap key
+deletion, HotelReservation reproduction, root-cause score or new postmortem
+implementation. Hidden fault key/value are not copied into the agent task.
