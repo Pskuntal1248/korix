@@ -149,3 +149,13 @@ func Materialize(ctx context.Context, root, dest string, p Plan) error {
 	}
 	return nil
 }
+
+// Summary exposes only bounded process facts, not source names, bytes or images.
+type Summary struct {
+	Configured              bool `json:"configured"`
+	Snapshot                bool `json:"snapshot"`
+	Builds                  int  `json:"builds"`
+	Deployments             int  `json:"deployments"`
+	LastDeploymentConfirmed bool `json:"last_deployment_confirmed"`
+	EvidenceFailed          bool `json:"evidence_failed"`
+}
