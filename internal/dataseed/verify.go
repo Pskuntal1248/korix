@@ -11,12 +11,21 @@ import (
 //go:embed verify.py
 var VerifyScript string
 
+type FaultScope struct {
+	Verified              bool `json:"verified"`
+	Passed                bool `json:"passed"`
+	TablesChecked         int  `json:"tables_checked"`
+	TemporarilyUnobserved int  `json:"temporarily_unobserved"`
+}
 type Verification struct {
-	Policy        string `json:"policy"`
-	Verified      bool   `json:"verified"`
-	Passed        bool   `json:"passed"`
-	TablesChecked int    `json:"tables_checked"`
-	FixtureSHA256 string `json:"fixture_sha256"`
+	FaultScope            *FaultScope `json:"fault_scope,omitempty"`
+	TemporarilyUnobserved int         `json:"temporarily_unobserved,omitempty"`
+	Reason                string      `json:"reason,omitempty"`
+	Policy                string      `json:"policy"`
+	Verified              bool        `json:"verified"`
+	Passed                bool        `json:"passed"`
+	TablesChecked         int         `json:"tables_checked"`
+	FixtureSHA256         string      `json:"fixture_sha256"`
 }
 
 func Verify(ctx context.Context, t Target, p Prepared, exec Exec) (Verification, error) {
