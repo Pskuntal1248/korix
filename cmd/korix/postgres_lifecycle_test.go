@@ -44,7 +44,13 @@ func nativePostgresAPIACK(t *testing.T, source, ack bool) {
 func TestNativePostgresLockAPIOnboardRunAndReopen(t *testing.T) {
 	nativePostgresAPIAll(t, false, false, true)
 }
+func TestNativePostgresFreshWorkAPIOnboardRunAndReopen(t *testing.T) {
+	nativePostgresAPIProfile(t, true, true, false, true)
+}
 func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
+	nativePostgresAPIProfile(t, source, ack, lock, false)
+}
+func nativePostgresAPIProfile(t *testing.T, source, ack, lock, fresh bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -325,6 +331,10 @@ func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
 				os.WriteFile(filepath.Join(root, "ack-pg.json"), []byte(strings.Replace(string(rawAck), "korix/sqlite-fixture-v1alpha1", "korix/postgres-fixture-v1alpha1", 1)), 0600)
 				s.App.Data.Postgres.VerificationPolicy = "preserve-original"
 				s.App.Data.Acknowledged = &ackwork.Config{Fixture: "ack-pg.json", Path: "/synthetic-write", Timing: "after-fault"}
+				if fresh {
+					s.App.Data.Acknowledged.Timing = "after-repair"
+					s.App.Data.Acknowledged.ReadPath = "/records"
+				}
 				for i := range s.Checks {
 					if s.Checks[i].ID == "declared-data" {
 						s.Checks[i].JSONEquals = ""
@@ -471,13 +481,38 @@ for q in json.loads(sys.argv[1]):
 				log, _ := os.ReadFile(filepath.Join(history, row.ID, "ledger.jsonl"))
 				t.Fatal(record.State, e, string(record.Result), string(log))
 			}
-			if ack {
+			if ack && (!fresh || mode == "passed") {
 				receipt, e := os.ReadFile(filepath.Join(history, row.ID, "acknowledged-work.jsonl"))
 				if e != nil || strings.Count(string(receipt), `"state":"acknowledged"`) != 2 {
 					t.Fatal("ACK private history missing", string(receipt), e)
 				}
+				if fresh {
+					var events []ackwork.Event
+					for _, line := range strings.Split(strings.TrimSpace(string(receipt)), "\n") {
+						var ev ackwork.Event
+						if e = json.Unmarshal([]byte(line), &ev); e != nil {
+							t.Fatal(e)
+						}
+						events = append(events, ev)
+					}
+					state, e := ackwork.InspectRecovery(2, strings.Repeat("a", 64), events)
+					if e != nil || !state.JournalVerified || state.Acknowledged != 2 {
+						t.Fatal("ACK journal contaminated", state, e)
+					}
+					proof, e := os.ReadFile(filepath.Join(history, row.ID, "fresh-work.jsonl"))
+					if e != nil || !strings.Contains(string(proof), `"state":"fresh_read_verified"`) {
+						t.Fatal("fresh confirmation absent", string(proof), e)
+					}
+				}
 				var r struct {
 					Ack *ackwork.Report `json:"acknowledged_work"`
+				}
+				if fresh {
+					var rr struct {
+						Fresh *ackwork.Report `json:"fresh_work"`
+					}
+					json.Unmarshal(record.Result, &rr)
+					r.Ack = rr.Fresh
 				}
 				if json.Unmarshal(record.Result, &r) != nil || r.Ack == nil || !r.Ack.Passed || r.Ack.Acknowledged != 2 {
 					t.Fatal("ACK summary missing", string(record.Result))
@@ -505,6 +540,9 @@ for q in json.loads(sys.argv[1]):
 			}
 			for _, suffix := range []string{"result", "export"} {
 				w = request("GET", "/v1/runs/"+row.ID+"/"+suffix, nil)
+				if fresh && mode == "passed" && !strings.Contains(w.Body.String(), `"fresh_work"`) {
+					t.Fatal("fresh summary lost on reopen", w.Body.String())
+				}
 				if w.Code != 200 || strings.Contains(w.Body.String(), root) || strings.Contains(w.Body.String(), "system_identifier") || strings.Contains(w.Body.String(), "fixture_sha256") {
 					t.Fatal(w.Code, w.Body.String())
 				}
