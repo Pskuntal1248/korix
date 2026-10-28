@@ -145,6 +145,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			graph.RecoverySink = func(event sqliterecovery.Event) error {
 				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
 			}
+			if admitted.Postgres != nil {
+				graph.ExpectedPostgresSHA256 = admitted.Postgres.FixtureSHA256
+			}
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
 			if admitted.Data != nil {
 				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
@@ -195,6 +198,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			}
 			graph.RecoverySink = func(event sqliterecovery.Event) error {
 				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
+			}
+			if admitted.Postgres != nil {
+				graph.ExpectedPostgresSHA256 = admitted.Postgres.FixtureSHA256
 			}
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
 			if admitted.Data != nil {
