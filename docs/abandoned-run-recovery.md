@@ -58,3 +58,36 @@ Source basis actually inspected: SREGym `run_artifacts.py` finalizes only after
 runtime stop/reap; `service/container_runner.py` attempts bounded stop/removal.
 Korix implements its own narrower explicit local reconciliation with fresh
 inventory evidence, not SREGym deployment recovery or opaque artifact publication.
+
+## Owner-confirmed API runtime absence after interruption
+
+An interrupted API run still keeps its original `state: interrupted`, unknown
+original cleanup and missing engine result. It is not resumed or turned into a
+successful run. After inspecting/removing abandoned runtime through the explicit
+local recovery flow above, the authenticated owner can separately review
+`GET /v1/runs/{id}/runtime-reconciliation` and confirm its exact current digest
+with `POST` to the same route, body `{"confirm_digest":"..."}`.
+
+This API never removes a resource. It uses the recorded runtime owner bound to
+the run ID and exclusive output lock, then independently inventories only exact
+run+managed container/network/volume labels. Confirmation requires no containers
+or networks. Volumes may remain; only their count is shown, not their data or
+names. Stale inventory, wrong owner, active output, unknown Docker inventory or
+remaining runtime refuses confirmation. No logs, environment or secrets are read.
+
+A durable separate `runtime_reconciliation` receipt records current absence and
+retained-volume count. It does not replace original cleanup or grade, verify
+backing rows, authorize a write retry or resume an agent/source deployment.
+New API runs remain blocked by interrupted attempts without this confirmation.
+Each future start freshly rechecks every confirmed interrupted run's runtime
+absence; reappeared resources or an unavailable daemon block the new run. Old
+idempotency keys still return the interrupted attempt, never execute it again.
+An API restart retains the reconciliation receipt. This is this service's local
+coordination, not a daemon-wide lock or continuous absence guarantee; resources
+can change between observations, and unlabelled foreign resources are outside it.
+
+Validation kills an actual child API execution while it holds history/output
+locks, reopens it as interrupted, refuses unconfirmed/stale/reappeared/unknown
+runtime, confirms simulated Docker absence, starts a fresh distinct run and
+reopens the unchanged interrupted history/receipt. Docker inventory is simulated;
+this is not proof of real container cleanup after a controller crash.
