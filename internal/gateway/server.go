@@ -56,9 +56,10 @@ type Server struct {
 	// Broker serves the llm tool; nil means llm is allowed but not available.
 	Broker Broker
 	// VisibleEnv: names whose values get_env may show. All others are hidden.
-	VisibleEnv      map[string]bool
-	AllowedServices map[string]bool
-	ServiceEnvKeys  map[string]map[string]bool
+	VisibleEnv        map[string]bool
+	AllowedServices   map[string]bool
+	ServiceEnvKeys    map[string]map[string]bool
+	ServiceConfigKeys map[string]map[string]bool
 	// Audit receives one ledger-safe line per call. Never a token or a value.
 	Trace  func(TraceEvent) error // private local trajectory, never browser projection
 	Record func(Action) error     // value-free structured durable evidence; errors fail closed
@@ -205,6 +206,9 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 		s.audit("refused: %s", Audit(r))
 		return http.StatusForbidden, Response{Error: err.Error()}
 	}
+	if r.Tool == ToolSetServiceConfig && (!s.AllowedServices[r.Args["service"]] || !s.ServiceConfigKeys[r.Args["service"]][r.Args["key"]]) {
+		return http.StatusForbidden, Response{Error: "config outside declared write scope"}
+	}
 	if r.Tool == ToolSetServiceEnv && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "service config outside write scope"}
 	}
@@ -306,6 +310,14 @@ var errNotBuilt = errors.New("this tool is allowed by the scenario but not imple
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 	switch r.Tool {
+	case ToolSetServiceConfig:
+		editor, ok := s.Exec.(interface {
+			SetServiceConfig(context.Context, string, string, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return editor.SetServiceConfig(ctx, r.Args["service"], r.Args["key"], r.Args["value"])
 	case ToolSetServiceEnv:
 		editor, ok := s.Exec.(interface {
 			SetServiceEnv(context.Context, string, string, string) (string, error)
