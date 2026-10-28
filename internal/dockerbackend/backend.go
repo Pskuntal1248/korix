@@ -24,13 +24,20 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 )
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
-	readiness  *scenario.Scenario
-	TCPProbe   func(context.Context) error // fixed controller probe, not caller selection
-	InitialEnv map[string]string           // explicit admitted non-secret startup config
+	sourcePlan         *sourcerepair.Plan
+	sourceDir          string
+	sourceSink         func(sourcerepair.Event) error
+	sourceSequence     int
+	sourceCurrentImage string
+	sourceErr          error
+	readiness          *scenario.Scenario
+	TCPProbe           func(context.Context) error // fixed controller probe, not caller selection
+	InitialEnv         map[string]string           // explicit admitted non-secret startup config
 
 	RunID           string // unique, valid per dockercli.ValidRunID
 	InitialCommand  []string
@@ -98,12 +105,15 @@ func (b *Backend) poll() time.Duration {
 // container on a loopback-only random port.
 func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	local := *s
+	if e := b.prepareSource(ctx, &local); e != nil {
+		return e
+	}
 	local.App.Health = s.App.Health
 	b.readiness = &local
 	if !dockercli.ValidRunID(b.RunID) {
 		return errors.New("invalid run id")
 	}
-	a := s.App
+	a := local.App
 	if e := application.ValidateCommand(b.InitialCommand); e != nil {
 		return e
 	}
@@ -360,6 +370,9 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 //	  and timing is only suggestive.
 func (b *Backend) Inject(ctx context.Context, f scenario.Fault) (runner.Injection, error) {
 	inj := runner.Injection{FaultID: f.ID}
+	if f.Type == scenario.FaultSourceOverlay {
+		return b.injectSource(ctx, f)
+	}
 	if f.Type == scenario.FaultConfigFailure {
 		return b.injectEnv(ctx, inj, f)
 	}
