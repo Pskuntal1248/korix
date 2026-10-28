@@ -191,3 +191,19 @@ func TestAcknowledgedWorkAdmissionRequiresExplicitSeedPolicy(t *testing.T) {
 		t.Fatal("external write admitted")
 	}
 }
+
+func TestJSONIncidentUsesSameEffectFreeAdmission(t *testing.T) {
+	root, _ := filepath.Abs("../..")
+	s, e := scenario.Load(filepath.Join(root, "test/multiservice/json-incident-scenario.yaml"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json"))
+	if e != nil || !p.Runnable || p.Config == nil || p.Acknowledged == nil {
+		t.Fatal(p, e)
+	}
+	s.Agent.ServiceConfigKeys = nil
+	if _, e = Compile(s, root, filepath.Join(root, "test/multiservice/runtime-policy.json")); e == nil {
+		t.Fatal("implicit repair scope")
+	}
+}
