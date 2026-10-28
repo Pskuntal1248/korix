@@ -112,6 +112,7 @@ type Health struct {
 }
 
 type Data struct {
+	Fresh        *ackwork.Config        `yaml:"fresh,omitempty"`
 	Postgres     *postgresdata.Config   `yaml:"postgres,omitempty"`
 	Recovery     *sqliterecovery.Config `yaml:"recovery,omitempty"`
 	Acknowledged *ackwork.Config        `yaml:"acknowledged,omitempty"`
