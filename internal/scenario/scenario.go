@@ -140,6 +140,7 @@ const (
 	FaultNetworkIsolation FaultType = "network_isolation"
 	FaultNetworkBlock     FaultType = "network_block"
 	FaultConfigFailure    FaultType = "config_failure"
+	FaultPostgresLock     FaultType = "postgres_table_lock"
 	FaultSourceOverlay    FaultType = "source_overlay"
 	FaultProcessKill      FaultType = "process_kill"
 	FaultResourceLimit    FaultType = "resource_limit"
