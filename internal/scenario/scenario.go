@@ -41,6 +41,7 @@ const (
 
 // Scenario is the root document.
 type Scenario struct {
+	Stability  *Stability          `yaml:"stability,omitempty"`
 	Diagnosis  *diagnosis.Expected `yaml:"diagnosis,omitempty" json:"-"`
 	APIVersion string              `yaml:"apiVersion"`
 	Kind       string              `yaml:"kind"`
@@ -327,4 +328,10 @@ type Workload struct {
 	Checks           []string `yaml:"checks"`
 	Samples          int      `yaml:"samples"`
 	Interval         Duration `yaml:"interval"`
+}
+
+// Stability repeats independent constraints after successful repair/restart.
+type Stability struct {
+	Samples  int      `yaml:"samples"`
+	Interval Duration `yaml:"interval"`
 }
