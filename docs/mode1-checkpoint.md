@@ -12,11 +12,14 @@ When a laptop/runtime is available, use a Python environment with the pinned
 later, not a request to run it now.
 
 ```
-KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
+KORIX_NATIVE_POSTGRES=/absolute/path/to/postgres16/bin KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
 # Optional real runtime validation, requires a working Docker daemon:
-KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
+KORIX_NATIVE_POSTGRES=/absolute/path/to/postgres16/bin KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
 ```
 
+The local route requires explicit PostgreSQL16 binaries and pinned Python, and now
+also runs all PG data/helper/env/source/ACK/lock graph and API lifecycle tests.
+It refuses missing prerequisites instead of silently skipping these suites.
 The local route runs formatting/vet/race/build, eleven actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, joined dependency-config and actual native-port API/SQLite/native-agent success and negative cases, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
@@ -33,7 +36,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | --- | --- | --- |
 | Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup; controller phase-boundary cancellation/deadline enforcement | New data/dependency/history/topology paths lack real Docker success here; full host-death/concurrent-daemon recovery incomplete |
 | Apps | Explicit image/Dockerfile and controlled graph subset with bounded explicit non-secret initial env, HTTP primary/TCP dependency readiness, resource policies | General own-app import; wider protocol/business/data adapters and app catalog; Kubernetes runtime |
-| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | PostgreSQL/MySQL, general backup/journal replay/replicas, concurrent/general transaction workloads; bounded synthetic pre-fault or opt-in fault-time rows independently checked, not general transactions; WAL limitations |
+| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | MySQL, general backup/journal replay/replicas, concurrent/general transaction workloads; bounded synthetic pre-fault or opt-in fault-time rows independently checked, not general transactions; WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes, dependent-operation config and declared dependency network isolation/CPU quota reduction | Broad source-grounded catalog; directional network policies/memory/disk/storage failures; broader source/app-specific faults |
 | Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and service/key-scoped config repair; bounded private single-build source repair and numeric service resource samples | Arbitrary source/file edits, general source rebuild, distributed metrics/traces, wider config/adapters, reversible action journal; explicit single-build private source edits/rebuild and fixed graph service resource observations now supported |
 | Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Semantic/evidence-based diagnosis scoring; exact authored-label verdict implemented separately from repair; opt-in restart/regrade and accepted synthetic row preservation, not general transaction durability; complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
@@ -275,3 +278,13 @@ history despite original-source changes; unexpected snapshot inputs and changed
 policy refuse stale execution. This remains narrow admission and simulated
 Docker/provider evidence, not arbitrary Compose or reproducible deployment.
 See [project snapshots](project-snapshots.md).
+
+
+The bounded PostgreSQL adapter now joins own-app environment/source repair,
+receipted synthetic writes and run-owned table-lock incidents. The lock fault
+checks unaffected rows while explicitly deferring locked-table rows; after exact
+holder release it requires complete original rows and at least8s repeated data,
+business and runtime observations. No ACK-write+lock combination, generic SQL,
+replication or production-auth claim. All fresh local PG components and API
+lifecycle pass with simulated Docker/provider choices, not actual containers
+or model competence. See [PostgreSQL contract](postgres-compatibility.md).
