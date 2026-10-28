@@ -30,6 +30,7 @@ type Backend struct {
 	ackPlan             *ackwork.Plan
 	AckReport           *ackwork.Report
 	AckSink             func(ackwork.Event) error
+	configMissing       map[string]bool
 	configFaultValues   map[string]string
 	configPlan          *configfile.Plan
 	configKeys          map[string]bool
@@ -173,6 +174,15 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		if f.Type == scenario.FaultNetworkIsolation && (f.Target == s.App.Compose.Service || len(f.Params) != 0) {
 			return errors.New("isolation requires nonprimary target and no params")
+		}
+		if f.Type == scenario.FaultConfigKeyMissing {
+			if s.App.Config == nil || s.App.Config.Service != f.Target || len(f.Params) != 1 {
+				return errors.New("missing key fault outside declared config")
+			}
+			if _, ok := s.App.Config.Values[f.Params["key"]]; !ok {
+				return errors.New("missing key undeclared")
+			}
+			continue
 		}
 		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "file" {
 			if s.App.Config == nil || s.App.Config.Service != f.Target || f.Params["file"] != "declared-json" {
@@ -328,6 +338,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	b.configPlan = configPlan
 	b.configFaultValues = map[string]string{}
+	b.configMissing = map[string]bool{}
 	if configPlan != nil {
 		if _, e := b.configOperation(ctx, "seed", "", ""); e != nil {
 			return e
@@ -395,6 +406,38 @@ func (b *Backend) WaitHealthy(c context.Context, s *scenario.Scenario) error {
 	return b.primary.WaitHealthy(c, s)
 }
 func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection, error) {
+	if f.Type == scenario.FaultConfigKeyMissing {
+		v := runner.Injection{FaultID: f.ID}
+		if b.configPlan == nil || f.Target != b.configPlan.Config.Service || len(f.Params) != 1 {
+			return v, errors.New("missing key outside declaration")
+		}
+		key := f.Params["key"]
+		if _, ok := b.configPlan.Config.Values[key]; !ok || b.configMissing[key] {
+			return v, errors.New("missing key undeclared or already injected")
+		}
+		if e := b.verifyConfigProjection(c, true); e != nil {
+			return v, e
+		}
+		before, e := b.configOperation(c, "read", "", "")
+		if e != nil {
+			return v, e
+		}
+		if _, exists := before[key]; !exists {
+			return v, errors.New("selected original key absent")
+		}
+		values, e := b.configOperation(c, "remove", key, "")
+		if e != nil {
+			return v, e
+		}
+		_, exists := values[key]
+		v.Applied = !exists
+		if v.Applied {
+			b.configMissing[key] = true
+		}
+		v.Evidence = "declared non-secret JSON key removed and absence read back"
+		return v, nil
+	}
+
 	if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "file" {
 		v := runner.Injection{FaultID: f.ID}
 		if b.configPlan == nil || f.Target != b.configPlan.Config.Service || f.Params["file"] != "declared-json" {
@@ -403,7 +446,7 @@ func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection,
 		key, value := f.Params["key"], f.Params["value"]
 		original, exists := b.configPlan.Config.Values[key]
 		_, alreadyInjected := b.configFaultValues[key]
-		if !exists || original == value || alreadyInjected {
+		if !exists || original == value || alreadyInjected || b.configMissing[key] {
 			return v, errors.New("file fault must change declared key once")
 		}
 		before, e := b.configOperation(c, "read", "", "")
