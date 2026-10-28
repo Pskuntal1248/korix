@@ -30,3 +30,12 @@ func TestInspectNeverInventsResultFromEmptyDirectory(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestInspectRuntimeIdentitiesAndMissingRemainDistinct(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "runtime-images.json"), []byte(`{"api_version":"korix/runtime-images-v1alpha1","images":[{"role":"app","local_id":"sha256:synthetic"}]}`), 0600)
+	code, view, se := do("inspect-run", "--out", d)
+	if code != 0 || !strings.Contains(view, "sha256:synthetic") || !strings.Contains(view, "result.json") {
+		t.Fatal(code, view, se)
+	}
+}
