@@ -39,7 +39,7 @@ func (e *ValidationError) Error() string {
 var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
-var knownFaults = map[FaultType]bool{
+var knownFaults = map[FaultType]bool{FaultConfigKeyMissing: true,
 	FaultCPUQuota: true, FaultNetworkIsolation: true, FaultNetworkBlock: true, FaultConfigFailure: true, FaultSourceOverlay: true,
 	FaultProcessKill: true, FaultResourceLimit: true, FaultDependencyDown: true,
 }
@@ -435,6 +435,11 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 		for _, k := range requiredParams[f.Type] {
 			if f.Params[k] == "" {
 				add(p+".params."+k, "is required for %s", f.Type)
+			}
+		}
+		if f.Type == FaultConfigKeyMissing {
+			if len(f.Params) != 1 || !envNameRe.MatchString(f.Params["key"]) || LooksSecretKey(f.Params["key"]) {
+				add(p+".params", "config_key_missing needs exactly one non-secret declared key")
 			}
 		}
 		if f.Type == FaultCPUQuota {
