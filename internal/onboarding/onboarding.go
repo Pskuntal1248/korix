@@ -15,6 +15,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -22,11 +23,12 @@ const Version = "korix/onboarding-v1alpha1"
 
 // Single is an explicit existing single-container adapter, not language discovery.
 type Single struct {
-	Image         string          `yaml:"image,omitempty"`
-	Build         *scenario.Build `yaml:"build,omitempty"`
-	Port          int             `yaml:"port,omitempty"`
-	Health        scenario.Health `yaml:"health"`
-	WritablePaths []string        `yaml:"writable_paths,omitempty"`
+	Source        *sourcerepair.Config `yaml:"source,omitempty"`
+	Image         string               `yaml:"image,omitempty"`
+	Build         *scenario.Build      `yaml:"build,omitempty"`
+	Port          int                  `yaml:"port,omitempty"`
+	Health        scenario.Health      `yaml:"health"`
+	WritablePaths []string             `yaml:"writable_paths,omitempty"`
 }
 type Profile struct {
 	Diagnosis *diagnosis.Expected `yaml:"diagnosis,omitempty"`
@@ -137,6 +139,7 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 		if policy != "" {
 			return result, errors.New("single adapter does not apply graph runtime policy; omit runtime-policy")
 		}
+		app.Source = v.Source
 		app.Image = v.Image
 		app.Build = v.Build
 		app.Port = v.Port
