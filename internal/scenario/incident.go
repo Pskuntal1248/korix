@@ -29,6 +29,7 @@ func IncidentCatalog() []IncidentRecipe {
 	graph.Requirements = []string{"primary service of policy-prepared application graph or image/build app", "application consumes named non-secret environment variable", "independent baseline, intended symptom and preservation checks", "only primary service recreated; declared run volumes retained; no generic app.data adapter"}
 	all := append(recipes, graph, IncidentRecipe{ID: "service-process-crash", Version: "1", Title: "Serving application process abruptly stops", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored process-crash archetype, not a named production postmortem or SREGym incident reproduction. Stops one declared primary container; does not reproduce Kubernetes kubelet or node failures.", Requirements: []string{"primary HTTP service of graph or image/build app", "independent baseline, intended failure and data preservation checks", "restart_app scoped repair; no baseline config reset"}})
 	all = append(all, IncidentRecipe{ID: "dependency-process-crash", Version: "1", Title: "Dependency process stops while API remains running", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored dependency-crash archetype, not a named postmortem or SREGym feature-flag reproduction. Stops one declared nonprimary service; app health can remain up while dependency operations fail.", Requirements: []string{"policy-admitted graph", "explicit nonprimary incident target", "agent.allowedServices authorizes status and restart for target", "independent dependency operation and final data correctness checks"}})
+	all = append(all, IncidentRecipe{ID: "dependency-config-invalid", Version: "1", Title: "Dependent operation fails under invalid service configuration", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/payment_service_unreachable.py", Fidelity: "Inspired dependent-operation configuration mechanism only. Not the Otel paymentUnreachable feature flag, gRPC redirect, flagd ConfigMap, checkout workflow or SREGym reproduction.", Requirements: []string{"policy-admitted graph and explicit nonprimary target", "non-secret environment key explicitly writable on that service", "independent expected failing operation and preserved unrelated behavior", "no key/value derived for agent from hidden incident"}})
 	return all
 }
 
@@ -56,6 +57,9 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "dependency-config-invalid" {
+		return s.resolveDependencyConfig(recipe)
 	}
 	if i.ID == "dependency-process-crash" {
 		return s.resolveDependencyIncident(recipe)
@@ -187,5 +191,47 @@ func (s *Scenario) resolveDependencyIncident(recipe *IncidentRecipe) (*Scenario,
 	clone.Mode = ModeCustomFault
 	clone.Incident = nil
 	clone.Faults = []Fault{{ID: "incident-dependency-crash", Type: FaultProcessKill, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"mode": "crash"}}}
+	return &clone, recipe, nil
+}
+
+func (s *Scenario) resolveDependencyConfig(recipe *IncidentRecipe) (*Scenario, *IncidentRecipe, error) {
+	i := s.Incident
+	if s.App.Compose == nil || i.Target == s.App.Compose.Service || !idRe.MatchString(i.Target) || !envNameRe.MatchString(i.Key) || LooksSecretKey(i.Key) || strings.HasPrefix(strings.ToUpper(i.Key), "KORIX_") || strings.TrimSpace(i.Value) == "" {
+		return nil, nil, fmt.Errorf("dependency config needs explicit nonprimary target and non-secret env key/value")
+	}
+	if s.Agent == nil {
+		return nil, nil, fmt.Errorf("agent required")
+	}
+	allowed := false
+	for _, id := range s.Agent.AllowedServices {
+		allowed = allowed || id == i.Target
+	}
+	writable := false
+	for _, key := range s.Agent.ServiceEnvKeys[i.Target] {
+		writable = writable || key == i.Key
+	}
+	if !allowed || !writable {
+		return nil, nil, fmt.Errorf("dependency config requires explicit service/key repair scope")
+	}
+	for _, need := range []string{"service_http_get", "set_service_env", "submit"} {
+		found := false
+		for _, tool := range s.Agent.Tools {
+			found = found || tool == need
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("dependency config requires %s", need)
+		}
+	}
+	found := false
+	for _, c := range s.Checks {
+		found = found || c.ID == i.ExpectedCheck
+	}
+	if !found {
+		return nil, nil, fmt.Errorf("expectedCheck must name hidden dependent operation")
+	}
+	clone := *s
+	clone.Mode = ModeCustomFault
+	clone.Incident = nil
+	clone.Faults = []Fault{{ID: "incident-dependency-config", Type: FaultConfigFailure, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"source": "env", "key": i.Key, "value": i.Value}}}
 	return &clone, recipe, nil
 }
