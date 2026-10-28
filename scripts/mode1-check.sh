@@ -19,7 +19,7 @@ make check
   "$KORIX_NATIVE_PYTHON" -m unittest -v
 )
 go test -race -count=1 -v ./cmd/korix -run '^TestNativeLangGraph.*FakeProviderAndBackend$'
-go test -race -count=1 -v ./cmd/korix -run '^Test(OwnedAppAPI|SourceAPI)'
+go test -race -count=1 -v ./cmd/korix -run '^Test(OwnedAppAPI|SourceAPI|GraphSourceAPI)'
 go test -race -count=1 -v ./internal/dockerbackend -run '^TestNativeSourceRepairWithFakeDocker$'
 go test -race -count=1 -v ./internal/graphbackend -run '^TestNative(SourceRepair|DependencyConfig|PortSQLite|NetworkIsolation|CPUQuota|SQLiteReplay|SQLiteRecovery|CompositeSQLite|FileConfig|AcknowledgedWork|JSONIncident|Diagnosis|MissingConfig)GraphWithFakeDocker$'
 go test -tags dockerlive ./cmd/korix -run '^$'
