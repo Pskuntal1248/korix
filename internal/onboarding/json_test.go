@@ -3,6 +3,7 @@ package onboarding
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"go.yaml.in/yaml/v3"
 	"reflect"
@@ -14,7 +15,7 @@ func TestStructuredJSONUsesExactlyTheTypedProfile(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := Profile{APIVersion: Version, Name: s.Metadata.Name, Compose: s.App.Compose.File, Primary: s.App.Compose.Service, Incident: *s.Incident, Agent: s.Agent, Checks: s.Checks, Preserve: s.Preserve, Config: s.App.Config, Data: s.App.Data, Restart: s.RestartProbe, Limits: s.Limits}
+	p := Profile{Diagnosis: &diagnosis.Expected{Component: "db", Cause: "json-config-value-invalid"}, APIVersion: Version, Name: s.Metadata.Name, Compose: s.App.Compose.File, Primary: s.App.Compose.Service, Incident: *s.Incident, Agent: s.Agent, Checks: s.Checks, Preserve: s.Preserve, Config: s.App.Config, Data: s.App.Data, Restart: s.RestartProbe, Limits: s.Limits}
 	raw, e := yaml.Marshal(p)
 	if e != nil {
 		t.Fatal(e)
@@ -42,7 +43,38 @@ func TestStructuredJSONUsesExactlyTheTypedProfile(t *testing.T) {
 	}
 	schema := ProfileSchema()
 	rawSchema, _ := json.Marshal(schema)
-	if !bytes.Contains(rawSchema, []byte(`"serviceConfigKeys"`)) || !bytes.Contains(rawSchema, []byte(`"setup":{"description":"Go duration, e.g.30s or3m","type":"string"}`)) {
+	if !bytes.Contains(rawSchema, []byte(`"diagnosis"`)) || !bytes.Contains(rawSchema, []byte(`"setup":{"description":"Go duration, e.g.30s or3m","type":"string"}`)) {
 		t.Fatal(string(rawSchema))
+	}
+}
+
+func TestDiagnosisJSONFieldsCompileAndRemainControllerOnly(t *testing.T) {
+	s, e := scenario.Load("../../test/multiservice/diagnosis-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := Profile{APIVersion: Version, Name: s.Metadata.Name, Compose: s.App.Compose.File, Primary: s.App.Compose.Service, Incident: *s.Incident, Agent: s.Agent, Checks: s.Checks, Preserve: s.Preserve, Config: s.App.Config, Data: s.App.Data, Restart: s.RestartProbe, Limits: s.Limits, Diagnosis: s.Diagnosis}
+	raw, _ := yaml.Marshal(p)
+	var fields any
+	yaml.Unmarshal(raw, &fields)
+	b, _ := json.Marshal(fields)
+	parsed, e := ParseJSON(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	compiled, e := Compile(parsed, "../..", "../../test/multiservice/runtime-policy.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if compiled.Scenario.Diagnosis == nil || compiled.Scenario.Diagnosis.Cause != "json-config-value-invalid" {
+		t.Fatal("diagnosis lost")
+	}
+	changed := bytes.Replace(b, []byte(`"cause":"json-config-value-invalid"`), []byte(`"cause":"invalid space"`), 1)
+	bad, e := ParseJSON(changed)
+	if e == nil {
+		_, e = Compile(bad, "../..", "../../test/multiservice/runtime-policy.json")
+	}
+	if e == nil {
+		t.Fatal("invalid labels accepted")
 	}
 }
