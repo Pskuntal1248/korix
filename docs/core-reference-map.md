@@ -169,3 +169,13 @@ agent ID for startup. Private `runtime-images.json` preserves these facts.
 See [runtime identities](runtime-identities.md). Registry/source/dependency
 pinning, deterministic builds, cross-run helper pinning and cross-run reproduction
 remain incomplete; this is not a stronger declaration-fingerprint claim.
+
+## Independent runtime topology preservation
+
+Inspected HPA mitigation's `_evaluate_once` requirement that an HPA must still
+target the healthy Deployment, and rolling-update oracle strategy/availability
+checks. Korix now compares selected controller-owned actual Docker projection
+at setup/baseline/grade for every app service. Changed runtime topology cannot
+pass merely on healthy HTTP, unreadable state is unscored, environment repair
+is not frozen. See [runtime invariants](runtime-invariants.md). This is not
+all forbidden fixes, continuous/host/network-policy integrity or diagnosis.
