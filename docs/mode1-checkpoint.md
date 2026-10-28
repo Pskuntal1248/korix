@@ -150,3 +150,13 @@ agent handoff; final/restart require original declared values. Unrelated env dri
 cannot hide behind repaired HTTP/data, and unreadable evidence remains unscored.
 Only selected declared keys are observed, not image/host environment. Local
 native replay/config negatives cover this; no new real-Docker/model proof.
+
+### Optional fault-time accepted work
+
+Own-app graph onboarding can now emit `data.acknowledged.timing: after-fault`:
+bounded accepted writes after the fault symptom and initial constraints, before
+agent handoff, followed by independent rechecks. Original timing remains the
+default. Fault-time writes reject snapshot recovery combinations. Native local
+HTTP/TCP/SQLite tests start from the public onboarding compiler and cover repair,
+missing accepted rows and uncertain effects. This is sequential traffic, not a
+concurrent workload; Docker/provider decisions remain simulated in these tests.
