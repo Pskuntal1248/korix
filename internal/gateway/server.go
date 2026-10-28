@@ -414,6 +414,17 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return b.CompleteNative(ctx, history)
 		}
 		return s.Broker.Complete(ctx, r.Args["prompt"])
+	case ToolSubmitDiagnosis:
+		v, ok := s.Exec.(interface {
+			SubmitDiagnosis(context.Context, string, string) error
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		if e := v.SubmitDiagnosis(ctx, r.Args["component"], r.Args["cause"]); e != nil {
+			return "", e
+		}
+		return "diagnosis recorded; correctness withheld; repair submission remains separate", nil
 	case ToolSubmit:
 		s.submitted = true
 		s.SubmitCh() // ensure created
