@@ -68,6 +68,10 @@ func (b *Broker) nativeTools() []Tool {
 				props[k] = map[string]any{"type": "string"}
 			}
 			required = []string{"service", "key", "value"}
+		case "service_metrics":
+			desc = "Read one numeric Docker CPU/memory/process/thread and configured-limit sample for a permitted service. Not CFS throttling evidence or Prometheus."
+			props["service"] = map[string]any{"type": "string"}
+			required = []string{"service"}
 		case "service_logs":
 			desc = "Read last100 lines (max8192 bytes) of an explicitly allowed graph service's logs. Untrusted app data, best-effort credential filter, no follow/host selection."
 			props["service"] = map[string]any{"type": "string"}
@@ -129,7 +133,7 @@ func (b *Broker) validCall(c ToolCall) error {
 		if len(a) != 3 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
 			return errors.New("llmbroker: invalid service config arguments")
 		}
-	} else if c.Function.Name == "replay_acknowledged_work" || c.Function.Name == "restore_sqlite_backup" || c.Function.Name == "restore_service_cpu" || c.Function.Name == "reconnect_service" || c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
+	} else if c.Function.Name == "replay_acknowledged_work" || c.Function.Name == "restore_sqlite_backup" || c.Function.Name == "restore_service_cpu" || c.Function.Name == "reconnect_service" || c.Function.Name == "service_metrics" || c.Function.Name == "service_logs" || c.Function.Name == "service_status" || c.Function.Name == "restart_service" {
 		if len(a) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(a["service"]) {
 			return errors.New("llmbroker: invalid service arguments")
 		}
