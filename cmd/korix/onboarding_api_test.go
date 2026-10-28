@@ -11,6 +11,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/onboarding"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"go.yaml.in/yaml/v3"
 	"io"
 	"net/http"
@@ -260,6 +261,61 @@ for name,args in [("get_env",{}),("set_env",{"key":"APP_MODE","value":"ok"}),("s
 	w = request("GET", "/v1/runs/"+failedRun.ID+"/result", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"scored":true`) || !strings.Contains(w.Body.String(), `"passed":false`) {
 		t.Fatal("failed attempt did not reopen", w.Code, w.Body.String())
+	}
+
+	os.WriteFile(filepath.Join(root, "server.py"), []byte("print('owned source')\n"), 0600)
+	os.WriteFile(filepath.Join(root, "agent/Dockerfile"), []byte("FROM python:3.12-slim\n"), 0600)
+	os.WriteFile(filepath.Join(root, "agent/agent.py"), []byte("print('selected agent')\n"), 0600)
+	spec := sourceprep.Spec{BaseImage: "python:3.12-slim", Files: []string{"server.py"}, Command: []string{"python", "server.py"}, Port: 8080, AgentContext: "agent", AgentFiles: []string{"agent/Dockerfile", "agent/agent.py"}}
+	w = request("POST", "/v1/source-plan", map[string]any{"project_id": project.ID, "source": spec})
+	var sourcePlan sourceprep.Plan
+	if e = json.Unmarshal(w.Body.Bytes(), &sourcePlan); w.Code != 200 || e != nil || sourcePlan.Digest == "" || sourcePlan.Executed {
+		t.Fatal(w.Code, w.Body.String(), e)
+	}
+	p.Name = "owned-source"
+	p.Single.Build = &scenario.Build{Context: "app", Port: 8080}
+	p.Agent.Build.Context = "agent"
+	raw, _ = yaml.Marshal(p)
+	var sourceFields any
+	yaml.Unmarshal(raw, &sourceFields)
+	sourceJSON, _ := json.Marshal(sourceFields)
+	sourceInput := localapi.OnboardRequest{ProjectID: project.ID, Profile: sourceJSON, Source: &spec}
+	w = request("POST", "/v1/onboarding", sourceInput)
+	if w.Code != 422 {
+		t.Fatal("unconfirmed source accepted", w.Code)
+	}
+	sourceInput.ConfirmSource = sourcePlan.Digest
+	w = request("POST", "/v1/onboarding", sourceInput)
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var sourceReg localapi.Registration
+	json.Unmarshal(w.Body.Bytes(), &sourceReg)
+	fb.healthy.Store(true)
+	af.env = map[string]string{"APP_MODE": "ok"}
+	fb.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/unrelated" && !fb.healthy.Load() {
+			w.WriteHeader(500)
+		}
+	}))
+	defer fb.srv.Close()
+	sourceRun, e := svc.Start(sourceReg.Experiment.ID, "source-run", api.Execute[sourceReg.Experiment.ID])
+	if e != nil {
+		t.Fatal(e)
+	}
+	svc.Wait(context.Background())
+	sourceRec, e := st.Get(sourceRun.ID)
+	if e != nil || sourceRec.State != "passed" || sourceRec.Cleanup != "complete" {
+		t.Fatal("source prepared run failed", sourceRec, e)
+	}
+	restoredSource := &localapi.Server{Execute: map[string]execution.Execute{}}
+	if e = configureOnboarding(restoredSource, []serverProject{project}, history); e != nil || restoredSource.Execute[sourceReg.Experiment.ID] == nil {
+		t.Fatal("source snapshot registration not reopened", e)
+	}
+	os.WriteFile(filepath.Join(root, "server.py"), []byte("changed unconfirmed source"), 0600)
+	w = request("POST", "/v1/onboarding", sourceInput)
+	if w.Code != 422 {
+		t.Fatal("stale source digest accepted", w.Code)
 	}
 	// Changing operator config disables restored registrations, never silently
 	// retargets them to a different root after a service restart.
