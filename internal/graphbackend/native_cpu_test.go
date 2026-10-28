@@ -46,6 +46,7 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 		t.Fatal(e)
 	}
 
+	s.Agent.Tools = append(s.Agent.Tools, "service_metrics")
 	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": s.Metadata.Name, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "dependency-cpu-quota", Version: "1", Target: "db", Key: "cpu", Value: "0.05", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 	if e != nil {
 		t.Fatal(e)
@@ -138,10 +139,13 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 	apiProcess := startProcess("test/multiservice/tcp-api/app.py", apiPort, "DB_HOST=127.0.0.1", "DB_PORT="+proxyPort)
 	defer func() { apiProcess.Process.Kill(); apiProcess.Wait() }()
 	b := NewOS("run-native-dependency", root, pol())
+	b.ResourceReader = nil
 	b.Policy.TrustedLocalBuild = true
 	b.Exec = func(c context.Context, a ...string) (string, error) {
 		line := strings.Join(a, " ")
 		switch a[0] {
+		case "stats":
+			return `{"id":"` + strings.Repeat("a", 64) + `","cpu":"2.5%","memory":"2MiB / 256MiB","pids":"3"}`, nil
 		case "network":
 			if a[1] == "inspect" {
 				return `{"korix.run":"run-native-dependency","korix.managed":"true"}`, nil
@@ -158,6 +162,9 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 		case "container", "image":
 			if a[1] != "inspect" {
 				return "", nil
+			}
+			if a[3] == metricsInspect {
+				return `{"id":"` + strings.Repeat("a", 64) + `","labels":{"korix.run":"run-native-dependency","korix.managed":"true"},"memory":268435456,"nano_cpus":` + strconv.FormatInt(quota.Load(), 10) + `,"pids_limit":32,"running":true}`, nil
 			}
 			if a[3] == "{{json .Config.Labels}}" {
 				return `{"korix.run":"run-native-dependency","korix.managed":"true"}`, nil
@@ -255,7 +262,14 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 				t.Error("decode")
 				return
 			}
-			names := []string{"http_get", "service_status", "restore_service_cpu", "http_get", "submit"}
+
+			if hits == 2 {
+				last := req.Messages[len(req.Messages)-1]
+				if !strings.Contains(last.Content, "configured_nano_cpus") || !strings.Contains(last.Content, "50000000") || !strings.Contains(last.Content, "cpu_percent") {
+					t.Error("numeric reduced quota observation missing", last.Content)
+				}
+			}
+			names := []string{"http_get", "service_metrics", "restore_service_cpu", "http_get", "submit"}
 			args := []string{`{"path":"/records"}`, `{"service":"db"}`, `{"service":"db"}`, `{"path":"/records"}`, `{}`}
 			if mode == "no-repair" {
 				names[2] = "service_status"
