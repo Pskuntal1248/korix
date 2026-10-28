@@ -364,6 +364,30 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return "", errNotBuilt
 		}
 		return observer.ServiceHTTPGet(ctx, r.Args["service"], r.Args["path"])
+	case ToolReadSource:
+		v, ok := s.Exec.(interface {
+			ReadSource(context.Context, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return v.ReadSource(ctx, r.Args["path"])
+	case ToolWriteSource:
+		v, ok := s.Exec.(interface {
+			WriteSource(context.Context, string, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return v.WriteSource(ctx, r.Args["path"], r.Args["content"])
+	case ToolRebuildApp:
+		v, ok := s.Exec.(interface {
+			RebuildApp(context.Context) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return v.RebuildApp(ctx)
 	case ToolServiceMetrics:
 		observer, ok := s.Exec.(interface {
 			ServiceMetrics(context.Context, string) (string, error)
@@ -506,7 +530,7 @@ func (s *Server) renderEnv(env map[string]string) string {
 
 func mutatingTool(tool string) bool {
 	switch tool {
-	case ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
+	case ToolWriteSource, ToolRebuildApp, ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
 		return true
 	}
 	return false
