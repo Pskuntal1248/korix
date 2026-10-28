@@ -277,10 +277,10 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return nil
 		})
 	}
-	freshWork := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-repair"
+	freshWork := s.App.Data != nil && (s.App.Data.Fresh != nil || s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-repair")
 	faultTimeWork := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-fault"
 	duringWrite := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "during-repair"
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork && !duringWrite && !freshWork {
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork && !duringWrite && (s.App.Data.Acknowledged.Timing != "after-repair") {
 		if e := createAcknowledged("acknowledged-work"); e != nil {
 			return fail(failure.Environment, "acknowledged_work_unverified", e)
 		}
