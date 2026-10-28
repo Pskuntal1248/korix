@@ -147,3 +147,21 @@ func TestServiceEnvNativeStrictFields(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeServiceHTTPArgumentContract(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"service_http_get"}}}
+	ts := b.nativeTools()
+	if len(ts) != 1 || ts[0].Function.Name != "service_http_get" {
+		t.Fatal(ts)
+	}
+	for _, a := range []string{`{"service":"db","path":"/operation"}`} {
+		if e := b.validCall(ToolCall{"id", "function", FunctionCall{"service_http_get", a}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, a := range []string{`{}`, `{"service":"db"}`, `{"service":"db","path":"/","host":"outside"}`, `{"service":"","path":"/"}`} {
+		if e := b.validCall(ToolCall{"id", "function", FunctionCall{"service_http_get", a}}); e == nil {
+			t.Fatal(a)
+		}
+	}
+}
