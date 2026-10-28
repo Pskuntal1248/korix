@@ -152,3 +152,20 @@ class CPUQuotaGraphTests(unittest.TestCase):
         self.assertEqual(seen[1][1],{"service":"db"})
 
 if __name__ == "__main__": unittest.main()
+
+class DiagnosisGraphTests(unittest.TestCase):
+    def test_diagnosis_does_not_end_repair(self):
+        seen=[]
+        def fake(name,args=None):
+            seen.append(name)
+            if name=="llm":
+                history=json.loads(args["messages"])
+                n=sum(m["role"]=="assistant" for m in history)
+                names=["submit_diagnosis","http_get","submit"]
+                values=[{"component":"db","cause":"config-invalid"},{"path":"/records"},{}]
+                return json.dumps({"role":"assistant","tool_calls":[{"id":str(n),"type":"function","function":{"name":names[n],"arguments":json.dumps(values[n])}}]})
+            return "recorded without correctness feedback"
+        with patch.object(agent,"call",fake):
+            state=agent.build_graph().invoke({"messages":[HumanMessage(content="diagnose and repair")],"turns":0,"submitted":False})
+        self.assertTrue(state["submitted"])
+        self.assertEqual(seen,["llm","submit_diagnosis","llm","http_get","llm","submit"])
