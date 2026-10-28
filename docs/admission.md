@@ -45,3 +45,13 @@ These are automated proofs of contracts, not additional real Docker runs.
 The [onboarding compiler](own-app-onboarding.md) generates this same Scenario
 from explicit owned-app inputs and calls this admission, with no separate runtime
 support list or fixture fallback. It adds no execution or spending authority.
+
+Unsupported fault compositions now fail before project/policy reads or effects:
+network isolation or CPU reduction needs its own target, not another fault on
+the same service; multiple missing/value-changing JSON faults cannot select the
+same service/key. Independent service targets and distinct JSON keys remain
+valid compositions subject to all other checks. Config plus process faults on
+the same service remain accepted when otherwise compatible; only ambiguous or
+unsupported target/key combinations are refused. Direct graph setup repeats the
+pure composition gate before runtime calls. This does not add new fault engines
+or prove composed real-Docker behavior.
