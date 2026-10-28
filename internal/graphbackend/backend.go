@@ -24,6 +24,8 @@ import (
 )
 
 type Backend struct {
+	helperImageID         string
+	helperEvidenceError   error
 	recoveryEvidenceError error
 	replayGrant           bool
 	replayUsed            bool
@@ -138,6 +140,8 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return errors.New("generic data commands unsupported; data adapter must be explicit")
 	}
+	b.helperImageID = ""
+	b.helperEvidenceError = nil
 	b.diagnosisEnabled = s.Diagnosis != nil
 	b.diagnosisSubmission = nil
 	plan, e := Prepare(b.ProjectDir, s.App.Compose.File, b.Policy)
