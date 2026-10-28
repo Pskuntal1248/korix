@@ -46,6 +46,9 @@ func (f *fake) exec(_ context.Context, args ...string) (string, error) {
 	}
 	switch {
 	case len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect":
+		if args[3] == RunningStateFormat {
+			return fmt.Sprintf(`{"running":%t}`, f.running), nil
+		}
 		if args[3] == dockercli.InvariantFormat {
 			return `{"image":"sha256:` + strings.Repeat("a", 64) + `","memory":268435456,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"testnet","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
 		}
