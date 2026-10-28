@@ -22,6 +22,7 @@ import (
 )
 
 type Config struct {
+	Timing  string `yaml:"timing,omitempty" json:"timing,omitempty"`
 	Path    string `yaml:"path" json:"path"`
 	Fixture string `yaml:"fixture" json:"fixture"`
 }
@@ -49,6 +50,9 @@ type Report struct {
 
 func Prepare(root string, c Config, seed dataseed.Plan) (Plan, error) {
 	p := Plan{Config: c}
+	if c.Timing != "" && c.Timing != "after-fault" {
+		return p, errors.New("ack timing must be omitted or after-fault")
+	}
 	u, e := url.Parse(c.Path)
 	if e != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "//") || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.ContainsAny(c.Path, "\x00\r\n\\") || len(c.Path) > 256 || path.Clean(c.Path) != c.Path {
 		return p, errors.New("ack work needs explicit app-only literal path")
