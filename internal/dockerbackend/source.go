@@ -2,6 +2,8 @@ package dockerbackend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -34,7 +36,13 @@ func (b *Backend) prepareSource(c context.Context, s *scenario.Scenario) error {
 		return e
 	}
 	s.App.Build = &scenario.Build{Context: b.sourceDir, Port: s.App.Build.Port}
-	return b.sourceSink(sourcerepair.Event{Stage: "snapshot", SourceSHA256: b.sourcePlan.SHA256})
+	e := b.sourceSink(sourcerepair.Event{Stage: "snapshot", SourceSHA256: b.sourcePlan.SHA256})
+	if e != nil {
+		b.sourceErr = e
+		return e
+	}
+	b.sourceSnapshot = true
+	return nil
 }
 func (b *Backend) ReadSource(c context.Context, name string) (string, error) {
 	if b.sourcePlan == nil || !b.sourcePlan.Allows(name) {
@@ -169,6 +177,7 @@ func (b *Backend) rebuildSource(c context.Context, stage string) (note string, e
 	}
 	spec := b.cur
 	spec.Image = built
+	b.sourceDeploymentPending = true
 	deployed = true
 	_, e = b.recreate(c, spec)
 	if e != nil {
@@ -190,6 +199,8 @@ func (b *Backend) rebuildSource(c context.Context, stage string) (note string, e
 	if e = emit(stage+"_deployed", built); e != nil {
 		return "", e
 	}
+	b.sourceDeployments++
+	b.sourceDeploymentPending = false
 	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "source-candidate", Requested: image, LocalID: built})
 	return "candidate rebuilt and image confirmed; independent checks determine correctness", nil
 }
@@ -211,6 +222,10 @@ func (b *Backend) injectSource(c context.Context, f scenario.Fault) (runner.Inje
 	if e != nil {
 		return v, e
 	}
+	h := sha256.Sum256(raw)
+	if b.sourceFaultSHA256 != "" && hex.EncodeToString(h[:]) != b.sourceFaultSHA256 {
+		return v, errors.New("replacement fixture changed since admission")
+	}
 	before, e := b.ReadSource(c, f.Params["file"])
 	if e != nil || before == string(raw) {
 		return v, errors.New("source replacement must change declared file")
@@ -229,3 +244,12 @@ func (b *Backend) injectSource(c context.Context, f scenario.Fault) (runner.Inje
 	v.Evidence = "declared source replacement candidate built and actual image confirmed; functional symptom graded separately"
 	return v, nil
 }
+
+func (b *Backend) SourceRepairSummary() *sourcerepair.Summary {
+	if b.sourcePlan == nil {
+		return nil
+	}
+	return &sourcerepair.Summary{Configured: true, Snapshot: b.sourceSnapshot, Builds: b.sourceSequence, Deployments: b.sourceDeployments, LastDeploymentConfirmed: b.sourceDeployments > 0 && !b.sourceDeploymentPending, EvidenceFailed: b.sourceErr != nil}
+}
+
+func (b *Backend) PinSourceFault(sha string) { b.sourceFaultSHA256 = sha }
