@@ -24,6 +24,8 @@ import (
 )
 
 type Backend struct {
+	actionConstraintError error
+	primaryEnvWritable    bool
 	helperImageID         string
 	helperEvidenceError   error
 	recoveryEvidenceError error
@@ -139,6 +141,13 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return errors.New("generic data commands unsupported; data adapter must be explicit")
+	}
+	b.actionConstraintError = nil
+	b.primaryEnvWritable = false
+	if s.Agent != nil {
+		for _, tool := range s.Agent.Tools {
+			b.primaryEnvWritable = b.primaryEnvWritable || tool == "set_env"
+		}
 	}
 	b.helperImageID = ""
 	b.helperEvidenceError = nil
