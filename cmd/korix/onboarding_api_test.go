@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOwnedAppAPIRegisterRunReopenAndRejectChanges(t *testing.T) {
@@ -272,6 +273,7 @@ for name,args in [("get_env",{}),("set_env",{"key":"APP_MODE","value":"ok"}),("s
 	if e = json.Unmarshal(w.Body.Bytes(), &sourcePlan); w.Code != 200 || e != nil || sourcePlan.Digest == "" || sourcePlan.Executed {
 		t.Fatal(w.Code, w.Body.String(), e)
 	}
+	p.Workload = &scenario.Workload{DuringRepair: true, MaxDuringSamples: 5, Samples: 2, Interval: scenario.Duration{Duration: time.Second}, Checks: []string{"up"}}
 	p.Name = "owned-source"
 	p.Single.Build = &scenario.Build{Context: "app", Port: 8080}
 	p.Agent.Build.Context = "agent"
@@ -305,7 +307,7 @@ for name,args in [("get_env",{}),("set_env",{"key":"APP_MODE","value":"ok"}),("s
 	}
 	svc.Wait(context.Background())
 	sourceRec, e := st.Get(sourceRun.ID)
-	if e != nil || sourceRec.State != "passed" || sourceRec.Cleanup != "complete" {
+	if e != nil || sourceRec.State != "passed" || sourceRec.Cleanup != "complete" || !strings.Contains(string(sourceRec.Result), `"during_workload"`) {
 		t.Fatal("source prepared run failed", sourceRec, e)
 	}
 	restoredSource := &localapi.Server{Execute: map[string]execution.Execute{}}
