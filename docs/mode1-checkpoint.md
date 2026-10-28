@@ -98,3 +98,9 @@ repair, direct data, accepted writes, selected runtime invariants and restart.
 Private labels/records/config values remain withheld. Early grading failures
 now explicitly report repair_passed=false, not an absent repair result. This
 projection does not finish raw evidence export or host-death recovery.
+
+Supported own-app input compilation now has `korix onboard`: explicit Compose
+primary+readiness, owner-selected checks/preservation, pinned incident and agent
+compile to the same admitted Scenario. It does not infer business/data truth,
+execute deployments, replace unsupported apps with fixtures or close general
+automatic import. See [own-app onboarding](own-app-onboarding.md).
