@@ -32,6 +32,9 @@ func (s *Scenario) referencedPaths() []pathRef {
 		if d.Acknowledged != nil {
 			add("app.data.acknowledged.fixture", d.Acknowledged.Fixture)
 		}
+		if d.Postgres != nil {
+			add("app.data.postgres.fixture", d.Postgres.Fixture)
+		}
 		if d.Seed != nil {
 			add("app.data.seed.fixture", d.Seed.Fixture)
 		}
