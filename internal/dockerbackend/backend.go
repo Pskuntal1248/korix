@@ -50,6 +50,7 @@ type Backend struct {
 	LogsExec         dockercli.Exec
 	ServiceLogReader func(context.Context, string) (string, bool, error)
 
+	Images     []dockercli.ImageIdentity
 	agentImage string // set by Setup when the scenario's agent has a build
 
 	name, addr string
@@ -138,7 +139,12 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if _, err := b.Exec(ctx, args...); err != nil {
 			return fmt.Errorf("agent build: %w", err)
 		}
-		b.agentImage = img
+		id, e := dockercli.ImageID(ctx, b.Exec, img)
+		if e != nil {
+			return e
+		}
+		b.agentImage = id
+		b.Images = append(b.Images, dockercli.ImageIdentity{Role: "agent", Requested: img, LocalID: id})
 	}
 	if image == "" || port <= 0 {
 		return errors.New("docker backend: need an image and a port")
@@ -174,6 +180,13 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if err := b.startApp(ctx, b.base); err != nil {
 		return err
 	}
+	id, e := dockercli.ContainerImage(ctx, b.Exec, b.name)
+	if e != nil {
+		return e
+	}
+	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "app", Service: b.ServiceID, Requested: image, LocalID: id})
+	b.base.Image = id
+	b.cur.Image = id
 	name := b.name
 	b.setEnv(&checks.Env{
 		BaseURL: "http://" + b.addr,
@@ -454,4 +467,8 @@ func (b *Backend) Teardown(ctx context.Context) error {
 		errs = append(errs, fmt.Errorf("teardown left %s", strings.Join(left, ", ")))
 	}
 	return errors.Join(errs...)
+}
+
+func (b *Backend) RuntimeImages() []dockercli.ImageIdentity {
+	return append([]dockercli.ImageIdentity(nil), b.Images...)
 }
