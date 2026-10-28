@@ -1,0 +1,50 @@
+# Explicit Node.js source compatibility
+
+The same own-app compiler, confirmed source preparation, Go runtime and Python
+native-tool agent can repair an explicitly selected Node.js HTTP app. The joined
+compatibility fixture has no framework or npm dependencies: `server.js` imports
+Node's HTTP module and a selected immutable `records.json` module. It is a bounded
+example, not automatic detection or support for arbitrary Node repositories.
+
+A source-plan request explicitly selects `base_image: node:22-alpine`,
+`files: [server.js, records.json]`, `command: [node, server.js]`, port8080 and the
+existing separately selected Python agent context/files. No install argv is
+needed. Preparation executes none of these files. Confirm its exact digest to
+register the prepared snapshot. The owner still supplies readiness, business
+checks, preservation, a pinned incident and the agent grants.
+
+The single source repair contract selects `inputs: [Dockerfile, server.js,
+records.json]` and `editable: [server.js]`. All generated COPY inputs must be
+present in the candidate; omission is not repaired by copying the original
+repository. Incident replacement is separately selected through fixture_files,
+never part of the app context. Only server.js can be read/edited with source
+tools. records.json and the generated Dockerfile remain immutable.
+
+The native test starts from public own-app onboarding and the confirmed-source
+variant uses the generated Dockerfile/snapshot. It executes actual Node22 source
+with current candidate modules and an actual Python/LangGraph native agent. The
+fixture's business route fails after confirmed source replacement, is repaired
+only after rebuild, and must retain unrelated exact JSON records through restart.
+Wrong repair, no rebuild and a first-boot-only repair fail. Scoped writes to the
+immutable module and reads of hidden replacement are refused.
+
+The production authenticated API test joins source-plan/digest confirmation,
+registration, start/shared runner, actual Node app, Python scripted gateway peer,
+private source repair, independent business/JSON preservation, restart, terminal
+result/export, history/registration reopen and retained candidate assessment.
+Passed, failed, cancelled and restart-regressed outcomes remain distinct. Source
+and module files stay unchanged in the registered snapshot and original project.
+
+Docker build/image/lifecycle replies and agent choices are simulated in these
+tests. Native LangGraph/provider simulation and scripted API peer are distinct
+evidence. No generated Node image has been built on real Docker here, no live
+model competence is established, and in-memory JSON projection is not a direct
+database or transaction durability oracle. The explicit JSON module is immutable
+input, not a writable application database. General npm installs, Express/Next.js,
+bundling, TypeScript compilation, websockets and distributed Node apps require
+separate explicit setup and validation. API model execution remains disabled.
+
+`test/node-source/server.js` and `records.json` are trusted synthetic fixtures.
+The local check entry point now requires an installed Node runtime as well as
+the selected Python environment; it never installs either. Missing Node fails
+explicitly instead of silently dropping this compatibility test.
