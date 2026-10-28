@@ -10,7 +10,7 @@ import (
 )
 
 func (b *Backend) observedCPU(c context.Context, id string) (int64, error) {
-	out, e := b.Exec(c, "container", "inspect", "--format", "{{json .HostConfig.NanoCpus}}", "korix-app-"+b.RunID+"-"+id)
+	out, e := b.Exec(c, "container", "inspect", "--format", "{{json .HostConfig.NanoCPUs}}", "korix-app-"+b.RunID+"-"+id)
 	var n int64
 	if e != nil || json.Unmarshal([]byte(out), &n) != nil || n <= 0 {
 		return 0, errors.New("CPU quota unavailable")

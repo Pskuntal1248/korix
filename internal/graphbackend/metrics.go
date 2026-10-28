@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const metricsInspect = `{"id":{{json .Id}},"labels":{{json .Config.Labels}},"memory":{{json .HostConfig.Memory}},"nano_cpus":{{json .HostConfig.NanoCpus}},"pids_limit":{{json .HostConfig.PidsLimit}},"running":{{json .State.Running}}}`
+const metricsInspect = `{"id":{{json .ID}},"labels":{{json .Config.Labels}},"memory":{{json .HostConfig.Memory}},"nano_cpus":{{json .HostConfig.NanoCPUs}},"pids_limit":{{json .HostConfig.PidsLimit}},"running":{{json .State.Running}}}`
 const metricsFormat = `{"id":{{json .ID}},"cpu":{{json .CPUPerc}},"memory":{{json .MemUsage}},"pids":{{json .PIDs}}}`
 
 // ServiceMetrics returns only selected numeric observations, never raw inspect.

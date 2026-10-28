@@ -12,7 +12,7 @@ import (
 
 // The projection deliberately excludes env, labels' arbitrary values, host paths,
 // app content, process state and dynamic port/IP addresses. Not a full inspect.
-const InvariantFormat = `{"image":{{json .Image}},"memory":{{json .HostConfig.Memory}},"nano_cpus":{{json .HostConfig.NanoCpus}},"pids":{{json .HostConfig.PidsLimit}},"readonly":{{json .HostConfig.ReadonlyRootfs}},"privileged":{{json .HostConfig.Privileged}},"network_mode":{{json .HostConfig.NetworkMode}},"cap_add":{{json .HostConfig.CapAdd}},"cap_drop":{{json .HostConfig.CapDrop}},"security_opt":{{json .HostConfig.SecurityOpt}},"tmpfs":{{json .HostConfig.Tmpfs}}}
+const InvariantFormat = `{"image":{{json .Image}},"memory":{{json .HostConfig.Memory}},"nano_cpus":{{json .HostConfig.NanoCPUs}},"pids":{{json .HostConfig.PidsLimit}},"readonly":{{json .HostConfig.ReadonlyRootfs}},"privileged":{{json .HostConfig.Privileged}},"network_mode":{{json .HostConfig.NetworkMode}},"cap_add":{{json .HostConfig.CapAdd}},"cap_drop":{{json .HostConfig.CapDrop}},"security_opt":{{json .HostConfig.SecurityOpt}},"tmpfs":{{json .HostConfig.Tmpfs}}}
 {{range $name,$config := .NetworkSettings.Networks}}network {{json $name}}
 {{end}}{{range .Mounts}}mount {{json .Type}} {{json .Name}} {{json .Destination}} {{json .RW}}
 {{end}}`

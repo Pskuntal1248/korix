@@ -169,7 +169,7 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 			if a[3] == "{{json .Config.Labels}}" {
 				return `{"korix.run":"run-native-dependency","korix.managed":"true"}`, nil
 			}
-			if a[3] == "{{json .HostConfig.NanoCpus}}" {
+			if a[3] == "{{json .HostConfig.NanoCPUs}}" {
 				return strconv.FormatInt(quota.Load(), 10), nil
 			}
 			if a[3] == dockercli.InvariantFormat {

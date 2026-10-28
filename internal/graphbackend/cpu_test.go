@@ -33,7 +33,7 @@ func TestCPUQuotaOwnershipReductionAndConfirmation(t *testing.T) {
 					}
 					return "", nil
 				}
-				if a[0] == "container" && strings.Contains(a[3], "NanoCpus") {
+				if a[0] == "container" && strings.Contains(a[3], "NanoCPUs") {
 					if mode == "unknown" {
 						return "garbage", nil
 					}
