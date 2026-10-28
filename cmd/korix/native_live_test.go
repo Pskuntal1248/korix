@@ -53,9 +53,13 @@ func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, true)
 }
+func TestLiveNativeFileConfigCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, false, true)
+}
 func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, config, nativePort, isolation bool, cpuMode ...bool) {
 	cpu := len(cpuMode) >= 1 && cpuMode[0]
-	composite := len(cpuMode) == 2 && cpuMode[1]
+	composite := len(cpuMode) >= 2 && cpuMode[1]
+	fileConfig := len(cpuMode) >= 3 && cpuMode[2]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
 	}
@@ -99,6 +103,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		}
 		if nativePort || isolation || cpu {
 			names = []string{"http_get", "service_status", "set_service_env", "http_get", "submit"}
+		}
+		if fileConfig {
+			names[2] = "set_service_config"
 		}
 		if cpu {
 			names[2] = "restore_service_cpu"
@@ -182,6 +189,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if composite {
 		fixture = "test/multiservice/composite-scenario.yaml"
+	}
+	if fileConfig {
+		fixture = "test/multiservice/file-config-scenario.yaml"
 	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
@@ -270,6 +280,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if cpu {
 		expectedTools = []string{"http_get", "service_status", "restore_service_cpu", "submit"}
+	}
+	if fileConfig {
+		expectedTools = []string{"http_get", "service_status", "set_service_config", "submit"}
 	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(string(audit), tool) {
