@@ -24,7 +24,7 @@ func TestHistoryExportTerminalStatesActiveAndOmissions(t *testing.T) {
 				r.Cleanup = "unknown"
 				if state == "passed" || state == "failed" {
 					r.Cleanup = "complete"
-					r.Result = json.RawMessage(`{"passed":false,"scored":true,"injections":[{"evidence":"SECRET"}],"tool_actions":[{"tool":"get_env","stage":"ended","at":"2026-10-28T10:00:00Z","output_bytes":10}]}`)
+					r.Result = json.RawMessage(`{"passed":false,"scored":true,"diagnosis":{"verified":true,"submitted":true,"passed":false,"reason":"diagnosis_incorrect","scope":"SECRET"},"injections":[{"evidence":"SECRET"}],"tool_actions":[{"tool":"get_env","stage":"ended","at":"2026-10-28T10:00:00Z","output_bytes":10}]}`)
 				}
 				return nil
 			}); e != nil {
