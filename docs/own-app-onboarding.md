@@ -124,3 +124,7 @@ selected runtime preservation. It is not general repository import or actual
 Docker/model validation.
 
 For a controlled graph, authored source-behavior-regression version2 permits one fixed allowed build service selected by top-level `source.service`. It uses the same private candidate tools with graph data/runtime/restart checks. See [source repair](source-repair.md). General graph source generation is not supported.
+
+Optional top-level `stability: {samples: 3, interval: 1s}` requires a passing
+repair/restart to hold across bounded independent service/data/runtime/business
+samples. Its failure is separate from restart failure. See [repair stability](repair-stability.md).
