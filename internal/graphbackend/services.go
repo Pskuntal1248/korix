@@ -35,3 +35,20 @@ func (b *Backend) ServiceLogs(c context.Context, id string) (string, error) {
 	}
 	return be.ServiceLogs(c)
 }
+
+// Scoped config repair delegates to confirmed recreate, retaining other config,
+// the selected local image ID and run volumes.
+func (b *Backend) SetServiceEnv(c context.Context, id, key, value string) (string, error) {
+	be := b.services[id]
+	if be == nil || !b.serviceEnvKeys[id][key] {
+		return "", errors.New("service config outside write scope")
+	}
+	note, e := be.SetEnv(c, key, value)
+	if e != nil {
+		return "", e
+	}
+	if e = be.WaitHealthy(c, b.readiness[id]); e != nil {
+		return "", errors.New("service post-repair readiness unconfirmed")
+	}
+	return note, nil
+}
