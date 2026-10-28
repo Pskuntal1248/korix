@@ -62,3 +62,18 @@ Opt-in [acknowledged tail replay](acknowledged-replay.md) now captures the retai
 snapshot before accepted writes. It requires a separate scoped one-attempt replay
 and strict original receipt binding; restore alone cannot pass final data checks.
 Default full-current snapshot behavior remains unchanged.
+
+Restore is now one attempt per run. After validating scope and the still-missing
+table, the controller fsyncs `restore_intent` before stopping/restoring the
+service. Only independent backing-row verification AND a durable restore receipt
+make the restored state available to replay. Every failure after intent starts
+latches an unscored recovery-evidence error, including a failed intent (no effect),
+uncertain helper result, restart/verification failure or missing final receipt.
+An agent ignoring the tool error and submitting cannot turn physical recovery
+into a scored pass. Neither restore nor replay retries that uncertain attempt.
+A repeated restore is refused even after a clean successful restore.
+
+Joined full-current and stale-snapshot native tests keep submitting after injected
+restore-intent, helper and restore-receipt failures. All remain unscored; stale
+recovery never starts tail replay after those failures. These are actual local
+Python/HTTP/TCP/SQLite tests with simulated Docker/provider, not new runtime proof.
