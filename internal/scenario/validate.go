@@ -172,6 +172,15 @@ func (s *Scenario) Validate() error {
 	if s.App.Data != nil && s.App.Data.Recovery != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
 		add("app.data.recovery", "requires explicit seeded graph")
 	}
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
+		timing := s.App.Data.Acknowledged.Timing
+		if timing != "" && timing != "after-fault" {
+			add("app.data.acknowledged.timing", "must be omitted or after-fault")
+		}
+		if timing == "after-fault" && s.App.Data.Recovery != nil {
+			add("app.data.acknowledged.timing", "cannot combine with snapshot recovery")
+		}
+	}
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
 		add("app.data.acknowledged", "requires explicit graph seed")
 	}
