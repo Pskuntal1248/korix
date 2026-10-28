@@ -26,7 +26,12 @@ try:
     checked = 0
     for table in fixture['tables']:
         schema = con.execute('PRAGMA table_info(' + quoted(table['name']) + ')').fetchall()
-        expected = [(c['name'], c['type'], int(c['primary_key'])) for c in table['columns']]
+        ordinal = 0
+        expected = []
+        for col in table['columns']:
+            if col['primary_key']:
+                ordinal += 1
+            expected.append((col['name'], col['type'], ordinal if col['primary_key'] else 0))
         actual = [(r[1], r[2].upper(), r[5]) for r in schema]
         if actual != expected:
             passed = False
@@ -35,14 +40,13 @@ try:
             return tuple(float(v) if v is not None and c['type'] == 'REAL' else v for v,c in zip(row, table['columns']))
         if policy == 'preserve-original':
             indices = [i for i,c in enumerate(table['columns']) if c['primary_key']]
-            if len(indices) != 1 or table['columns'][indices[0]]['type'] == 'REAL':
+            if not 1 <= len(indices) <= 4 or any(table['columns'][i]['type'] == 'REAL' for i in indices):
                 raise ValueError('stable identity required')
-            index = indices[0]
-            key = quoted(table['columns'][index]['name'])
+            keys = ' AND '.join(quoted(table['columns'][i]['name']) + ' = ?' for i in indices)
             # Parameterized identity lookup, max two rows per original identity.
             # New identities are allowed but NOT asserted to be correct work.
             for expected_row in table['rows']:
-                rows = con.execute('SELECT * FROM ' + quoted(table['name']) + ' WHERE ' + key + ' = ? LIMIT 2', (expected_row[index],)).fetchall()
+                rows = con.execute('SELECT * FROM ' + quoted(table['name']) + ' WHERE ' + keys + ' LIMIT 2', tuple(expected_row[i] for i in indices)).fetchall()
                 passed = passed and len(rows) == 1 and normalized(rows[0]) == normalized(expected_row)
         else:
             rows = con.execute('SELECT * FROM ' + quoted(table['name']) + ' LIMIT ?', (len(table['rows']) + 1,)).fetchall()
