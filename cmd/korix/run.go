@@ -105,6 +105,17 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		fmt.Fprintf(errw, "error: %v\n", err)
 		return 3
 	}
+
+	unlock, err := lockRun(dir)
+	if err != nil {
+		fmt.Fprintln(errw, err)
+		return 3
+	}
+	defer unlock()
+	if err = recordOwner(dir, runID); err != nil {
+		fmt.Fprintln(errw, err)
+		return 3
+	}
 	l, err := ledger.Open(filepath.Join(dir, "ledger.jsonl"), runID)
 	if err != nil {
 		fmt.Fprintf(errw, "error: %v\n", err)
