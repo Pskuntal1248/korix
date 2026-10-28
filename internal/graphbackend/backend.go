@@ -43,6 +43,7 @@ type Backend struct {
 	ackPlan               *ackwork.Plan
 	AckReport             *ackwork.Report
 	AckSink               func(ackwork.Event) error
+	envFaultValues        map[string]map[string]string
 	configMissing         map[string]bool
 	configFaultValues     map[string]string
 	configPlan            *configfile.Plan
@@ -414,6 +415,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.configPlan = configPlan
 	b.configFaultValues = map[string]string{}
 	b.configMissing = map[string]bool{}
+	b.envFaultValues = map[string]map[string]string{}
 	if configPlan != nil {
 		if _, e := b.configOperation(ctx, "seed", "", ""); e != nil {
 			return e
@@ -565,6 +567,10 @@ func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection,
 		return inj, e
 	}
 	if inj.Applied && f.Type == scenario.FaultConfigFailure {
+		if b.envFaultValues[f.Target] == nil {
+			b.envFaultValues[f.Target] = map[string]string{}
+		}
+		b.envFaultValues[f.Target][f.Params["key"]] = f.Params["value"]
 		// Fault injection need not recover readiness: making readiness fail
 		// can be the intended symptom. Only settle the recreation gap.
 		if e = be.WaitFaultSettled(c, b.readiness[f.Target]); e != nil {
