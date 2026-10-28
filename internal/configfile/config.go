@@ -71,10 +71,10 @@ func Prepare(c Config, g application.ComposePlan) (Plan, error) {
 type Exec func(context.Context, ...string) (string, error)
 
 func Run(c context.Context, p Plan, operation, key, value string, exec Exec) (map[string]string, error) {
-	if operation != "seed" && operation != "read" && operation != "set" {
+	if operation != "seed" && operation != "read" && operation != "set" && operation != "remove" {
 		return nil, errors.New("fixed config operation required")
 	}
-	if operation == "set" {
+	if operation == "set" || operation == "remove" {
 		if _, ok := p.Config.Values[key]; !ok || application.ValidateEnvironment(map[string]string{key: value}) != nil {
 			return nil, errors.New("config key/value outside scope")
 		}
@@ -89,27 +89,36 @@ func Run(c context.Context, p Plan, operation, key, value string, exec Exec) (ma
 	}
 	d := json.NewDecoder(bytes.NewBufferString(out))
 	d.DisallowUnknownFields()
-	if d.Decode(&reply) != nil || len(reply.Values) != len(p.Config.Values) {
+	if d.Decode(&reply) != nil || reply.Values == nil || len(reply.Values) > len(p.Config.Values) {
 		return nil, errors.New("JSON config confirmation invalid")
 	}
 	var extra any
 	if d.Decode(&extra) != io.EOF {
 		return nil, errors.New("extra JSON helper output")
 	}
-	for k := range p.Config.Values {
-		if _, ok := reply.Values[k]; !ok {
+	for k := range reply.Values {
+		if _, ok := p.Config.Values[k]; !ok {
 			return nil, errors.New("JSON config keys changed")
 		}
 	}
 	if operation == "seed" {
+		if len(reply.Values) != len(p.Config.Values) {
+			return nil, errors.New("seed keys missing")
+		}
 		for k, v := range p.Config.Values {
 			if reply.Values[k] != v {
 				return nil, errors.New("config seed content mismatch")
 			}
 		}
 	}
-	if operation == "set" && reply.Values[key] != value {
+	_, setPresent := reply.Values[key]
+	if operation == "set" && (!setPresent || reply.Values[key] != value) {
 		return nil, errors.New("config set readback mismatch")
+	}
+	if operation == "remove" {
+		if _, exists := reply.Values[key]; exists {
+			return nil, errors.New("config key deletion unconfirmed")
+		}
 	}
 	if application.ValidateEnvironment(reply.Values) != nil {
 		return nil, errors.New("JSON config confirmation invalid")
