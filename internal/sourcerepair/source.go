@@ -199,7 +199,7 @@ func materialize(ctx context.Context, root, dest string, p Plan, checkpoint func
 			return e
 		}
 	}
-	actual, e := Prepare(stage, p.Config)
+	actual, e := VerifyCandidate(stage, p)
 	if e != nil || actual.SHA256 != p.SHA256 {
 		return errors.New("staged source identity unverified")
 	}
