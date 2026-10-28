@@ -22,6 +22,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"go.yaml.in/yaml/v3"
 )
 
 // Actual Python graph + broker/gateway + graph runner + local SQLite oracle.
@@ -40,6 +41,23 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e := scenario.Parse(strings.NewReader(string(raw)))
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": s.Metadata.Name, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": map[string]string{"id": "dependency-json-config-invalid", "version": "1", "target": "db", "key": "RECORDS_MODE", "value": "broken", "expectedCheck": "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "config": s.App.Config, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pp := filepath.Join(t.TempDir(), "owned.yaml")
+	os.WriteFile(pp, profile, 0600)
+	compiler := exec.Command("go", "run", "./cmd/korix", "onboard", "--project", root, "--runtime-policy", filepath.Join(root, "test/multiservice/runtime-policy.json"), "--scenario", pp)
+	compiler.Dir = root
+	raw, e = compiler.Output()
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e = scenario.Parse(strings.NewReader(string(raw)))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -164,12 +182,20 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		return "", nil
 	}
 	trackDeclaredEnvironmentFake(b)
-	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
+	for repeat, mode := range []string{"repair", "repair", "fault-time-work", "fault-time-false-ack", "fault-time-sink", "fault-time-lost-row", "no-repair", "corrupt-data", "new-record", "missing-original", "wrong-repair", "unrelated-config", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "repeat-attempt"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
 		}
 		s.RestartProbe = []string{"db"}
+		s, e = scenario.Parse(strings.NewReader(string(raw)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		s.App.Data.Acknowledged.Timing = ""
+		if strings.HasPrefix(mode, "fault-time-") {
+			s.App.Data.Acknowledged.Timing = "after-fault"
+		}
 		s.App.Data.Seed.VerificationPolicy = "preserve-original"
 		if mode == "new-record" || mode == "missing-original" {
 			s.App.Data.Seed.VerificationPolicy = "preserve-original"
@@ -184,12 +210,12 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 		os.Remove(configPath)
 		stopDB()
 		falseAck = ""
-		if mode == "false-ack" {
+		if mode == "false-ack" || mode == "fault-time-false-ack" {
 			falseAck = "enabled"
 		}
 		receiptFile := filepath.Join(t.TempDir(), "receipts.jsonl")
 		b.AckSink = func(ev ackwork.Event) error {
-			if mode == "receipt-failure" {
+			if mode == "receipt-failure" || mode == "fault-time-sink" {
 				return fmt.Errorf("injected sink failure")
 			}
 			f, e := os.OpenFile(receiptFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
@@ -271,9 +297,9 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 					return e
 				}
 			}
-			if streamErr == nil && (mode == "corrupt-data" || mode == "new-record" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack") {
+			if streamErr == nil && (mode == "corrupt-data" || mode == "new-record" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack" || mode == "fault-time-lost-row") {
 				sql := "UPDATE records SET value='changed' WHERE id=1"
-				if mode == "missing-ack" {
+				if mode == "missing-ack" || mode == "fault-time-lost-row" {
 					sql = "DELETE FROM records WHERE id=11"
 				}
 				if mode == "changed-ack" {
@@ -310,7 +336,7 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("retry wrote receipts")
 			}
 		}
-		if mode != "receipt-failure" {
+		if mode != "receipt-failure" && mode != "fault-time-sink" {
 			data, _ := os.ReadFile(receiptFile)
 			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 			if len(lines) != 4 {
@@ -324,7 +350,11 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 			}
 		}
 		provider.Close()
-		if mode == "false-ack" || mode == "receipt-failure" {
+		if mode == "fault-time-false-ack" || mode == "fault-time-sink" {
+			if e == nil || res.Scored || res.Passed || hits != 0 || len(res.Injections) != 1 || res.Reason != "fault_acknowledged_work_unverified" {
+				t.Fatal(res, e, hits)
+			}
+		} else if mode == "false-ack" || mode == "receipt-failure" {
 			if e == nil || res.Scored || res.Passed || hits != 0 || len(res.Injections) != 0 {
 				t.Fatalf("invalid ack work reached fault/agent %+v %v hits%d", res, e, hits)
 			}
@@ -339,7 +369,7 @@ func TestNativeAcknowledgedWorkGraphWithFakeDocker(t *testing.T) {
 			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" || hits != 5 {
 				t.Fatalf("no-repair false pass result=%+v err=%v", res, e)
 			}
-		} else if mode == "corrupt-data" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack" {
+		} else if mode == "corrupt-data" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack" || mode == "fault-time-lost-row" {
 			if e == nil || res.Passed || !res.Scored || res.Reason != "seeded_data_changed" || hits != 5 {
 				t.Fatalf("corrupt data false pass result=%+v err=%v", res, e)
 			}
