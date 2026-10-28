@@ -48,3 +48,31 @@ func TestPostgresACKExplicitVersionAndTypeLimits(t *testing.T) {
 		t.Fatal("symlink ACK accepted")
 	}
 }
+
+func TestPostgresContinuityRejectsOldAcceptedIdentity(t *testing.T) {
+	seedRaw := `{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"records","columns":[{"name":"id","type":"INTEGER","primary_key":true},{"name":"value","type":"TEXT"}],"rows":[[1,"seed"]]}]}`
+	seed, e := dataseed.Parse(strings.NewReader(seedRaw))
+	if e != nil {
+		t.Fatal(e)
+	}
+	root := t.TempDir()
+	write := func(name string, id string) {
+		raw := strings.Replace(strings.Replace(seedRaw, "korix/sqlite-fixture-v1alpha1", "korix/postgres-fixture-v1alpha1", 1), `[1,"seed"]`, id, 1)
+		os.WriteFile(filepath.Join(root, name), []byte(raw), 0600)
+	}
+	write("ack.json", `[11,"old"]`)
+	old, e := PreparePostgres(root, Config{Path: "/write", Fixture: "ack.json"}, seed, "preserve-original")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg := Config{Path: "/write", ReadPath: "/records", Timing: "after-repair", Fixture: "fresh.json"}
+	write("fresh.json", `[11,"fresh"]`)
+	if _, e = PreparePostgres(root, cfg, old.Combined, "preserve-original"); e == nil {
+		t.Fatal("accepted identity reused")
+	}
+	write("fresh.json", `[21,"fresh"]`)
+	fresh, e := PreparePostgres(root, cfg, old.Combined, "preserve-original")
+	if e != nil || fresh.Combined.Rows != 3 {
+		t.Fatal(fresh, e)
+	}
+}
