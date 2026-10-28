@@ -39,11 +39,13 @@ apply. This is not a public repository upload/build service.
    host paths. Unsupported Compose is explicit, never executed or replaced
    with a bundled fixture. Discovery also returns the pinned incident catalog
    and required owner inputs. Language manifests alone do not become runnable.
-3. `POST /v1/onboarding` with `project_id` and `profile_yaml`: supply the existing
-   explicit onboarding profile as a JSON string. It contains the selected
+3. `GET /v1/onboarding/schema` returns the structured profile input schema.
+   `POST /v1/onboarding` with `project_id` and `profile` supplies that object
+   directly. Field names follow the onboarding contract, such as `apiVersion`,
+   `visibleEnv` and string durations like `30s`. It contains the selected
    app, pinned incident/expected symptom, agent/tool scope, real business and
    unrelated preservation checks, limits and optional data/config/restart.
-   A form can serialize these fields; there is no inferred hidden answer or
+   A form can send these fields without generating YAML; there is no inferred hidden answer or
    default provider/model. Unknown fields and missing/unsupported bindings
    return a rejection. The response contains the generated `experiment.id`,
    availability and missing-evidence notices, not the private profile.
@@ -94,3 +96,22 @@ general Compose/Kubernetes, broad database/workload adapters, automatic business
 correctness, real Docker/model validation of newer paths, full safe raw-output
 export, and the separate frontend implementation. The discovery/registration
 API removes preconfigured-experiment plumbing, not those remaining gaps.
+
+
+## Structured profile transport
+
+`profile` is a typed JSON object, not a JSON-encoded YAML string. The schema
+covers single/Compose selection, incident, agent/grants, checks, preservation,
+config/data/restart and limits. Unknown fields, duplicate fields at every JSON
+object level, ambiguous simultaneous `profile`/`profile_yaml`, non-object inputs,
+numeric durations and multiple documents are rejected. Input still goes through
+the same typed compiler. The optional legacy `profile_yaml` transport remains
+available; both canonicalize to the same private registration identity. Model
+fields being described in a schema do not enable them for API execution.
+
+When KORIX_NATIVE_PYTHON is set, the joined owned-app API test runs an actual
+local Python scripted agent through the scoped gateway for get_env/set_env/submit,
+not an in-process tool imitation. The same HTTP baseline/fault/repair and reopened
+history assertions apply. Docker launch/isolation remains simulated and this is
+not an LLM/LangGraph intelligence test. Existing separate Python/LangGraph tests
+cover native model-tool messages against a simulated provider.
