@@ -173,3 +173,27 @@ false201 with old rows to pass. The fixed read-only PG query binds composite key
 with typed values and rejects malformed evidence; SQLite uses its existing
 independent absent-identity helper. This is a point-in-time check, not isolation
 against a hostile application racing another writer.
+
+## Old accepted work and fresh writes in one run
+
+PG own-app graphs may declare both `data.acknowledged` (original/pre-fault,
+after-fault or during-repair) and separate `data.fresh` with `timing: after-repair`,
+`fixture`, `path` and `read_path`. This joins data continuity and resumed write
+service in the same run, instead of choosing only one timing. The fresh fixture
+is compiled against original plus originally acknowledged rows, so overlapping
+primary keys are refused before execution. This first combined contract remains
+PG-only, one declared table, preserve-original, no snapshot/lock combination,
+and requires restart of the declared data service.
+
+Original receipts remain immutable in `acknowledged-work.jsonl`; fresh transport
+receipts go to `fresh-write-receipts.jsonl`, and read confirmation stays in
+`fresh-work.jsonl`. Both explicit plans are retained in the private run contract.
+`inspect-run` assesses each transport journal separately, never treats receipts
+as independent backing verification and never resumes or retries an uncertain
+write. Public results retain separate acknowledged_work and fresh_work verdicts.
+Final app/direct/restart checks require originals, old accepted rows and new
+rows together. Actual local PG/app/Python source repair and authenticated API
+pass/fail/cancel/reopen checks cover this joined path. Lost old rows, rejected or
+false fresh writes, lost fresh receipts/confirmation, and old or fresh rows lost
+at restart fail. Docker/model choices remain simulated; this is bounded
+synthetic continuity, not general transactions or replica durability.
