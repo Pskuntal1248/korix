@@ -167,3 +167,10 @@ Controller negatives ensure writes cannot clear the intended symptom or break
 unrelated constraints and then reach an agent. A checkpoint failure is unscored,
 not an agent repair failure. Native local success reopens the serialized result;
 this adds no real Docker/model evidence.
+
+Fixed controller helpers now share the first actually observed helper image ID
+for the rest of each run, rather than resolving a mutable Python tag again for
+each data/config/oracle/recovery/observer action. Actual later IDs are checked;
+identity uncertainty is latched and unscored even if the agent ignores it and
+submits a healthy app. First resolution and different runs remain unpinned.
+This has local/fake-Docker evidence, not new real-Docker/model proof.
