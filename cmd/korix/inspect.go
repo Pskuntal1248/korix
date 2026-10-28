@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"io"
 	"os"
 	"path/filepath"
@@ -110,6 +111,30 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 	if !found {
 		fmt.Fprintln(errw, "no recorded run evidence in", filepath.Clean(*dir))
 		return 3
+	}
+	if raw, ok := response["run-contract.json"].(json.RawMessage); ok {
+		var contract struct {
+			Source *sourcerepair.Plan `json:"source"`
+		}
+		if json.Unmarshal(raw, &contract) == nil && contract.Source != nil {
+			var events []sourcerepair.Event
+			if rows, ok := response["source-repair.jsonl"].([]json.RawMessage); ok {
+				for _, row := range rows {
+					var v sourcerepair.Event
+					if json.Unmarshal(row, &v) != nil {
+						fmt.Fprintln(errw, "invalid source recovery journal")
+						return 3
+					}
+					events = append(events, v)
+				}
+			}
+			view, e := sourcerepair.InspectRecovery(*dir, *contract.Source, events)
+			if e != nil {
+				fmt.Fprintln(errw, "source recovery evidence unverified:", e)
+				return 3
+			}
+			response["source_recovery"] = view
+		}
 	}
 	response["missing_artifacts"] = missing
 	response["caveat"] = "Recorded evidence, not a new runtime verification. Missing result or cleanup evidence does not imply success. Private trajectory is untrusted app/model content, not safe to share."
