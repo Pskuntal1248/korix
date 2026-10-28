@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/failure"
@@ -55,6 +56,7 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
+	AcknowledgedWork       *ackwork.Report        `json:"acknowledged_work,omitempty"`
 	RestartProbe           *RestartProbeReport    `json:"restart_probe,omitempty"`
 	Scenario               string                 `json:"scenario"`
 	Mode                   string                 `json:"mode"`
@@ -216,6 +218,21 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}
 	res.Baseline = &base
 
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
+		if e := phase(ctx, l, "acknowledged-work", s.Limits.Grade.Duration, func(c context.Context) error {
+			v, ok := b.(interface {
+				CreateAcknowledgedWork(context.Context) (*ackwork.Report, error)
+			})
+			if !ok {
+				return errors.New("ack work adapter unavailable")
+			}
+			var e error
+			res.AcknowledgedWork, e = v.CreateAcknowledgedWork(c)
+			return e
+		}); e != nil {
+			return fail(failure.Environment, "acknowledged_work_unverified", e)
+		}
+	}
 	// inject
 	if e := phase(ctx, l, plan.PhaseInject, 0, func(c context.Context) error {
 		for _, f := range s.FaultsInOrder() {
