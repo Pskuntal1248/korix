@@ -158,7 +158,7 @@ func TestAgentFixesApp(t *testing.T) {
 		t.Fatal("teardown must run exactly once")
 	}
 	got := strings.Join(phases(t, p), ",")
-	if got != "setup,baseline,inject,manifest,agent,grade,teardown" {
+	if got != "setup,baseline,inject,manifest,fault-preservation,agent,grade,teardown" {
 		t.Fatalf("phase order = %s", got)
 	}
 }
@@ -295,7 +295,7 @@ limits: {setup: 2s, grade: 100ms, manifest: 100ms}
 	if res.Passed || res.Class != failure.App {
 		t.Fatalf("app with no recovery must fail resilience: %+v", res)
 	}
-	if got := strings.Join(phases(t, p), ","); got != "setup,baseline,inject,manifest,observe,grade,teardown" {
+	if got := strings.Join(phases(t, p), ","); got != "setup,baseline,inject,manifest,fault-preservation,observe,grade,teardown" {
 		t.Fatalf("phases = %s", got)
 	}
 	// Same, but the app recovers by itself.
