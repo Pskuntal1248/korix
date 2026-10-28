@@ -35,7 +35,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | Apps | Explicit image/Dockerfile and controlled graph subset with bounded explicit non-secret initial env, HTTP primary/TCP dependency readiness, resource policies | General own-app import; wider protocol/business/data adapters and app catalog; Kubernetes runtime |
 | Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | PostgreSQL/MySQL, general backup/journal replay/replicas, concurrent/general transaction workloads; bounded synthetic pre-fault or opt-in fault-time rows independently checked, not general transactions; WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes, dependent-operation config and declared dependency network isolation/CPU quota reduction | Broad source-grounded catalog; directional network policies/memory/disk/storage failures; broader source/app-specific faults |
-| Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and service/key-scoped config repair; bounded private single-build source repair and numeric service resource samples | Arbitrary source/file edits, graph source rebuild, distributed metrics/traces, wider config/adapters, reversible action journal; explicit single-build private source edits/rebuild and fixed graph service resource observations now supported |
+| Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and service/key-scoped config repair; bounded private single-build source repair and numeric service resource samples | Arbitrary source/file edits, general source rebuild, distributed metrics/traces, wider config/adapters, reversible action journal; explicit single-build private source edits/rebuild and fixed graph service resource observations now supported |
 | Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Semantic/evidence-based diagnosis scoring; exact authored-label verdict implemented separately from repair; opt-in restart/regrade and accepted synthetic row preservation, not general transaction durability; complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
 | Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, full host-death/concurrent-daemon crash recovery; filtering not universal secret stripping |
 
@@ -210,7 +210,7 @@ cancelled and interrupted outcomes; raw logs/prompts/tool outputs remain private
 Authored exact-label diagnosis now compiles through graph onboarding too.
 
 These close specific joined-flow gaps, not the original fullmode1 requirement.
-Wider app/data/protocol adapters (including PostgreSQL/MySQL), graph/general source edit/rebuild,
+Wider app/data/protocol adapters (including PostgreSQL/MySQL), general source edit/rebuild,
 distributed telemetry/traces, semantic diagnosis, broad source-grounded incident coverage,
 cross-run reproducibility and complete detailed safe history remain open.
 Actual new Docker deployment and independent model-quality evidence are still
@@ -232,8 +232,10 @@ before repair, joins before cleanup and remains separate from final correctness.
 [Service resource observations](service-metrics.md) are fixed selected numeric
 Docker samples with run/container binding, not Prometheus queries or traces.
 The local single check entry point explicitly runs native source and source API
-suites now. Source graph rebuild, arbitrary code repair, complete source recovery,
+suites now. General graph source preparation, arbitrary code repair, complete source recovery,
 broad telemetry, new real Docker and paid/external model proof remain missing.
 The two source evidence layers are distinct: production-backend native tests use
 actual Python app/agent with simulated Docker/provider, while API plumbing uses
 scripted Python/local HTTP and simulated source build/backend effects.
+
+One fixed declared build service inside a policy-admitted graph now supports source repair with independent all-service data/runtime constraints and restart. See version2 in [source repair](source-repair.md). This is not general multi-service source import or new Docker/model evidence.
