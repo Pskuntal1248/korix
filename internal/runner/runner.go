@@ -68,6 +68,7 @@ type Result struct {
 	FaultWorkCheckpoint    *FaultWorkCheckpoint   `json:"fault_work_checkpoint,omitempty"`
 	RepairPassed           *bool                  `json:"repair_passed,omitempty"`
 	Diagnosis              *diagnosis.Verdict     `json:"diagnosis,omitempty"`
+	FreshWork              *ackwork.Report        `json:"fresh_work,omitempty"`
 	AcknowledgedWork       *ackwork.Report        `json:"acknowledged_work,omitempty"`
 	RestartProbe           *RestartProbeReport    `json:"restart_probe,omitempty"`
 	Scenario               string                 `json:"scenario"`
@@ -276,9 +277,10 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return nil
 		})
 	}
+	freshWork := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-repair"
 	faultTimeWork := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-fault"
 	duringWrite := s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "during-repair"
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork && !duringWrite {
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && !faultTimeWork && !duringWrite && !freshWork {
 		if e := createAcknowledged("acknowledged-work"); e != nil {
 			return fail(failure.Environment, "acknowledged_work_unverified", e)
 		}
@@ -618,6 +620,15 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return failure.New(failure.Environment, "data_verification_unavailable", e)
 		}
 		res.DataVerification = data
+		if freshWork && res.FreshWork != nil {
+			v, ok := b.(interface{ VerifyFreshWork(context.Context) error })
+			if !ok {
+				return errors.New("fresh read adapter unavailable")
+			}
+			if e := v.VerifyFreshWork(c); e != nil {
+				return e
+			}
+		}
 		v, e := verifyRuntimeInvariants(c, b)
 		if e != nil {
 			return failure.New(failure.Environment, "runtime_invariants_unverifiable", e)
@@ -632,7 +643,11 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return err
 	}
 	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, grade); e != nil {
-		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
+		class := failure.ClassOf(e)
+		if class == failure.Unknown {
+			class = failure.Environment
+		}
+		return fail(class, reasonOf(e, "grade_timeout"), e)
 	}
 	res.Verdict = &verdict
 	if res.ServiceLiveness != nil && !res.ServiceLiveness.Passed {
@@ -662,6 +677,38 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	if !verdict.Passed {
 		res.Class, res.Reason = failure.App, "checks_failed"
 	}
+	if res.Passed && freshWork {
+		if e := phase(ctx, l, "fresh-post-repair-work", s.Limits.Grade.Duration, func(c context.Context) error {
+			v, ok := b.(interface {
+				CreateFreshWork(context.Context) (*ackwork.Report, error)
+			})
+			if !ok {
+				return errors.New("fresh workflow adapter unavailable")
+			}
+			var e error
+			res.FreshWork, e = v.CreateFreshWork(c)
+			if e != nil {
+				return e
+			}
+			if res.FreshWork == nil || !res.FreshWork.Verified || !res.FreshWork.Passed {
+				return errors.New("fresh workflow unverified")
+			}
+			return nil
+		}); e != nil {
+			class := failure.ClassOf(e)
+			if class == failure.Unknown {
+				class = failure.Environment
+			}
+			return fail(class, reasonOf(e, "fresh_work_unverifiable"), e)
+		}
+		if e := phase(ctx, l, "fresh-post-repair-grade", s.Limits.Grade.Duration, grade); e != nil {
+			return fail(failure.Environment, "fresh_work_grade_unverifiable", e)
+		}
+		res.Verdict = &verdict
+		if !verdict.Passed || res.DataVerification == nil || !res.DataVerification.Passed || res.RuntimeInvariants != nil && !res.RuntimeInvariants.Passed || res.ServiceReadiness != nil && !res.ServiceReadiness.Passed || res.ServiceLiveness != nil && !res.ServiceLiveness.Passed || res.RepairWorkload != nil && !res.RepairWorkload.Passed {
+			return fail(failure.App, "fresh_work_constraints_failed", errors.New("fresh work broke declared business/data/runtime contract"))
+		}
+	}
 	if res.Passed && len(s.RestartProbe) > 0 {
 		beforeVerdict := *res.Verdict
 		probe := &RestartProbeReport{Services: append([]string(nil), s.RestartProbe...), BeforeVerdict: &beforeVerdict, BeforeWorkload: res.RepairWorkload, BeforeData: res.DataVerification, BeforeInvariants: res.RuntimeInvariants, BeforeReadiness: res.ServiceReadiness, BeforeLiveness: res.ServiceLiveness}
@@ -678,7 +725,11 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return fail(failure.Environment, "restart_probe_unverifiable", e)
 		}
 		if e := phase(ctx, l, "restart-probe-grade", s.Limits.Grade.Duration, grade); e != nil {
-			return fail(failure.Environment, "restart_probe_grade_unverifiable", e)
+			class := failure.ClassOf(e)
+			if class == failure.Unknown {
+				class = failure.Environment
+			}
+			return fail(class, reasonOf(e, "restart_probe_grade_unverifiable"), e)
 		}
 		res.Verdict = &verdict
 		probe.Verified = true
