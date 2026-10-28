@@ -23,7 +23,7 @@ func onboardCmd(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(errw, "usage: korix onboard --project DIR --runtime-policy FILE [--scenario] profile.yaml")
+		fmt.Fprintln(errw, "usage: korix onboard --project DIR [--runtime-policy FILE] [--scenario] profile.yaml")
 		return 2
 	}
 	p, e := onboarding.Load(fs.Arg(0))
@@ -47,7 +47,11 @@ func onboardCmd(args []string, out, errw io.Writer) int {
 		}
 		return 0
 	}
-	v := map[string]any{"api_version": onboarding.Version, "runnable": c.Admission.Runnable, "runtime": c.Admission.Runtime, "executed": false, "incident": p.Incident.ID, "version": p.Incident.Version, "primary": p.Primary, "checks": len(p.Checks), "preserve": len(p.Preserve), "missing_evidence": c.Admission.MissingEvidence, "limits": []string{"explicit app-specific inputs, not automatic general repository import", "no baseline, fault compatibility, Docker or model success proven", "checks, config and agent task withheld; --scenario emits private run input"}}
+	primary := p.Primary
+	if p.Single != nil {
+		primary = "app"
+	}
+	v := map[string]any{"api_version": onboarding.Version, "runnable": c.Admission.Runnable, "runtime": c.Admission.Runtime, "executed": false, "incident": p.Incident.ID, "version": p.Incident.Version, "primary": primary, "checks": len(p.Checks), "preserve": len(p.Preserve), "missing_evidence": c.Admission.MissingEvidence, "limits": []string{"explicit app-specific inputs, not automatic general repository import", "no baseline, fault compatibility, Docker or model success proven", "checks, config and agent task withheld; --scenario emits private run input"}}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	if e = enc.Encode(v); e != nil {
