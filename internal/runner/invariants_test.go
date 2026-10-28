@@ -16,10 +16,10 @@ type invariantFake struct {
 
 func (f *invariantFake) VerifyRuntimeInvariants(context.Context) (RuntimeInvariants, error) {
 	f.calls++
-	if f.calls > 1 && f.unreadable {
+	if f.calls > 2 && f.unreadable {
 		return RuntimeInvariants{}, errors.New("unreadable")
 	}
-	return RuntimeInvariants{Checked: true, Passed: !(f.calls > 1 && f.change), Scope: "test"}, nil
+	return RuntimeInvariants{Checked: true, Passed: !(f.calls > 2 && f.change), Scope: "test"}, nil
 }
 func TestHealthyRepairCannotPassChangedOrUnreadableInvariants(t *testing.T) {
 	for _, mode := range []string{"same", "changed", "unreadable"} {
