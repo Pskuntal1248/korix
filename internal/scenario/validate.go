@@ -412,7 +412,15 @@ func (s *Scenario) validateApp(add func(string, string, ...any)) {
 				add("app.data.seed.fixture", "must be project relative")
 			}
 		}
-		if d.Seed == nil && d.Schema == "" && d.Fixtures == "" {
+		if d.Postgres != nil {
+			if s.App.Compose == nil || d.Seed != nil || d.Recovery != nil || d.Acknowledged != nil || d.Schema != "" || d.Fixtures != "" {
+				add("app.data.postgres", "only explicit graph PostgreSQL without SQLite/legacy data supported")
+			}
+			if !safeRelPath(d.Postgres.Fixture) {
+				add("app.data.postgres.fixture", "must be project relative")
+			}
+		}
+		if d.Seed == nil && d.Postgres == nil && d.Schema == "" && d.Fixtures == "" {
 			add("app.data", "remove it or set schema or fixtures; data is only needed when the app needs it")
 		}
 	}
