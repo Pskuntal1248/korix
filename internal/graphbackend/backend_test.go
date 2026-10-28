@@ -67,6 +67,9 @@ func TestGraphSetupOrderAndEnforcedResources(t *testing.T) {
 	calls := []string{}
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		calls = append(calls, strings.Join(args, " "))
 		if args[0] == "port" {
 			return strings.TrimPrefix(srv.URL, "http://"), nil
@@ -124,6 +127,9 @@ func TestGraphRunnerIndependentRepairAndPreservedData(t *testing.T) {
 	defer srv.Close()
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		if args[0] == "port" {
 			return strings.TrimPrefix(srv.URL, "http://"), nil
 		}
@@ -196,6 +202,9 @@ func TestInternalNetworkUsesControlRelayNotAppPublishing(t *testing.T) {
 	b := NewOS("run-12345678", r, pol())
 	calls := []string{}
 	b.Exec = func(ctx context.Context, args ...string) (string, error) {
+		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		line := strings.Join(args, " ")
 		calls = append(calls, line)
 		if args[0] == "port" {
@@ -255,6 +264,9 @@ func TestRecreationReadinessBarrierBeforePreservation(t *testing.T) {
 	defer wg.Wait()
 	recreates := 0
 	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		if args[0] == "port" {
 			return strings.TrimPrefix(srv.URL, "http://"), nil
 		}
@@ -328,6 +340,9 @@ func TestIndependentGraphServiceOracle(t *testing.T) {
 	defer db.Close()
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(c context.Context, args ...string) (string, error) {
+		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		if args[0] == "port" {
 			if strings.Contains(args[1], "-db") {
 				return strings.TrimPrefix(db.URL, "http://"), nil
@@ -378,6 +393,9 @@ func TestDataSeedBeforeAnyServiceAndRunOwnedNoCopy(t *testing.T) {
 	defer srv.Close()
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(ctx context.Context, args ...string) (string, error) {
+		if len(args) > 1 && (args[0] == "container" || args[0] == "image") && args[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		line := strings.Join(args, " ")
 		calls = append(calls, line)
 		if args[0] == "volume" && args[1] == "inspect" {
@@ -438,6 +456,9 @@ func TestSeedOwnershipAttachmentAndFailureNeverStartsApp(t *testing.T) {
 			appStarted := false
 			helperCalls := 0
 			b.Exec = func(_ context.Context, a ...string) (string, error) {
+				if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+					return "sha256:" + strings.Repeat("b", 64), nil
+				}
 				if a[0] == "volume" && a[1] == "inspect" {
 					if mode == "inspect-failed" {
 						return "", fmt.Errorf("unavailable")
@@ -483,6 +504,9 @@ func TestGraphProcessFaultAndRestartUseSameServiceStateAndPreserveVolumes(t *tes
 	defer srv.Close()
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(_ context.Context, a ...string) (string, error) {
+		if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		events = append(events, strings.Join(a, " "))
 		switch a[0] {
 		case "kill":
@@ -524,6 +548,9 @@ func TestStoppedConfigGraphManifestationNotInfrastructureError(t *testing.T) {
 	defer srv.Close()
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(_ context.Context, a ...string) (string, error) {
+		if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		line := strings.Join(a, " ")
 		if a[0] == "run" && strings.Contains(line, "APP_MODE=broken") {
 			fault = true
@@ -558,6 +585,9 @@ func TestDependencyStateRestartDoesNotTouchPrimaryOrVolumes(t *testing.T) {
 	defer srv.Close()
 	b := NewOS("run-12345678", r, pol())
 	b.Exec = func(_ context.Context, a ...string) (string, error) {
+		if len(a) > 1 && (a[0] == "container" || a[0] == "image") && a[1] == "inspect" {
+			return "sha256:" + strings.Repeat("b", 64), nil
+		}
 		events = append(events, strings.Join(a, " "))
 		switch a[0] {
 		case "kill":
