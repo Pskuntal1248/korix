@@ -127,11 +127,11 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	definitions := map[string]application.Service{}
 	for _, x := range plan.Application.Services {
-		if !strings.HasPrefix(x.ReadinessPath, "/") || strings.HasPrefix(x.ReadinessPath, "//") {
-			return fmt.Errorf("service %s requires explicit x-korix-readiness HTTP path", x.ID)
+		if x.ReadinessType != "tcp" && (!strings.HasPrefix(x.ReadinessPath, "/") || strings.HasPrefix(x.ReadinessPath, "//")) {
+			return fmt.Errorf("service %s requires explicit HTTP or TCP readiness", x.ID)
 		}
 		if x.Port < 1 {
-			return fmt.Errorf("service %s needs explicit exposed HTTP readiness port in this adapter", x.ID)
+			return fmt.Errorf("service %s needs explicit exposed readiness port in this adapter", x.ID)
 		}
 		definitions[x.ID] = x
 	}
@@ -152,6 +152,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 	}
 	for _, c := range s.Checks {
+		if c.Target != "" && c.Type == scenario.CheckHTTP && definitions[c.Target].ReadinessType == "tcp" {
+			return errors.New("HTTP hidden check cannot target TCP-only dependency")
+		}
 		if c.Target != "" {
 			if _, ok := definitions[c.Target]; !ok {
 				return fmt.Errorf("hidden check target %s missing from graph", c.Target)
@@ -161,6 +164,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	primary := s.App.Compose.Service
 	if _, ok := definitions[primary]; !ok {
 		return errors.New("primary service missing from graph")
+	}
+	if definitions[primary].ReadinessType == "tcp" {
+		return errors.New("primary API requires HTTP readiness")
 	}
 	if definitions[primary].Port != s.App.Compose.Port {
 		return errors.New("primary port mismatch")
@@ -242,11 +248,14 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			return e
 		}
 		be := &dockerbackend.Backend{InitialEnv: d.Environment, PortResolver: func(context.Context) (string, error) { return relayAddr, nil }, RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
+		if d.ReadinessType == "tcp" {
+			be.TCPProbe = func(c context.Context) error { return b.probeTCPService(c, id, d.Port) }
+		}
 		for _, m := range plan.Mounts[id] {
 			be.Volumes = append(be.Volumes, dockercli.VolumeMount{Name: "korix-" + b.RunID + "-" + m.Volume, Target: m.Target, ReadOnly: m.ReadOnly, NoCopy: true})
 		}
 		local := *s
-		local.App = scenario.App{Image: d.Image, Port: d.Port, Health: scenario.Health{Path: d.ReadinessPath}}
+		local.App = scenario.App{Image: d.Image, Port: d.Port, Health: scenario.Health{Path: d.ReadinessPath, TCP: d.ReadinessType == "tcp"}}
 		if d.Build != nil {
 			local.App.Image = ""
 			local.App.Port = 0
