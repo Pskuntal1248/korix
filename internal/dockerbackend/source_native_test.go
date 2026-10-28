@@ -235,6 +235,16 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			} else if e != nil || result.Passed || !result.Scored {
 				t.Fatal(mode, result, e)
 			}
+			if result.SourceRepair == nil || !result.SourceRepair.Snapshot || result.SourceRepair.EvidenceFailed || !result.SourceRepair.LastDeploymentConfirmed {
+				t.Fatal("source summary missing", result.SourceRepair)
+			}
+			want := 2
+			if mode == "no-rebuild" {
+				want = 1
+			}
+			if result.SourceRepair.Deployments != want {
+				t.Fatal("wrong deployment summary", result.SourceRepair)
+			}
 			original, _ := os.ReadFile(filepath.Join(project, "app/app.py"))
 			if string(original) != good || hits != 6 || len(events) < 8 {
 				t.Fatal("private source/evidence/native flow", hits, len(events))
