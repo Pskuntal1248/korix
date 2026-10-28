@@ -174,3 +174,11 @@ each data/config/oracle/recovery/observer action. Actual later IDs are checked;
 identity uncertainty is latched and unscored even if the agent ignores it and
 submits a healthy app. First resolution and different runs remain unpinned.
 This has local/fake-Docker evidence, not new real-Docker/model proof.
+
+Graph agent mutations now have a controller-only runtime/non-writable-config
+checkpoint. Violations and observation uncertainty latch across later repair
+and submit; subsequent mutations are refused. Writable repair keys can still
+try intermediate candidates. This closes selected temporary-shortcut paths at
+mutation boundaries, not continuous forbidden-fix enforcement, arbitrary code
+safety or full data/availability correctness. New negatives are local native
+HTTP/TCP/SQLite/Python with simulated Docker/provider decisions.
