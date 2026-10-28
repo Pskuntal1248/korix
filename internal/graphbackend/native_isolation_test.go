@@ -23,6 +23,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"go.yaml.in/yaml/v3"
 )
 
 // Actual Python graph + broker/gateway + graph runner + local SQLite oracle.
@@ -41,6 +42,25 @@ func TestNativeNetworkIsolationGraphWithFakeDocker(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e := scenario.Parse(strings.NewReader(string(raw)))
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": s.Metadata.Name, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "dependency-network-isolation", Version: "1", Target: "db", Key: "", Value: "", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pp := filepath.Join(t.TempDir(), "owned.yaml")
+	if e = os.WriteFile(pp, profile, 0600); e != nil {
+		t.Fatal(e)
+	}
+	compile := exec.Command("go", "run", "./cmd/korix", "onboard", "--project", root, "--runtime-policy", filepath.Join(root, "test/multiservice/runtime-policy.json"), "--scenario", pp)
+	compile.Dir = root
+	raw, e = compile.Output()
+	if e != nil {
+		t.Fatal("public onboarding", e)
+	}
+	s, e = scenario.Parse(strings.NewReader(string(raw)))
 	if e != nil {
 		t.Fatal(e)
 	}
