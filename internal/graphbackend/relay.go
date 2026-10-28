@@ -47,6 +47,11 @@ func (b *Backend) startRelay(ctx context.Context, control, internal string, s ap
 	if _, e = b.Exec(ctx, args...); e != nil {
 		return "", fmt.Errorf("start observer relay %s: %w", s.ID, e)
 	}
+	imageID, e := dockercli.ContainerImage(ctx, b.Exec, name)
+	if e != nil {
+		return "", e
+	}
+	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "observer", Service: s.ID, Requested: "python:3.12-alpine", LocalID: imageID})
 	if _, e = b.Exec(ctx, "network", "connect", internal, name); e != nil {
 		return "", fmt.Errorf("connect observer relay %s: %w", s.ID, e)
 	}
