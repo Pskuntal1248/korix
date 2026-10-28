@@ -339,3 +339,32 @@ func TestServiceLogsScopeNoCallerFlagsAndClosure(t *testing.T) {
 		t.Fatal(code, e.calls)
 	}
 }
+
+func (e *servicesFake) SetServiceEnv(_ context.Context, id, k, v string) (string, error) {
+	e.calls = append(e.calls, "config:"+id+":"+k)
+	return "recreated", nil
+}
+func TestServiceEnvNeedsExactServiceAndKeyGrant(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolSetServiceEnv}, nil, Limits{})
+	e := &servicesFake{}
+	s := &Server{Policy: p, Exec: e, AllowedServices: map[string]bool{"db": true}, ServiceEnvKeys: map[string]map[string]bool{"db": {"MODE": true}}}
+	for _, a := range []map[string]string{{"service": "db", "key": "OTHER", "value": "v"}, {"service": "api", "key": "MODE", "value": "v"}, {"service": "db", "key": "MODE", "value": "v", "command": "shell"}, {"service": "db", "key": "KORIX_X", "value": "v"}} {
+		if code, _ := s.Do(context.Background(), Request{Tool: ToolSetServiceEnv, Args: a}); code != 403 || len(e.calls) != 0 {
+			t.Fatal(code, e.calls)
+		}
+	}
+	r := Request{Tool: ToolSetServiceEnv, Args: map[string]string{"service": "db", "key": "MODE", "value": "private-value"}}
+	if code, resp := s.Do(context.Background(), r); code != 200 || strings.Contains(resp.Output, "private-value") {
+		t.Fatal(code, resp)
+	}
+	if strings.Contains(Audit(r), "private-value") || strings.Contains(Audit(r), "MODE") {
+		t.Fatal(Audit(r))
+	}
+	row := RetainedTrace(TraceEvent{Tool: ToolSetServiceEnv, Request: &r})
+	if row.Request.Args["value"] != "<withheld>" || r.Args["value"] != "private-value" {
+		t.Fatal(row, r)
+	}
+	if got := RetentionText(`{"name":"set_service_env","arguments":"{\"service\":\"db\",\"key\":\"MODE\",\"value\":\"private-value\"}"}`); strings.Contains(got, "private-value") {
+		t.Fatal(got)
+	}
+}
