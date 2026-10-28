@@ -24,7 +24,7 @@ type Route struct {
 	Implemented bool   `json:"implemented"`
 }
 
-var Routes = []Route{{"POST", "/v1/project-plan", true}, {"POST", "/v1/source-plan", true}, {"GET", "/v1/onboarding/schema", true}, {"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}, {"GET", "/v1/runs/{id}/export", true}}
+var Routes = []Route{{"GET", "/v1/runs/{id}/runtime-reconciliation", true}, {"POST", "/v1/runs/{id}/runtime-reconciliation", true}, {"POST", "/v1/project-plan", true}, {"POST", "/v1/source-plan", true}, {"GET", "/v1/onboarding/schema", true}, {"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}, {"GET", "/v1/runs/{id}/export", true}}
 
 type StartRequest struct {
 	ExperimentID string `json:"experiment_id"`
@@ -87,6 +87,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || s.Token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.Token)) != 1 {
 		fail(w, 401, "unauthorized", "local bearer authorization required")
+		return
+	}
+	if s.runtimeReconciliationRoute(w, r) {
 		return
 	}
 	if s.onboardRoute(w, r) {
