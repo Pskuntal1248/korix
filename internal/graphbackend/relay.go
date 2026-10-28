@@ -39,7 +39,11 @@ Server(('0.0.0.0',9000),Handler).serve_forever()
 
 func (b *Backend) startRelay(ctx context.Context, control, internal string, s application.Service) (string, error) {
 	name := "korix-relay-" + b.RunID + "-" + s.ID
-	args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: "python:3.12-alpine", Labels: dockercli.Labels(b.RunID, "observer"), Network: control, Publish: "127.0.0.1::9000", ReadOnly: true, MemoryMB: 64, PIDs: 32, CPUs: "0.25", Command: []string{"python", "-c", relayScript, s.ID, strconv.Itoa(s.Port)}})
+	image, e := b.fixedHelperImage()
+	if e != nil {
+		return "", e
+	}
+	args, e := dockercli.RunArgs(dockercli.RunSpec{Name: name, Image: image, Labels: dockercli.Labels(b.RunID, "observer"), Network: control, Publish: "127.0.0.1::9000", ReadOnly: true, MemoryMB: 64, PIDs: 32, CPUs: "0.25", Command: []string{"python", "-c", relayScript, s.ID, strconv.Itoa(s.Port)}})
 	if e != nil {
 		return "", e
 	}
@@ -48,11 +52,9 @@ func (b *Backend) startRelay(ctx context.Context, control, internal string, s ap
 	if _, e = b.Exec(ctx, args...); e != nil {
 		return "", fmt.Errorf("start observer relay %s: %w", s.ID, e)
 	}
-	imageID, e := dockercli.ContainerImage(ctx, b.Exec, name)
-	if e != nil {
+	if e = b.observeFixedHelper(ctx, name, "observer", s.ID); e != nil {
 		return "", e
 	}
-	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "observer", Service: s.ID, Requested: "python:3.12-alpine", LocalID: imageID})
 	if _, e = b.Exec(ctx, "network", "connect", internal, name); e != nil {
 		return "", fmt.Errorf("connect observer relay %s: %w", s.ID, e)
 	}
