@@ -266,6 +266,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			return errors.New("fault target missing from graph")
 		}
 		if f.Type == scenario.FaultPostgresLock {
+			if s.Stability == nil || s.Stability.Samples < 5 || s.Stability.Interval.Duration < 2*time.Second || time.Duration(s.Stability.Samples-1)*s.Stability.Interval.Duration < 8*time.Second {
+				return errors.New("lock requires sustained observation across at least8s")
+			}
 			if b.postgresPlan == nil || f.Target != b.postgresPlan.Config.Service || len(s.Faults) != 1 || len(f.Params) != 1 || b.LockSink == nil || s.App.Data.Acknowledged != nil || s.Limits.Agent.Duration <= 0 || s.Limits.Agent.Duration > 90*time.Second || s.Limits.Grade.Duration <= 0 || s.Limits.Grade.Duration > 30*time.Second {
 				return errors.New("lock fault requires PG and durable sink")
 			}
