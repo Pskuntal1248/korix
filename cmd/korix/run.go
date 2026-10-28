@@ -168,7 +168,7 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 	if source, ok := be.(interface {
 		RuntimeImages() []dockercli.ImageIdentity
 	}); ok {
-		evidence := map[string]any{"api_version": "korix/runtime-images-v1alpha1", "images": source.RuntimeImages(), "caveat": "Observed local image identities; no source/build/registry reproducibility proof. Seed helper identity not yet captured."}
+		evidence := map[string]any{"api_version": "korix/runtime-images-v1alpha1", "images": source.RuntimeImages(), "caveat": "Observed local image identities; no source/build/registry reproducibility proof. Seed helper identity is observed when it executes; missing entries do not establish completion."}
 		data, e := json.MarshalIndent(evidence, "", "  ")
 		if e == nil {
 			e = durableEvidence(filepath.Join(dir, "runtime-images.json"), append(data, '\n'))
