@@ -29,15 +29,19 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
-	sourcePlan         *sourcerepair.Plan
-	sourceDir          string
-	sourceSink         func(sourcerepair.Event) error
-	sourceSequence     int
-	sourceCurrentImage string
-	sourceErr          error
-	readiness          *scenario.Scenario
-	TCPProbe           func(context.Context) error // fixed controller probe, not caller selection
-	InitialEnv         map[string]string           // explicit admitted non-secret startup config
+	sourcePlan              *sourcerepair.Plan
+	sourceDir               string
+	sourceSink              func(sourcerepair.Event) error
+	sourceSequence          int
+	sourceCurrentImage      string
+	sourceSnapshot          bool
+	sourceDeployments       int
+	sourceDeploymentPending bool
+	sourceFaultSHA256       string
+	sourceErr               error
+	readiness               *scenario.Scenario
+	TCPProbe                func(context.Context) error // fixed controller probe, not caller selection
+	InitialEnv              map[string]string           // explicit admitted non-secret startup config
 
 	RunID           string // unique, valid per dockercli.ValidRunID
 	InitialCommand  []string
