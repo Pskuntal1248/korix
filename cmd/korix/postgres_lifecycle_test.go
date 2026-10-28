@@ -24,13 +24,16 @@ import (
 	"github.com/Pskuntal1248/korix/internal/onboarding"
 	"github.com/Pskuntal1248/korix/internal/runstore"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"go.yaml.in/yaml/v3"
 	"io"
 )
 
 // Actual PostgreSQL server + Python HTTP app + Python/LangGraph agent and direct oracle.
 // Container/network/image selection is simulated, NOT real Docker or model quality.
-func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
+func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T)       { nativePostgresAPI(t, false) }
+func TestNativePostgresSourceAPIOnboardRunAndReopen(t *testing.T) { nativePostgresAPI(t, true) }
+func nativePostgresAPI(t *testing.T, source bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -39,6 +42,23 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	repo := root
+	root = t.TempDir()
+	for _, p := range []string{"test/multiservice/postgres-scenario.yaml", "test/multiservice/postgres-compose.yaml", "test/multiservice/postgres-seed.json", "test/multiservice/postgres-api/Dockerfile", "test/multiservice/postgres-api/app.py", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py"} {
+		b, e := os.ReadFile(filepath.Join(repo, p))
+		if e != nil {
+			t.Fatal(e)
+		}
+		os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0700)
+		os.WriteFile(filepath.Join(root, p), b, 0600)
+	}
+	good, _ := os.ReadFile(filepath.Join(root, "test/multiservice/postgres-api/app.py"))
+	bad := strings.Replace(string(good), "os.environ.get('RECORDS_MODE','ok')", "'broken'", 1)
+	os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
+	candidate := ""
+	images := map[string]string{}
+	apiImage := "sha256:" + strings.Repeat("b", 64)
+	buildSeq := 0
 	raw, e := os.ReadFile(filepath.Join(root, "test/multiservice/postgres-scenario.yaml"))
 	if e != nil {
 		t.Fatal(e)
@@ -93,7 +113,11 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 	apiURL := "127.0.0.1:" + apiPort
 	startAPI := func() {
 		stopAPI()
-		apiProcess = exec.Command(python, filepath.Join(root, "test/multiservice/postgres-api/app.py"))
+		script := filepath.Join(root, "test/multiservice/postgres-api/app.py")
+		if candidate != "" {
+			script = candidate
+		}
+		apiProcess = exec.Command(python, script)
 		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1"}
 		if e := apiProcess.Start(); e != nil {
 			t.Fatal(e)
@@ -117,6 +141,22 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 		b.Exec = func(c context.Context, a ...string) (string, error) {
 			line := strings.Join(a, " ")
 			switch a[0] {
+			case "build":
+				buildSeq++
+				image := fmt.Sprintf("sha256:%064x", buildSeq+100)
+				for i, v := range a {
+					if v == "-t" {
+						images[a[i+1]] = image
+					}
+				}
+				if strings.HasSuffix(a[len(a)-1], "source-candidate") {
+					candidate = filepath.Join(a[len(a)-1], "app.py")
+				}
+			case "rm":
+				if a[len(a)-1] == "korix-app-"+runID+"-api" {
+					stopAPI()
+				}
+
 			case "container", "image":
 				if a[1] != "inspect" {
 					return "", nil
@@ -125,7 +165,17 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 					return fmt.Sprintf(`[{"Type":"volume","Name":%q,"Destination":"/var/lib/postgresql/data","RW":true}]`, "korix-"+runID+"-records"), nil
 				}
 				if a[3] == dockercli.InvariantFormat {
-					return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":1,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+					image := "sha256:" + strings.Repeat("b", 64)
+					if a[len(a)-1] == "korix-app-"+runID+"-api" {
+						image = apiImage
+					}
+					return `{"image":"` + image + `","memory":1,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
+				}
+				if a[0] == "image" && images[a[len(a)-1]] != "" {
+					return images[a[len(a)-1]], nil
+				}
+				if a[0] == "container" && a[len(a)-1] == "korix-app-"+runID+"-api" {
+					return apiImage, nil
 				}
 				return "sha256:" + strings.Repeat("b", 64), nil
 			case "volume":
@@ -163,6 +213,13 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 						if v == "-e" && strings.HasPrefix(a[i+1], "RECORDS_MODE=") {
 							apiEnv = strings.TrimPrefix(a[i+1], "RECORDS_MODE=")
 						}
+					}
+					image := a[len(a)-1]
+					if images[image] != "" {
+						apiImage = images[image]
+					}
+					if strings.HasPrefix(image, "sha256:") {
+						apiImage = image
 					}
 					startAPI()
 				}
@@ -226,7 +283,17 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 			s.Agent.LLM = nil
 			s.Agent.Tools = []string{"http_get", "get_env", "set_env", "submit"}
 			s.Agent.VisibleEnv = []string{"RECORDS_MODE"}
-			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "postgres-owned", "compose": s.App.Compose.File, "primary": "api", "incident": scenario.Incident{ID: "config-propagation-invalid", Version: "2", Target: "api", Key: "RECORDS_MODE", Value: "broken", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+			var cfg *sourcerepair.Config
+			incident := scenario.Incident{ID: "config-propagation-invalid", Version: "2", Target: "api", Key: "RECORDS_MODE", Value: "broken", ExpectedCheck: "up"}
+			candidate = ""
+			apiImage = "sha256:" + strings.Repeat("b", 64)
+			if source {
+				cfg = &sourcerepair.Config{Service: "api", Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}
+				incident = scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "api", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}
+				s.Agent.Tools = []string{"http_get", "read_source", "write_source", "rebuild_app", "submit"}
+			}
+
+			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "postgres-owned", "compose": s.App.Compose.File, "primary": "api", "source": cfg, "incident": incident, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -284,6 +351,13 @@ func TestNativePostgresAPIOnboardRunAndReopen(t *testing.T) {
 				qs := []gateway.Request{{Tool: "http_get", Args: map[string]string{"path": "/records"}}, {Tool: "set_env", Args: map[string]string{"key": "RECORDS_MODE", "value": "ok"}}, {Tool: "submit"}}
 				if mode == "failed" {
 					qs = append(qs[:1], qs[2:]...)
+				}
+				if source {
+					content := string(good)
+					if mode == "failed" {
+						content = bad
+					}
+					qs = []gateway.Request{{Tool: "read_source", Args: map[string]string{"path": "app.py"}}, {Tool: "write_source", Args: map[string]string{"path": "app.py", "content": content}}, {Tool: "rebuild_app"}, {Tool: "submit"}}
 				}
 				enc, _ := json.Marshal(qs)
 				cmd := exec.CommandContext(c, python, "-c", `import json,sys
@@ -361,6 +435,9 @@ for q in json.loads(sys.argv[1]):
 			}
 			if json.Unmarshal(record.Result, &res) != nil {
 				t.Fatal("result")
+			}
+			if source && mode != "cancelled" && !strings.Contains(string(record.Result), `"source_repair"`) {
+				t.Fatal("source evidence absent", string(record.Result))
 			}
 			if mode == "passed" && (!res.Passed || !res.Scored || res.Data == nil || !res.Data.Passed || res.Restart == nil || !res.Restart.Passed || !res.Manifested) {
 				t.Fatal(string(record.Result))
