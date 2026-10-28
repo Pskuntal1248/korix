@@ -28,7 +28,7 @@ Usage:
   korix plan [--json] <scenario.yaml>   show the steps a run would take
   korix admit --project DIR [--runtime-policy FILE] scenario.yaml
                                         shared effect-free runtime admission
-  korix onboard --project DIR --runtime-policy FILE [--scenario] profile.yaml
+  korix onboard --project DIR [--runtime-policy FILE] [--scenario] profile.yaml
                                         compile explicit own-app inputs, no execution
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix compare --plan|--out DIR comparison.json
