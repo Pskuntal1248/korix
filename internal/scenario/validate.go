@@ -226,6 +226,13 @@ func (s *Scenario) Validate() error {
 	s.validateAgent(add)
 	s.validateChecks(add)
 	if w := s.Workload; w != nil {
+		if w.DuringRepair {
+			if w.MaxDuringSamples < 2 || w.MaxDuringSamples > 120 {
+				add("workload.maxDuringSamples", "must be2..120 for duringRepair")
+			}
+		} else if w.MaxDuringSamples != 0 {
+			add("workload.maxDuringSamples", "requires duringRepair")
+		}
 		if w.Samples < 2 || w.Samples > 10 {
 			add("workload.samples", "must be2..10")
 		}
