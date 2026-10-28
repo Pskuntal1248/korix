@@ -505,6 +505,10 @@ for q in json.loads(sys.argv[1]):
 			if e = json.Unmarshal(inspected.Bytes(), &artifacts); e != nil {
 				t.Fatal(e)
 			}
+			var sourceRecovery sourcerepair.Recovery
+			if e = json.Unmarshal(artifacts["source_recovery"], &sourceRecovery); e != nil || !sourceRecovery.JournalVerified || !sourceRecovery.CandidateVerified || sourceRecovery.Pending != "" || sourceRecovery.ResumeAllowed || sourceRecovery.Deployments != want {
+				t.Fatal("source recovery classification", sourceRecovery, e)
+			}
 			var events []sourcerepair.Event
 			if e = json.Unmarshal(artifacts["source-repair.jsonl"], &events); e != nil {
 				t.Fatal(e)
