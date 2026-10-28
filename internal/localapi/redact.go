@@ -73,11 +73,21 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 	for _, key := range []string{"data_verification", "fault_data_verification"} {
 		if b := source[key]; len(b) > 0 {
 			var v struct {
-				Verified      bool `json:"verified"`
-				Passed        bool `json:"passed"`
-				TablesChecked int  `json:"tables_checked"`
+				Verified              bool `json:"verified"`
+				Passed                bool `json:"passed"`
+				TablesChecked         int  `json:"tables_checked"`
+				TemporarilyUnobserved int  `json:"temporarily_unobserved,omitempty"`
+				FaultScope            *struct {
+					Verified              bool `json:"verified"`
+					Passed                bool `json:"passed"`
+					TablesChecked         int  `json:"tables_checked"`
+					TemporarilyUnobserved int  `json:"temporarily_unobserved"`
+				} `json:"fault_scope,omitempty"`
 			}
-			if json.Unmarshal(b, &v) == nil && v.TablesChecked >= 0 && v.TablesChecked <= 8 {
+			if json.Unmarshal(b, &v) == nil && v.TablesChecked >= 0 && v.TablesChecked <= 8 && v.TemporarilyUnobserved >= 0 && v.TemporarilyUnobserved <= 1 {
+				if v.FaultScope != nil && (key != "fault_data_verification" || v.Verified || v.Passed || v.FaultScope.TablesChecked < 1 || v.FaultScope.TablesChecked > 7 || v.FaultScope.TemporarilyUnobserved != 1) {
+					continue
+				}
 				out[key], _ = json.Marshal(v)
 			}
 		}
@@ -132,7 +142,7 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			safe := []gateway.Action{}
 			for _, a := range rows {
 				switch a.Tool {
-				case "replay_acknowledged_work", "restore_sqlite_backup", "submit_diagnosis", "set_service_config", "set_service_env", "service_http_get", "read_source", "write_source", "rebuild_app", "service_metrics", "service_logs", "reconnect_service", "restore_service_cpu", "service_status", "restart_service", "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
+				case "postgres_lock_status", "release_postgres_lock", "replay_acknowledged_work", "restore_sqlite_backup", "submit_diagnosis", "set_service_config", "set_service_env", "service_http_get", "read_source", "write_source", "rebuild_app", "service_metrics", "service_logs", "reconnect_service", "restore_service_cpu", "service_status", "restart_service", "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
 				default:
 					a.Tool = "unknown"
 				}
