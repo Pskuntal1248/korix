@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -20,6 +21,7 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
+	Config          *configfile.Plan         `json:"config,omitempty"`
 	Data            *dataseed.Plan           `json:"data,omitempty"`
 	APIVersion      string                   `json:"api_version"`
 	Runtime         string                   `json:"runtime"`
@@ -48,7 +50,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -139,7 +141,34 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		p.Data = &d
 	}
 
+	if s.App.Config != nil {
+		if p.Graph == nil {
+			return p, errors.New("JSON config requires graph")
+		}
+		config, e := configfile.Prepare(*s.App.Config, *p.Graph)
+		if e != nil {
+			return p, e
+		}
+		p.Config = &config
+		if s.App.Data != nil && s.App.Data.Seed.Volume == s.App.Config.Volume {
+			return p, errors.New("config volume must be separate from data")
+		}
+	}
 	if s.Agent != nil {
+		for service, keys := range s.Agent.ServiceConfigKeys {
+			allowed := false
+			for _, id := range s.Agent.AllowedServices {
+				allowed = allowed || id == service
+			}
+			if !allowed || s.App.Config == nil || s.App.Config.Service != service {
+				return p, errors.New("config key grant outside declared config service")
+			}
+			for _, key := range keys {
+				if _, ok := s.App.Config.Values[key]; !ok {
+					return p, errors.New("config key grant outside declaration")
+				}
+			}
+		}
 		for _, id := range s.Agent.AllowedServices {
 			if p.Graph == nil || !ids[id] {
 				return p, errors.New("agent allowed service missing from admitted graph")
@@ -166,6 +195,21 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	for _, f := range resolved.Faults {
 		if !ids[f.Target] {
 			return p, errors.New("fault target missing from admitted app")
+		}
+		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "file" {
+			if s.App.Config == nil || f.Target != s.App.Config.Service || f.Params["file"] != "declared-json" {
+				return p, errors.New("file fault must select declared JSON config")
+			}
+			if f.Params["value"] == s.App.Config.Values[f.Params["key"]] {
+				return p, errors.New("file fault must change declared original value")
+			}
+			if application.ValidateEnvironment(map[string]string{f.Params["key"]: f.Params["value"]}) != nil {
+				return p, errors.New("fault config value outside non-secret bounded scope")
+			}
+			if _, ok := s.App.Config.Values[f.Params["key"]]; !ok {
+				return p, errors.New("file fault key undeclared")
+			}
+			continue
 		}
 		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "env" {
 			continue
