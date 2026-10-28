@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
@@ -53,12 +54,16 @@ func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, true)
 }
+func TestLiveNativeAcknowledgedWorkCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, false, true, true)
+}
 func TestLiveNativeFileConfigCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, false, true)
 }
 func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, config, nativePort, isolation bool, cpuMode ...bool) {
 	cpu := len(cpuMode) >= 1 && cpuMode[0]
 	composite := len(cpuMode) >= 2 && cpuMode[1]
+	ackWork := len(cpuMode) >= 4 && cpuMode[3]
 	fileConfig := len(cpuMode) >= 3 && cpuMode[2]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
@@ -193,6 +198,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	if fileConfig {
 		fixture = "test/multiservice/file-config-scenario.yaml"
 	}
+	if ackWork {
+		fixture = "test/multiservice/ack-work-scenario.yaml"
+	}
 	data, err := os.ReadFile(filepath.Join(root, fixture))
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +226,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		t.Fatal(err)
 	}
 	var res struct {
+		AcknowledgedWork       *ackwork.Report            `json:"acknowledged_work"`
 		RestartProbe           *runner.RestartProbeReport `json:"restart_probe"`
 		Passed                 bool                       `json:"passed"`
 		Scored                 bool                       `json:"scored"`
@@ -257,6 +266,15 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if nativePort && (res.RestartProbe == nil || !res.RestartProbe.Verified || !res.RestartProbe.Passed || len(res.RestartProbe.Restarted) != 1) {
 		t.Fatal("restart resistance evidence missing", string(raw))
+	}
+	if ackWork {
+		if res.AcknowledgedWork == nil || res.AcknowledgedWork.Acknowledged != 2 || !res.AcknowledgedWork.Verified || !res.AcknowledgedWork.Passed {
+			t.Fatal("ack work evidence absent", string(raw))
+		}
+		journal, e := os.ReadFile(filepath.Join(outDir, "acknowledged-work.jsonl"))
+		if e != nil || len(strings.Split(strings.TrimSpace(string(journal)), "\n")) != 4 {
+			t.Fatal("durable receipts absent", e, string(journal))
+		}
 	}
 	if hits != 5 {
 		t.Fatalf("wanted5 actual native tool cycles got%d", hits)
