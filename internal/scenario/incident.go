@@ -36,6 +36,11 @@ func IncidentCatalog() []IncidentRecipe {
 	all = append(all, IncidentRecipe{ID: "dependency-network-isolation", Version: "1", Title: "Dependency detached from the run network", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/network_policy_block.py", Fidelity: "Inspired dependent-operation isolation only: detaches one declared dependency from its run network. Not Kubernetes NetworkPolicy selectors, ingress/egress rules, workload generation or SREGym reproduction.", Requirements: []string{"policy-admitted graph and nonprimary target", "explicit reconnect_service grant", "independent failing operation and unrelated preservation", "data/topology/restart checks selected by owner"}})
 	all = append(all, IncidentRecipe{ID: "dependency-cpu-quota", Version: "1", Title: "Dependency has a reduced CPU quota", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/cpu_throttling.py", Fidelity: "Inspired bounded quota reduction only: fixed operator-selected reduction and original-quota restore. Not calibrated CFS throttling, decoy limits, cgroup metrics, Prometheus alerts, HotelReservation workload or SREGym reproduction.", Requirements: []string{"policy-admitted graph and nonprimary target", "explicit cpu key and bounded value lower than declared original", "explicit restore_service_cpu grant", "independent operation-latency symptom and unrelated preservation"}})
 	all = append(all, IncidentRecipe{ID: "source-behavior-regression", Version: "1", Title: "Declared source replacement breaks a business operation", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/generators/fault/source_overlay.py", Fidelity: "Inspired single-file source replacement only; private rebuild, not Kubernetes ConfigMap/subPath overlay or a named postmortem reproduction.", Requirements: []string{"single build with explicit source inputs/editable path", "key names editable file and value names replacement fixture", "scoped read_source/write_source/rebuild_app tools", "independent symptom and unrelated preservation"}})
+	graphSource := all[len(all)-1]
+	graphSource.Version = "2"
+	graphSource.Title = "Declared service source regression breaks a dependent operation"
+	graphSource.Requirements = []string{"policy-admitted graph with one explicit source.service default-Dockerfile build", "allowedServices grants the same target", "fixed source tools address only that service", "independent symptom, unrelated data/runtime preservation and restart"}
+	all = append(all, graphSource)
 	return all
 }
 
@@ -72,8 +77,13 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 		if !found {
 			return nil, nil, fmt.Errorf("source incident expectedCheck must name a hidden business check")
 		}
-		if s.App.Source == nil || s.App.Build == nil || s.App.Compose != nil || i.Target != "app" || i.Key == "" || i.Value == "" || s.Agent == nil || len(s.Preserve) == 0 {
-			return nil, nil, fmt.Errorf("source incident requires explicit single-build source contract")
+		graph := i.Version == "2"
+		validTarget := i.Target == "app" && s.App.Build != nil && s.App.Compose == nil
+		if graph {
+			validTarget = s.App.Compose != nil && s.App.Source != nil && s.App.Source.Service == i.Target
+		}
+		if s.App.Source == nil || !validTarget || i.Key == "" || i.Value == "" || s.Agent == nil || len(s.Preserve) == 0 {
+			return nil, nil, fmt.Errorf("source incident requires explicit matching source target/build contract")
 		}
 		needed := map[string]bool{"read_source": false, "write_source": false, "rebuild_app": false}
 		for _, t := range s.Agent.Tools {
@@ -89,7 +99,7 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 		clone := *s
 		clone.Mode = ModeCustomFault
 		clone.Incident = nil
-		clone.Faults = []Fault{{ID: "incident-source", Type: FaultSourceOverlay, Target: "app", Params: map[string]string{"file": i.Key, "patch": i.Value}, Expect: []string{i.ExpectedCheck}}}
+		clone.Faults = []Fault{{ID: "incident-source", Type: FaultSourceOverlay, Target: i.Target, Params: map[string]string{"file": i.Key, "patch": i.Value}, Expect: []string{i.ExpectedCheck}}}
 		return &clone, recipe, nil
 	}
 	if i.ID == "dependency-network-isolation" || i.ID == "dependency-cpu-quota" {
