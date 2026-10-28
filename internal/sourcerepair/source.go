@@ -121,13 +121,33 @@ func (p Plan) Allows(name string) bool {
 	return false
 }
 func Materialize(ctx context.Context, root, dest string, p Plan) error {
+	return materialize(ctx, root, dest, p, nil)
+}
+
+// Publish only a complete verified snapshot. An interrupted staging directory is
+// never used as the candidate and is retained for explicit operator inspection.
+func materialize(ctx context.Context, root, dest string, p Plan, checkpoint func(string) error) error {
 	now, e := Prepare(root, p.Config)
 	if e != nil || now.SHA256 != p.SHA256 {
 		return errors.New("source inputs changed")
 	}
-	if e = os.Mkdir(dest, 0700); e != nil {
+	if _, e = os.Lstat(dest); !os.IsNotExist(e) {
+		return errors.New("source destination already exists or unavailable")
+	}
+	stage, e := os.MkdirTemp(filepath.Dir(dest), ".source-stage-")
+	if e != nil {
 		return e
 	}
+	defer os.RemoveAll(stage)
+	syncDir := func(path string) error {
+		d, e := os.Open(path)
+		if e != nil {
+			return e
+		}
+		defer d.Close()
+		return d.Sync()
+	}
+	dirs := map[string]bool{stage: true}
 	for _, f := range p.Files {
 		if e = ctx.Err(); e != nil {
 			return e
@@ -140,15 +160,64 @@ func Materialize(ctx context.Context, root, dest string, p Plan) error {
 		if hex.EncodeToString(h[:]) != f.SHA256 {
 			return errors.New("source changed during snapshot")
 		}
-		target := filepath.Join(dest, filepath.FromSlash(f.Path))
-		if e = os.MkdirAll(filepath.Dir(target), 0700); e != nil {
+		target := filepath.Join(stage, filepath.FromSlash(f.Path))
+		parent := filepath.Dir(target)
+		if e = os.MkdirAll(parent, 0700); e != nil {
 			return e
 		}
-		if e = os.WriteFile(target, b, 0600); e != nil {
+		for d := parent; strings.HasPrefix(d, stage); d = filepath.Dir(d) {
+			dirs[d] = true
+			if d == stage {
+				break
+			}
+		}
+		out, e := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			return e
+		}
+		_, e = out.Write(b)
+		if e == nil {
+			e = out.Sync()
+		}
+		e = errors.Join(e, out.Close())
+		if e != nil {
+			return e
+		}
+		if checkpoint != nil {
+			if e = checkpoint("copied"); e != nil {
+				return e
+			}
+		}
+	}
+	list := []string{}
+	for d := range dirs {
+		list = append(list, d)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(list)))
+	for _, d := range list {
+		if e = syncDir(d); e != nil {
 			return e
 		}
 	}
-	return nil
+	actual, e := Prepare(stage, p.Config)
+	if e != nil || actual.SHA256 != p.SHA256 {
+		return errors.New("staged source identity unverified")
+	}
+	if e = ctx.Err(); e != nil {
+		return e
+	}
+	if checkpoint != nil {
+		if e = checkpoint("prepared"); e != nil {
+			return e
+		}
+	}
+	if _, e = os.Lstat(dest); !os.IsNotExist(e) {
+		return errors.New("source destination appeared during snapshot")
+	}
+	if e = os.Rename(stage, dest); e != nil {
+		return e
+	}
+	return syncDir(filepath.Dir(dest))
 }
 
 // Summary exposes only bounded process facts, not source names, bytes or images.
