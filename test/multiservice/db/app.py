@@ -1,5 +1,6 @@
 """Synthetic durable SQLite database service with HTTP test protocol, not Postgres."""
 import json
+import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -12,6 +13,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path not in ("/health", "/records"):
             self.send_error(404)
+            return
+        if self.path == "/records" and os.environ.get("RECORDS_MODE", "ok") != "ok":
+            self.send_error(503)
             return
         with sqlite3.connect(DB) as c:
             rows = c.execute("select id,value from records order by id").fetchall()
