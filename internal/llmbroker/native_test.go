@@ -192,3 +192,18 @@ func TestCPURestoreNativeSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagnosisNativeSchemaStrictAndSeparate(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"submit_diagnosis", "submit"}}}
+	if len(b.nativeTools()) != 2 {
+		t.Fatal("missing schema")
+	}
+	if e := b.validCall(ToolCall{"id", "function", FunctionCall{"submit_diagnosis", `{"component":"db","cause":"config-invalid"}`}}); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range []string{`{}`, `{"component":"db","cause":null}`, `{"component":"db","cause":"x","truth":"y"}`, `{"component":"db","component":"api","cause":"x"}`} {
+		if e := b.validCall(ToolCall{"id", "function", FunctionCall{"submit_diagnosis", args}}); e == nil {
+			t.Fatal(args)
+		}
+	}
+}
