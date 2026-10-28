@@ -26,14 +26,16 @@ type Build struct {
 	Dockerfile string `json:"dockerfile"`
 }
 type Service struct {
-	ReadinessPath string    `json:"readiness_path,omitempty"`
-	ID            string    `json:"id"`
-	Image         string    `json:"image,omitempty"`
-	Build         *Build    `json:"build,omitempty"`
-	Port          int       `json:"port,omitempty"`
-	DependsOn     []string  `json:"depends_on,omitempty"`
-	Resources     Resources `json:"resources"`
-	WritablePaths []string  `json:"writable_paths,omitempty"`
+	Environment     map[string]string `json:"-"` // explicit non-secret startup config, never public declaration values
+	EnvironmentKeys []string          `json:"environment_keys,omitempty"`
+	ReadinessPath   string            `json:"readiness_path,omitempty"`
+	ID              string            `json:"id"`
+	Image           string            `json:"image,omitempty"`
+	Build           *Build            `json:"build,omitempty"`
+	Port            int               `json:"port,omitempty"`
+	DependsOn       []string          `json:"depends_on,omitempty"`
+	Resources       Resources         `json:"resources"`
+	WritablePaths   []string          `json:"writable_paths,omitempty"`
 	// State is explicit: ephemeral or run-volume; no host path is implied.
 	State    string   `json:"state"`
 	Required []string `json:"required_capabilities,omitempty"`
@@ -95,6 +97,16 @@ func Compile(services []Service, p Policy, caps Capabilities) (Prepared, error) 
 	var total Resources
 	for i := range out.Services {
 		s := &out.Services[i]
+		s.Environment = map[string]string{}
+		s.EnvironmentKeys = nil
+		if e := ValidateEnvironment(services[i].Environment); e != nil {
+			return Prepared{}, e
+		}
+		for k, v := range services[i].Environment {
+			s.Environment[k] = v
+			s.EnvironmentKeys = append(s.EnvironmentKeys, k)
+		}
+		sort.Strings(s.EnvironmentKeys)
 		if !idRE.MatchString(s.ID) || ids[s.ID] {
 			return Prepared{}, fmt.Errorf("invalid or duplicate service %q", s.ID)
 		}
@@ -179,7 +191,15 @@ func Compile(services []Service, p Policy, caps Capabilities) (Prepared, error) 
 		}
 	}
 	sort.Slice(out.Services, func(i, j int) bool { return out.Services[i].ID < out.Services[j].ID })
-	b, _ := json.Marshal(out)
+	// Values affect identity without being included in declaration output.
+	envs := map[string]map[string]string{}
+	for _, s := range out.Services {
+		envs[s.ID] = s.Environment
+	}
+	b, _ := json.Marshal(struct {
+		Declaration Prepared
+		Environment map[string]map[string]string
+	}{out, envs})
 	sum := sha256.Sum256(b)
 	out.Fingerprint = hex.EncodeToString(sum[:])
 	return out, nil
