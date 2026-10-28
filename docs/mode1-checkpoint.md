@@ -32,7 +32,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | Capability | Implemented and automated | Remaining |
 | --- | --- | --- |
 | Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup; controller phase-boundary cancellation/deadline enforcement | New data/dependency/history/topology paths lack real Docker success here; crash/host death recovery incomplete |
-| Apps | Explicit image/Dockerfile and controlled graph subset, HTTP readiness, resource policies | General own-app import; wider protocols/app catalog; Kubernetes runtime |
+| Apps | Explicit image/Dockerfile and controlled graph subset with bounded explicit non-secret initial env, HTTP readiness, resource policies | General own-app import; wider protocols/app catalog; Kubernetes runtime |
 | Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact-record oracle | PostgreSQL/MySQL, backups/journal/replica checks, acknowledged transaction workloads; direct SQLite oracle exact-seed only/WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes | Broad source-grounded catalog; network/resource/storage/source failures; app-specific faults |
 | Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and explicitly service/key-scoped config repair | Source/file config edits/rebuild, metrics/traces, wider config/adapters, reversible action journal |
