@@ -23,6 +23,7 @@ import (
 // Tool names the gateway can serve. A scenario's agent.tools allowlist selects
 // among them; anything else is refused.
 const (
+	ToolSetServiceConfig  = "set_service_config"
 	ToolRestoreServiceCPU = "restore_service_cpu"
 	ToolReconnectService  = "reconnect_service"
 	ToolServiceLogs       = "service_logs"
@@ -46,7 +47,7 @@ const (
 )
 
 var known = map[string]bool{
-	ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
+	ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
 
@@ -206,7 +207,7 @@ func (p *Policy) Check(r Request) error {
 			return deny("llm input missing or over size limit")
 		}
 
-	case ToolSetServiceEnv:
+	case ToolSetServiceConfig, ToolSetServiceEnv:
 		if len(r.Args) != 3 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) || strings.HasPrefix(strings.ToUpper(r.Args["key"]), "KORIX_") || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
 			return deny("service config needs bounded service/key/value")
 		}
@@ -289,7 +290,7 @@ func RedactEnv(env map[string]string) map[string]string {
 // contents are never included, only their presence and size.
 func Audit(r Request) string {
 	switch r.Tool {
-	case ToolSetServiceEnv:
+	case ToolSetServiceConfig, ToolSetServiceEnv:
 		return "set_service_env (service/key/value withheld)"
 	case ToolServiceHTTPGet, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		return r.Tool + " (service identity redacted)"
