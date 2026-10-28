@@ -21,7 +21,7 @@ make check
 go test -race -count=1 -v ./cmd/korix -run '^TestNativeLangGraph.*FakeProviderAndBackend$'
 go test -race -count=1 -v ./cmd/korix -run '^Test(OwnedAppAPI|SourceAPI)'
 go test -race -count=1 -v ./internal/dockerbackend -run '^TestNativeSourceRepairWithFakeDocker$'
-go test -race -count=1 -v ./internal/graphbackend -run '^TestNative(DependencyConfig|PortSQLite|NetworkIsolation|CPUQuota|SQLiteReplay|SQLiteRecovery|CompositeSQLite|FileConfig|AcknowledgedWork|JSONIncident|Diagnosis|MissingConfig)GraphWithFakeDocker$'
+go test -race -count=1 -v ./internal/graphbackend -run '^TestNative(SourceRepair|DependencyConfig|PortSQLite|NetworkIsolation|CPUQuota|SQLiteReplay|SQLiteRecovery|CompositeSQLite|FileConfig|AcknowledgedWork|JSONIncident|Diagnosis|MissingConfig)GraphWithFakeDocker$'
 go test -tags dockerlive ./cmd/korix -run '^$'
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/seed-scenario.yaml
 ./bin/korix admit --project . --runtime-policy test/multiservice/runtime-policy.json test/multiservice/process-scenario.yaml
