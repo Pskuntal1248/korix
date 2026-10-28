@@ -49,6 +49,9 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 func TestNativePostgresContinuityGraphWithFakeDocker(t *testing.T) {
 	nativePostgresGraphContinuity(t, true, true, false, true, true)
 }
+func TestNativePostgresLockContinuityGraphWithFakeDocker(t *testing.T) {
+	nativePostgresGraphContinuity(t, false, true, true, true, true)
+}
 func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 	nativePostgresGraphContinuity(t, source, ack, lock, fresh, false)
 }
@@ -330,6 +333,9 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 	if continuity {
 		modes = []string{"repair", "lost-original-ack", "fresh-write-broken", "fresh-false-ack", "lost-fresh-confirmation", "lost-fresh-receipt", "restart-old-loss", "restart-fresh-loss"}
 	}
+	if lock && continuity {
+		modes = append(modes, "no-repair", "wrong-target", "lost-receipt", "unaffected-loss")
+	}
 	for repeat, mode := range modes {
 		pgStop()
 		stopAPI()
@@ -390,7 +396,7 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 					return e
 				}
 				defer f.Close()
-				if fresh && mode == "lost-receipt" && ev.State == "acknowledged" {
+				if fresh && !lock && mode == "lost-receipt" && ev.State == "acknowledged" {
 					return fmt.Errorf("receipt lost")
 				}
 				if e = json.NewEncoder(f).Encode(ev); e != nil {
@@ -443,7 +449,11 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 		}
 		if lock {
 			s.App.Source = nil
-			s.App.Data.Acknowledged = nil
+			if continuity {
+				s.App.Data.Acknowledged.Timing = ""
+			} else {
+				s.App.Data.Acknowledged = nil
+			}
 			seed, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-seed.json"))
 			var f map[string]any
 			json.Unmarshal(seed, &f)
@@ -604,6 +614,11 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 				}
 			}
 			if continuity && streamErr == nil {
+				if mode == "unaffected-loss" {
+					if _, e := sqlExec(c, "DELETE FROM unaffected WHERE id=1"); e != nil {
+						return e
+					}
+				}
 				if mode == "fresh-write-broken" {
 					writeBroken = true
 					startAPI()
@@ -672,10 +687,10 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 		provider.Close()
 		if continuity {
 			if mode == "repair" {
-				if e != nil || !res.Passed || res.FreshWork == nil || !res.FreshWork.Passed || res.AcknowledgedWork == nil || !res.AcknowledgedWork.Passed || !res.RestartProbe.Passed {
+				if e != nil || !res.Passed || res.FreshWork == nil || !res.FreshWork.Passed || res.AcknowledgedWork == nil || !res.AcknowledgedWork.Passed || !res.RestartProbe.Passed || lock && (res.FaultDataVerification == nil || res.FaultDataVerification.FaultScope == nil || !res.FaultDataVerification.FaultScope.Passed || res.Stability == nil || !res.Stability.Passed) {
 					t.Fatalf("continuity %+v %v", res, e)
 				}
-			} else if mode == "lost-fresh-confirmation" || mode == "lost-fresh-receipt" {
+			} else if mode == "lost-fresh-confirmation" || mode == "lost-fresh-receipt" || mode == "lost-receipt" {
 				if e == nil || res.Passed || res.Scored {
 					t.Fatalf("uncertain continuity %+v %v", res, e)
 				}
@@ -686,7 +701,7 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 		}
 		if fresh {
 			if mode == "repair" {
-				if e != nil || !res.Passed || !res.Scored || res.FreshWork == nil || !res.FreshWork.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
+				if e != nil || !res.Passed || !res.Scored || res.FreshWork == nil || !res.FreshWork.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed || lock && (res.FaultDataVerification == nil || res.FaultDataVerification.FaultScope == nil || !res.FaultDataVerification.FaultScope.Passed || res.Stability == nil || !res.Stability.Passed) {
 					t.Fatalf("fresh pass %+v %v", res, e)
 				}
 			} else if mode == "wrong-write" || mode == "restart-loss" || mode == "false-ack" || mode == "write-broken" || mode == "precreated-false-ack" {
@@ -740,7 +755,7 @@ func nativePostgresGraphContinuity(t *testing.T, source, ack, lock, fresh, conti
 			if e == nil || res.Passed || !res.Scored || res.Reason != "seeded_data_changed" || hits != 5 {
 				t.Fatalf("corrupt data false pass result=%+v err=%v", res, e)
 			}
-		} else if e != nil || !res.Passed || !res.Scored || hits != 5 || res.DataVerification == nil || !res.DataVerification.Passed || res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || res.Preservation == nil || !res.Preservation.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
+		} else if e != nil || !res.Passed || !res.Scored || hits != 5 || res.DataVerification == nil || !res.DataVerification.Passed || res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || res.Preservation == nil || !res.Preservation.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed || lock && (res.FaultDataVerification == nil || res.FaultDataVerification.FaultScope == nil || !res.FaultDataVerification.FaultScope.Passed || res.Stability == nil || !res.Stability.Passed) {
 			t.Fatalf("repeat%d result=%+v err=%v hits=%d", repeat, res, e, hits)
 		}
 		if ack && (mode == "repair" || mode == "during-repair") {
