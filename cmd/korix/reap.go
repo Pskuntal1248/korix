@@ -6,10 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/filelock"
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -28,15 +28,11 @@ func lockRun(dir string) (func(), error) {
 	} else if !os.IsNotExist(e) {
 		return nil, e
 	}
-	f, e := os.OpenFile(p, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	f, e := filelock.OpenLocked(p, os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
-		return nil, e
-	}
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-		f.Close()
 		return nil, errors.New("run output already active or being reconciled")
 	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
+	return func() { _ = filelock.Unlock(f) }, nil
 }
 func recordOwner(dir, id string) error {
 	for _, name := range []string{"ledger.jsonl", "result.json", "runtime-recovery.jsonl"} {
@@ -126,7 +122,7 @@ func reapCmd(args []string, out, errw io.Writer) int {
 		if st, e := os.Lstat(jp); e == nil && !st.Mode().IsRegular() {
 			return 3
 		}
-		journal, e2 := os.OpenFile(filepath.Join(*dir, "runtime-recovery.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
+		journal, e2 := filelock.OpenValidated(filepath.Join(*dir, "runtime-recovery.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if e2 != nil {
 			return 3
 		}

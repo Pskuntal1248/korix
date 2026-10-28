@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/filelock"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -67,12 +67,8 @@ func Open(root string) (*Store, error) {
 	if e = os.Chmod(abs, 0700); e != nil {
 		return nil, e
 	}
-	lock, e := os.OpenFile(filepath.Join(abs, ".owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, e := filelock.OpenLocked(filepath.Join(abs, ".owner.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
-		return nil, e
-	}
-	if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-		lock.Close()
 		return nil, errors.New("history already owned by another service")
 	}
 	return &Store{root: abs, lock: lock}, nil
@@ -306,13 +302,9 @@ func (s *Store) Close() error {
 	if s.lock == nil {
 		return nil
 	}
-	e := syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN)
-	ce := s.lock.Close()
+	e := filelock.Unlock(s.lock)
 	s.lock = nil
-	if e != nil {
-		return e
-	}
-	return ce
+	return e
 }
 
 // Snapshot reads one record and its complete ordered events under one lock.
