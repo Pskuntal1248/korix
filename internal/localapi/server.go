@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,7 +24,7 @@ type Route struct {
 	Implemented bool   `json:"implemented"`
 }
 
-var Routes = []Route{{"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}}
+var Routes = []Route{{"GET", "/v1/projects", true}, {"GET", "/v1/projects/{id}/discovery", true}, {"POST", "/v1/onboarding", true}, {"GET", "/v1/providers", true}, {"GET", "/v1/models", true}, {"GET", "/v1/credential-contract", true}, {"GET", "/v1/capabilities", true}, {"GET", "/v1/experiments", true}, {"POST", "/v1/runs", true}, {"GET", "/v1/runs", true}, {"GET", "/v1/runs/{id}", true}, {"POST", "/v1/runs/{id}/cancel", true}, {"GET", "/v1/runs/{id}/events", true}, {"GET", "/v1/runs/{id}/result", true}}
 
 type StartRequest struct {
 	ExperimentID string `json:"experiment_id"`
@@ -41,6 +42,8 @@ type Experiment struct {
 	Reason    string `json:"reason,omitempty"`
 }
 type Server struct {
+	registryMu  sync.RWMutex
+	Onboarding  *Onboarding
 	Catalog     *modelcatalog.Cache
 	Service     *execution.Service
 	Token       string
@@ -86,6 +89,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "unauthorized", "local bearer authorization required")
 		return
 	}
+	if s.onboardRoute(w, r) {
+		return
+	}
 	if r.URL.Path == "/v1/providers" && r.Method == "GET" {
 		write(w, 200, modelcatalog.Providers())
 		return
@@ -128,11 +134,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Path == "/v1/capabilities" && r.Method == "GET" {
-		write(w, 200, map[string]any{"api_version": "korix/local-api-v1alpha1", "routes": Routes, "public_hosting": false, "project_upload": false, "automatic_import": false, "benchmark": false, "provider_model_catalog": true, "credential_input": false, "paid_model_execution": false, "complete_tool_output_history": false})
+		write(w, 200, map[string]any{"api_version": "korix/local-api-v1alpha1", "routes": Routes, "public_hosting": false, "project_upload": false, "owned_project_onboarding": s.Onboarding != nil, "automatic_import": false, "benchmark": false, "provider_model_catalog": true, "credential_input": false, "paid_model_execution": false, "complete_tool_output_history": false})
 		return
 	}
 	if r.URL.Path == "/v1/experiments" && r.Method == "GET" {
-		write(w, 200, s.Experiments)
+		s.registryMu.RLock()
+		rows := append([]Experiment{}, s.Experiments...)
+		s.registryMu.RUnlock()
+		write(w, 200, rows)
 		return
 	}
 	if r.URL.Path == "/v1/runs" {
@@ -161,7 +170,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "invalid_request", "one JSON object required")
 				return
 			}
+			s.registryMu.RLock()
 			fn := s.Execute[input.ExperimentID]
+			s.registryMu.RUnlock()
 			if fn == nil {
 				fail(w, 422, "unsupported_experiment", "experiment is not available")
 				return
