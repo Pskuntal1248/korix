@@ -116,10 +116,10 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	if w := s.Workload; w != nil {
 		add(PhaseGrade, fmt.Sprintf("repeat hidden workload after repair: %d samples, all must pass", w.Samples), 0)
 	}
-	add(PhaseTeardown, "remove containers, networks and injected faults", s.Limits.Teardown.Duration)
 	if len(s.RestartProbe) > 0 {
 		add("restart-probe", "restart explicit services with current config/volumes, then repeat hidden functional/data/runtime/workload grading", s.Limits.Grade.Duration)
 	}
+	add(PhaseTeardown, "remove containers, networks and injected faults", s.Limits.Teardown.Duration)
 	return p, nil
 }
 
