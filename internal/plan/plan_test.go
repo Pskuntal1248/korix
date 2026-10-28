@@ -106,3 +106,19 @@ func TestExplicitRestartBeforeTeardownAndAckBeforeFault(t *testing.T) {
 		t.Fatal(phases(p))
 	}
 }
+
+func TestFaultTimeAcknowledgedPlan(t *testing.T) {
+	s, e := scenario.Load("../../test/multiservice/ack-work-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.App.Data.Acknowledged.Timing = "after-fault"
+	p, e := Build(s)
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := "setup,baseline,inject,manifest,fault-preservation,fault-acknowledged-work,fault-work-preservation,agent,grade,grade,restart-probe,teardown"
+	if phases(p) != want {
+		t.Fatal(phases(p))
+	}
+}
