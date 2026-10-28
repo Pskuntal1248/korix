@@ -19,11 +19,21 @@ import (
 
 const Version = "korix/onboarding-v1alpha1"
 
+// Single is an explicit existing single-container adapter, not language discovery.
+type Single struct {
+	Image         string          `yaml:"image,omitempty"`
+	Build         *scenario.Build `yaml:"build,omitempty"`
+	Port          int             `yaml:"port,omitempty"`
+	Health        scenario.Health `yaml:"health"`
+	WritablePaths []string        `yaml:"writable_paths,omitempty"`
+}
 type Profile struct {
+	Single *Single `yaml:"single,omitempty"`
+
 	APIVersion string             `yaml:"apiVersion"`
 	Name       string             `yaml:"name"`
-	Compose    string             `yaml:"compose"`
-	Primary    string             `yaml:"primary"`
+	Compose    string             `yaml:"compose,omitempty"`
+	Primary    string             `yaml:"primary,omitempty"`
 	Incident   scenario.Incident  `yaml:"incident"`
 	Agent      *scenario.Agent    `yaml:"agent"`
 	Checks     []scenario.Check   `yaml:"checks"`
@@ -89,8 +99,8 @@ func Load(path string) (Profile, error) {
 }
 func Compile(p Profile, root, policy string) (Compiled, error) {
 	var result Compiled
-	if p.APIVersion != Version || p.Name == "" || p.Compose == "" || p.Primary == "" {
-		return result, errors.New("onboarding needs version, name, compose and primary service")
+	if p.APIVersion != Version || p.Name == "" {
+		return result, errors.New("onboarding needs version and name")
 	}
 	if p.Agent == nil || len(p.Checks) == 0 || p.Incident.ID == "" || p.Incident.Version == "" || p.Incident.ExpectedCheck == "" {
 		return result, errors.New("explicit agent, business checks and pinned incident/symptom binding required")
@@ -99,30 +109,64 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 	if len(p.Preserve) == 0 {
 		return result, errors.New("at least one explicit unrelated preservation check required")
 	}
-	rp, e := admission.LoadPolicy(policy)
-	if e != nil {
-		return result, e
-	}
-	// Use the owning runtime compiler, not a second Compose implementation.
-	graph, e := graphbackend.Prepare(root, p.Compose, rp)
-	if e != nil {
-		return result, e
-	}
-	port := 0
-	path := ""
-	for _, service := range graph.Application.Services {
-		if service.ID == p.Primary {
-			port = service.Port
-			path = service.ReadinessPath
-			if service.ReadinessType == "tcp" {
-				return result, errors.New("primary requires explicit HTTP readiness")
+
+	app := scenario.App{Config: p.Config, Data: p.Data}
+	if p.Single != nil {
+		if p.Compose != "" || p.Primary != "" {
+			return result, errors.New("choose single or compose/primary, not both")
+		}
+		v := p.Single
+		if (v.Image == "") == (v.Build == nil) {
+			return result, errors.New("single needs exactly one explicit image or build")
+		}
+		if v.Health.Path == "" {
+			return result, errors.New("single needs explicit HTTP readiness path")
+		}
+		if v.Build != nil && v.Port != 0 {
+			return result, errors.New("build port belongs in build; separate single.port is ambiguous")
+		}
+		if p.Config != nil || p.Data != nil {
+			return result, errors.New("single adapter does not support declared config/data volumes")
+		}
+		if policy != "" {
+			return result, errors.New("single adapter does not apply graph runtime policy; omit runtime-policy")
+		}
+		app.Image = v.Image
+		app.Build = v.Build
+		app.Port = v.Port
+		app.Health = v.Health
+		app.WritablePaths = v.WritablePaths
+	} else {
+		if p.Compose == "" || p.Primary == "" {
+			return result, errors.New("compose and primary service required without single")
+		}
+		rp, e := admission.LoadPolicy(policy)
+		if e != nil {
+			return result, e
+		}
+		graph, e := graphbackend.Prepare(root, p.Compose, rp)
+		if e != nil {
+			return result, e
+		}
+		port := 0
+		readiness := ""
+		for _, service := range graph.Application.Services {
+			if service.ID == p.Primary {
+				port = service.Port
+				readiness = service.ReadinessPath
+				if service.ReadinessType == "tcp" {
+					return result, errors.New("primary requires explicit HTTP readiness")
+				}
 			}
 		}
+		if port == 0 || readiness == "" {
+			return result, fmt.Errorf("primary %q lacks declared HTTP readiness/port", p.Primary)
+		}
+		app.Compose = &scenario.Compose{File: p.Compose, Service: p.Primary, Port: port}
+		app.Health = scenario.Health{Path: readiness}
 	}
-	if port == 0 || path == "" {
-		return result, fmt.Errorf("primary %q lacks declared HTTP readiness/port", p.Primary)
-	}
-	s := &scenario.Scenario{APIVersion: scenario.APIVersion, Kind: scenario.Kind, Metadata: scenario.Metadata{Name: p.Name}, Mode: scenario.ModeIncidentLibrary, App: scenario.App{Compose: &scenario.Compose{File: p.Compose, Service: p.Primary, Port: port}, Health: scenario.Health{Path: path}, Config: p.Config, Data: p.Data}, Incident: &p.Incident, Agent: p.Agent, Checks: p.Checks, Preserve: p.Preserve, RestartProbe: p.Restart, Limits: p.Limits}
+	s := &scenario.Scenario{APIVersion: scenario.APIVersion, Kind: scenario.Kind, Metadata: scenario.Metadata{Name: p.Name}, Mode: scenario.ModeIncidentLibrary, App: app, Incident: &p.Incident, Agent: p.Agent, Checks: p.Checks, Preserve: p.Preserve, RestartProbe: p.Restart, Limits: p.Limits}
+	var e error
 	// Defensive copy and normal parser ensure generated YAML is the same contract
 	// accepted later by admit/run. No authority or provider defaults are added.
 	raw, e := yaml.Marshal(s)
