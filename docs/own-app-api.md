@@ -1,0 +1,96 @@
+# Owner-local project onboarding to reopened run history
+
+The backend no longer requires each experiment to be manually preconfigured in
+the server allowlist. An operator still chooses trusted local project roots and
+resource/build policies. An authenticated browser can then discover supported
+inputs, supply the app-specific choices, register an admitted incident-library
+binding, start it, and reopen its history through one API.
+
+## Operator configuration
+
+Existing `experiments` entries remain supported. `projects` adds roots eligible
+for explicit onboarding, not permission to execute all code in those roots:
+
+```json
+{
+  "experiments": [],
+  "projects": [
+    {"id": "my-web", "name": "My web app", "project": "../my-web"},
+    {"id": "my-graph", "name": "My service graph", "project": "../my-graph",
+     "runtime_policy": "graph-policy.json"}
+  ]
+}
+```
+
+Paths resolve relative to the server config. Browser requests use project IDs,
+never filesystem roots or runtime policies. History and token files must remain
+outside every selected project tree, including projects with no experiments.
+The existing loopback, bearer, exact Host/Origin and single-active-run controls
+apply. This is not a public repository upload/build service.
+
+## Frontend sequence
+
+1. `GET /v1/projects`: returns operator-selected IDs and display names only.
+2. `GET /v1/projects/{id}/discovery`: reads metadata without running scripts.
+   Dockerfiles become unconfirmed single-build candidates; context, port and
+   readiness still need confirmation. Compose candidates are checked against
+   the installed subset and selected operator policy. Supported service IDs,
+   ports, readiness and dependencies are returned without config values or
+   host paths. Unsupported Compose is explicit, never executed or replaced
+   with a bundled fixture. Discovery also returns the pinned incident catalog
+   and required owner inputs. Language manifests alone do not become runnable.
+3. `POST /v1/onboarding` with `project_id` and `profile_yaml`: supply the existing
+   explicit onboarding profile as a JSON string. It contains the selected
+   app, pinned incident/expected symptom, agent/tool scope, real business and
+   unrelated preservation checks, limits and optional data/config/restart.
+   A form can serialize these fields; there is no inferred hidden answer or
+   default provider/model. Unknown fields and missing/unsupported bindings
+   return a rejection. The response contains the generated `experiment.id`,
+   availability and missing-evidence notices, not the private profile.
+4. `POST /v1/runs` with that `experiment_id` and an `Idempotency-Key`: uses the
+   existing shared CLI admission/runner, not a second execution engine.
+5. Read `/v1/runs/{id}`, `/result` and `/events` as before. Failed and unscored
+   attempts remain in the same durable history, not only successful runs.
+
+Registration does not deploy or start a run. API model configuration is still
+rejected, even if present in an otherwise valid profile. A scripted container
+agent can exercise this flow without a provider. This does not waive reviewed
+CLI model, budget or independent key-level cap requirements.
+
+## Reopening and changed inputs
+
+Private registrations are stored atomically at mode0600 in the history root's
+`.onboarding` directory. Their content-derived identity covers profile, selected
+project/operator policy binding and admitted declarations. Identical requests
+reuse a registration. A service restart reopens admitted registrations alongside
+run history. Changed operator config/policy or admitted Compose/config/data
+inputs disable a registration instead of silently repinning it. Re-onboard the
+reviewed input to obtain its matching binding. The executor rechecks declarations
+again before calling the shared runner. This is not a source tree/build/image
+reproducibility fingerprint; source bytes can still change. There is a bounded
+registration count, not an unbounded project upload store.
+
+## Evidence and remaining scope
+
+The joined test uses an independent temporary owned project with a Dockerfile,
+actual local HTTP baseline/fault/repair, scripted scoped gateway tools, shared
+CLI runner, durable registration and service/store reopen. It tests both repaired
+and no-repair attempts plus safe detail/result/event reads, arbitrary path/model
+rejection, supported/unsupported Compose discovery and changed declaration
+refusal before and after service restart. Docker lifecycle is simulated. Existing
+native Python/LangGraph joined suites remain separate coverage. No new real
+Docker deployment or real model competence follows from this API test.
+
+The actual SREGym source at commit1793a738a9a9113ae7d44f9659970cac5cb2a66f
+was consulted: `sregym/service/apps/base.py` separates explicit app metadata,
+expected-healthy deployment and optional workload; `sregym/conductor/conductor.py`
+separates run lifecycle and per-attempt evidence. Korix uses its own explicit
+compiler and shared runner, not upstream Helm/Kubernetes/deployment code.
+This API workflow is Korix's product integration, not an upstream UI feature
+or parity claim.
+
+Still missing: arbitrary code-only onboarding without a prepared Dockerfile,
+general Compose/Kubernetes, broad database/workload adapters, automatic business
+correctness, real Docker/model validation of newer paths, full safe raw-output
+export, and the separate frontend implementation. The discovery/registration
+API removes preconfigured-experiment plumbing, not those remaining gaps.
