@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.parse
 
 fixture = json.loads(sys.argv[2])
 path = sys.argv[1]
@@ -31,12 +32,15 @@ try:
     count = 0
     for table in fixture["tables"]:
         cols = []
+        primary = [c for c in table["columns"] if c["primary_key"]]
         for col in table["columns"]:
             if col["type"] not in ("TEXT", "INTEGER", "REAL"):
                 raise ValueError("type")
-            cols.append(quoted(col["name"]) + " " + col["type"] + (" PRIMARY KEY" if col["primary_key"] else ""))
+            cols.append(quoted(col["name"]) + " " + col["type"] + (" PRIMARY KEY" if col["primary_key"] and len(primary) == 1 else " NOT NULL" if col["primary_key"] else ""))
+        if len(primary) > 1:
+            cols.append("PRIMARY KEY (" + ",".join(quoted(c["name"]) for c in primary) + ")")
         con.execute("CREATE TABLE " + quoted(table["name"]) + " (" + ",".join(cols) + ")")
-        insert = "INSERT INTO " + quoted(table["name"]) + " VALUES (" + ",".join("?" for _ in cols) + ")"
+        insert = "INSERT INTO " + quoted(table["name"]) + " VALUES (" + ",".join("?" for _ in table["columns"]) + ")"
         con.executemany(insert, table["rows"])
         actual = con.execute("SELECT count(*) FROM " + quoted(table["name"])).fetchone()[0]
         if actual != len(table["rows"]):
@@ -48,7 +52,7 @@ try:
     con.close()
     # Reopen separately and compare every cell, not merely count or integrity.
     # This is seed-time readback, NOT a post-fault preservation oracle.
-    con = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+    con = sqlite3.connect("file:" + urllib.parse.quote(path,safe="/") + "?mode=ro", uri=True)
     for table in fixture["tables"]:
         actual = con.execute("SELECT * FROM " + quoted(table["name"])).fetchall()
         def normalized(row):
