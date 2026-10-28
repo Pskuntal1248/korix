@@ -24,6 +24,7 @@ import (
 // among them; anything else is refused.
 const (
 	ToolServiceLogs    = "service_logs"
+	ToolServiceHTTPGet = "service_http_get"
 	ToolSetServiceEnv  = "set_service_env"
 	ToolServiceStatus  = "service_status"
 	ToolRestartService = "restart_service"
@@ -43,7 +44,7 @@ const (
 )
 
 var known = map[string]bool{
-	ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
+	ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
 
@@ -180,12 +181,17 @@ func (p *Policy) Check(r Request) error {
 		if n := len(r.Args["content"]); n > l.MaxWrite {
 			return deny("content is %d bytes, limit %d", n, l.MaxWrite)
 		}
-	case ToolHTTPGet:
-		p := r.Args["path"]
-		u, err := url.Parse(p)
-		if len(r.Args) != 1 || err != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || u.Fragment != "" || len(p) > 2048 || strings.ContainsAny(p, "\r\n\x00") {
-			return deny("http_get needs one bounded app-relative path, no host or redirect")
+	case ToolServiceHTTPGet:
+		if len(r.Args) != 2 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) {
+			return deny("service_http_get needs bounded service/path")
 		}
+		return checkHTTPPath(r.Args["path"])
+	case ToolHTTPGet:
+		if len(r.Args) != 1 {
+			return deny("http_get needs one bounded app-relative path")
+		}
+		return checkHTTPPath(r.Args["path"])
+
 	case ToolLLM:
 		if len(r.Args) != 1 {
 			return deny("llm needs exactly one of prompt or messages")
@@ -218,6 +224,14 @@ func (p *Policy) Check(r Request) error {
 		if strings.ContainsRune(r.Args["value"], 0) {
 			return deny("value contains a NUL byte")
 		}
+	}
+	return nil
+}
+
+func checkHTTPPath(p string) error {
+	u, e := url.Parse(p)
+	if e != nil || u.IsAbs() || u.Host != "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || u.Fragment != "" || len(p) > 2048 || strings.ContainsAny(p, "\r\n\x00") {
+		return deny("HTTP observation requires bounded app-relative path, no host or redirect")
 	}
 	return nil
 }
@@ -275,7 +289,7 @@ func Audit(r Request) string {
 	switch r.Tool {
 	case ToolSetServiceEnv:
 		return "set_service_env (service/key/value withheld)"
-	case ToolServiceLogs, ToolServiceStatus, ToolRestartService:
+	case ToolServiceHTTPGet, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		return r.Tool + " (service identity redacted)"
 	case ToolHTTPGet:
 		return "http_get (app-relative path redacted)"
