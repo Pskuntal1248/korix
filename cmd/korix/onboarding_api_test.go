@@ -184,7 +184,7 @@ for name,args in [("get_env",{}),("set_env",{"key":"APP_MODE","value":"ok"}),("s
 	if api.Execute[registered.Experiment.ID] == nil {
 		t.Fatal("registration not recovered")
 	}
-	for _, path := range []string{"/v1/runs/" + run.ID, "/v1/runs/" + run.ID + "/result", "/v1/runs/" + run.ID + "/events"} {
+	for _, path := range []string{"/v1/runs/" + run.ID, "/v1/runs/" + run.ID + "/result", "/v1/runs/" + run.ID + "/events", "/v1/runs/" + run.ID + "/export"} {
 		w = request("GET", path, nil)
 		if w.Code != 200 || strings.Contains(w.Body.String(), "APP_MODE") {
 			t.Fatal(path, w.Code, w.Body.String())
@@ -264,6 +264,11 @@ for name,args in [("get_env",{}),("set_env",{"key":"APP_MODE","value":"ok"}),("s
 		t.Fatal("failed attempt did not reopen", w.Code, w.Body.String())
 	}
 
+	w = request("GET", "/v1/runs/"+failedRun.ID+"/export", nil)
+	var exported localapi.HistoryExport
+	if e := json.Unmarshal(w.Body.Bytes(), &exported); e != nil || w.Code != 200 || exported.Run.State != "failed" || !exported.Coverage.Terminal || !exported.Coverage.ResultAvailable || exported.Coverage.Cleanup != "complete" || exported.Coverage.LastSequence == 0 || strings.Contains(w.Body.String(), "APP_MODE") {
+		t.Fatal("failed export did not reopen", w.Code, w.Body.String(), e)
+	}
 	os.WriteFile(filepath.Join(root, "server.py"), []byte("print('owned source')\n"), 0600)
 	os.WriteFile(filepath.Join(root, "agent/Dockerfile"), []byte("FROM python:3.12-slim\n"), 0600)
 	os.WriteFile(filepath.Join(root, "agent/agent.py"), []byte("print('selected agent')\n"), 0600)
