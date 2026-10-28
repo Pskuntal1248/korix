@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/application"
 	"strings"
 )
 
@@ -30,6 +31,7 @@ func IncidentCatalog() []IncidentRecipe {
 	all := append(recipes, graph, IncidentRecipe{ID: "service-process-crash", Version: "1", Title: "Serving application process abruptly stops", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored process-crash archetype, not a named production postmortem or SREGym incident reproduction. Stops one declared primary container; does not reproduce Kubernetes kubelet or node failures.", Requirements: []string{"primary HTTP service of graph or image/build app", "independent baseline, intended failure and data preservation checks", "restart_app scoped repair; no baseline config reset"}})
 	all = append(all, IncidentRecipe{ID: "dependency-process-crash", Version: "1", Title: "Dependency process stops while API remains running", SourceURL: "https://docs.docker.com/reference/cli/docker/container/kill/", Fidelity: "Authored dependency-crash archetype, not a named postmortem or SREGym feature-flag reproduction. Stops one declared nonprimary service; app health can remain up while dependency operations fail.", Requirements: []string{"policy-admitted graph", "explicit nonprimary incident target", "agent.allowedServices authorizes status and restart for target", "independent dependency operation and final data correctness checks"}})
 	all = append(all, IncidentRecipe{ID: "dependency-config-invalid", Version: "1", Title: "Dependent operation fails under invalid service configuration", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/payment_service_unreachable.py", Fidelity: "Inspired dependent-operation configuration mechanism only. Not the Otel paymentUnreachable feature flag, gRPC redirect, flagd ConfigMap, checkout workflow or SREGym reproduction.", Requirements: []string{"policy-admitted graph and explicit nonprimary target", "non-secret environment key explicitly writable on that service", "independent expected failing operation and preserved unrelated behavior", "no key/value derived for agent from hidden incident"}})
+	all = append(all, IncidentRecipe{ID: "dependency-json-config-invalid", Version: "1", Title: "Declared JSON configuration breaks a dependent operation", SourceURL: "https://github.com/SREGym/SREGym/blob/main/sregym/conductor/problems/configmap_drift.py", Fidelity: "Inspired configuration-drift mechanism only: changes a declared flat JSON value. Not Kubernetes ConfigMap key deletion, HotelReservation, dependency initialization behavior or SREGym reproduction.", Requirements: []string{"policy-admitted own-app graph with explicit isolated JSON config volume", "explicit nonprimary service and existing non-secret config key", "agent.allowedServices and serviceConfigKeys authorize the same key", "independent expected failing operation, backing data, unrelated config and restart checks"}})
 	return all
 }
 
@@ -57,6 +59,9 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 	}
 	if i.Version != recipe.Version {
 		return nil, nil, fmt.Errorf("incident.version must explicitly pin %q", recipe.Version)
+	}
+	if i.ID == "dependency-json-config-invalid" {
+		return s.resolveDependencyJSONConfig(recipe)
 	}
 	if i.ID == "dependency-config-invalid" {
 		return s.resolveDependencyConfig(recipe)
@@ -233,5 +238,50 @@ func (s *Scenario) resolveDependencyConfig(recipe *IncidentRecipe) (*Scenario, *
 	clone.Mode = ModeCustomFault
 	clone.Incident = nil
 	clone.Faults = []Fault{{ID: "incident-dependency-config", Type: FaultConfigFailure, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"source": "env", "key": i.Key, "value": i.Value}}}
+	return &clone, recipe, nil
+}
+
+func (s *Scenario) resolveDependencyJSONConfig(recipe *IncidentRecipe) (*Scenario, *IncidentRecipe, error) {
+	i := s.Incident
+	if s.App.Compose == nil || s.App.Config == nil || i.Target == s.App.Compose.Service || i.Target != s.App.Config.Service || application.ValidateEnvironment(map[string]string{i.Key: i.Value}) != nil {
+		return nil, nil, fmt.Errorf("JSON config incident needs declared nonprimary service and non-secret key/value")
+	}
+	original, ok := s.App.Config.Values[i.Key]
+	if !ok || original == i.Value {
+		return nil, nil, fmt.Errorf("JSON config incident must change a declared original key")
+	}
+	if s.Agent == nil {
+		return nil, nil, fmt.Errorf("agent required")
+	}
+	allowed, writable := false, false
+	for _, id := range s.Agent.AllowedServices {
+		allowed = allowed || id == i.Target
+	}
+	for _, key := range s.Agent.ServiceConfigKeys[i.Target] {
+		writable = writable || key == i.Key
+	}
+	if !allowed || !writable {
+		return nil, nil, fmt.Errorf("JSON config incident requires explicit service/key write scope")
+	}
+	for _, need := range []string{"service_status", "set_service_config", "submit"} {
+		found := false
+		for _, tool := range s.Agent.Tools {
+			found = found || tool == need
+		}
+		if !found {
+			return nil, nil, fmt.Errorf("JSON config incident requires %s", need)
+		}
+	}
+	symptom := false
+	for _, check := range s.Checks {
+		symptom = symptom || check.ID == i.ExpectedCheck
+	}
+	if !symptom {
+		return nil, nil, fmt.Errorf("expectedCheck must name hidden dependent operation")
+	}
+	clone := *s
+	clone.Mode = ModeCustomFault
+	clone.Incident = nil
+	clone.Faults = []Fault{{ID: "incident-json-config", Type: FaultConfigFailure, Target: i.Target, Expect: []string{i.ExpectedCheck}, Params: map[string]string{"source": "file", "file": "declared-json", "key": i.Key, "value": i.Value}}}
 	return &clone, recipe, nil
 }
