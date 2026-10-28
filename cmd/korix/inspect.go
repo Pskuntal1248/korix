@@ -61,6 +61,7 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		defer f.Close()
 		return io.ReadAll(io.LimitReader(f, (16<<20)+1))
 	}
+	names = append(names, "runtime-owner.json")
 	found := false
 	for _, name := range names {
 		b, e := read(name)
@@ -75,7 +76,7 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		response[name] = json.RawMessage(b)
 		found = true
 	}
-	for _, name := range []string{"ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "sqlite-recovery.jsonl", "acknowledged-replay.jsonl", "trajectory-private.jsonl"} {
+	for _, name := range []string{"runtime-recovery.jsonl", "ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "sqlite-recovery.jsonl", "acknowledged-replay.jsonl", "trajectory-private.jsonl"} {
 		b, e := read(name)
 		if os.IsNotExist(e) {
 			missing = append(missing, name)
