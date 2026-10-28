@@ -50,8 +50,9 @@ type Backend struct {
 	LogsExec         dockercli.Exec
 	ServiceLogReader func(context.Context, string) (string, bool, error)
 
-	Images     []dockercli.ImageIdentity
-	agentImage string // set by Setup when the scenario's agent has a build
+	Images            []dockercli.ImageIdentity
+	invariantBaseline string
+	agentImage        string // set by Setup when the scenario's agent has a build
 
 	name, addr string
 	port       int
@@ -187,6 +188,11 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "app", Service: b.ServiceID, Requested: image, LocalID: id})
 	b.base.Image = id
 	b.cur.Image = id
+	snapshot, e := dockercli.InvariantSnapshot(ctx, b.Exec, b.name)
+	if e != nil {
+		return e
+	}
+	b.invariantBaseline = snapshot
 	name := b.name
 	b.setEnv(&checks.Env{
 		BaseURL: "http://" + b.addr,
