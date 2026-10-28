@@ -16,6 +16,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,6 +24,12 @@ import (
 )
 
 type Backend struct {
+	recoveryGrant       bool
+	RecoverySink        func(sqliterecovery.Event) error
+	recoveryPlan        *sqliterecovery.Plan
+	recoveryHash        string
+	recoveryLost        bool
+	recoveryUsed        bool
 	diagnosisEnabled    bool
 	diagnosisSubmission *diagnosis.Submission
 	ExpectedAckSHA256   string
@@ -144,6 +151,26 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		dataPlan = &p
 	}
+	b.recoveryPlan = nil
+	b.recoveryHash = ""
+	b.recoveryLost = false
+	b.recoveryUsed = false
+	if s.App.Data != nil && s.App.Data.Recovery != nil {
+		if dataPlan == nil {
+			return errors.New("recovery requires seed")
+		}
+		p, e := sqliterecovery.Prepare(*s.App.Data.Recovery, plan, *dataPlan)
+		if e != nil {
+			return e
+		}
+		if s.App.Config != nil && p.Config.Volume == s.App.Config.Volume {
+			return errors.New("separate archive/config volumes required")
+		}
+		if b.RecoverySink == nil {
+			return errors.New("recovery requires durable evidence sink")
+		}
+		b.recoveryPlan = &p
+	}
 	definitions := map[string]application.Service{}
 	for _, x := range plan.Application.Services {
 		if x.ReadinessType != "tcp" && (!strings.HasPrefix(x.ReadinessPath, "/") || strings.HasPrefix(x.ReadinessPath, "//")) {
@@ -165,6 +192,12 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	for _, f := range s.Faults {
 		if _, ok := definitions[f.Target]; !ok {
 			return errors.New("fault target missing from graph")
+		}
+		if f.Type == scenario.FaultSQLiteTableLoss {
+			if b.recoveryPlan == nil || f.Target != b.recoveryPlan.Config.Service || f.Target == s.App.Compose.Service || len(f.Params) != 0 || len(s.Faults) != 1 {
+				return errors.New("table-loss outside recovery declaration")
+			}
+			continue
 		}
 		if f.Type == scenario.FaultCPUQuota {
 			n, e := scenario.CPUQuota(f)
@@ -288,6 +321,21 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			}
 		}
 	}
+	b.recoveryGrant = false
+	if s.Agent != nil {
+		for _, tool := range s.Agent.Tools {
+			if tool == "restore_sqlite_backup" {
+				allowed := false
+				for _, id := range s.Agent.AllowedServices {
+					allowed = allowed || (b.recoveryPlan != nil && id == b.recoveryPlan.Config.Service)
+				}
+				if !allowed {
+					return errors.New("restore tool outside declared recovery service")
+				}
+				b.recoveryGrant = true
+			}
+		}
+	}
 	// No mutation until whole-graph policy/path checks succeeded.
 	b.Prepared = &plan
 	b.services = map[string]*dockerbackend.Backend{}
@@ -406,6 +454,9 @@ func (b *Backend) WaitHealthy(c context.Context, s *scenario.Scenario) error {
 	return b.primary.WaitHealthy(c, s)
 }
 func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection, error) {
+	if f.Type == scenario.FaultSQLiteTableLoss {
+		return b.injectTableLoss(c, f)
+	}
 	if f.Type == scenario.FaultConfigKeyMissing {
 		v := runner.Injection{FaultID: f.ID}
 		if b.configPlan == nil || f.Target != b.configPlan.Config.Service || len(f.Params) != 1 {
