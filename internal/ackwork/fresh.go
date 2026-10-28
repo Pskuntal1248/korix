@@ -25,9 +25,10 @@ func ValidateFreshRead(c Config) error {
 }
 
 // VerifyFreshRead refreshes only the admitted primary endpoint, never redirects,
-// and compares complete typed rows against the original+accepted one-table oracle.
+// and compares complete typed rows for the one declared write table. Other
+// declared tables remain independently required by the full backing oracle.
 func VerifyFreshRead(c context.Context, p Plan, base string) error {
-	if p.Config.Timing != "after-repair" || len(p.Combined.Fixture.Tables) != 1 {
+	if p.Config.Timing != "after-repair" || len(p.Prepared.Fixture.Tables) != 1 {
 		return errors.New("fresh one-table plan required")
 	}
 	if e := ValidateFreshRead(p.Config); e != nil {
@@ -57,7 +58,16 @@ func VerifyFreshRead(c context.Context, p Plan, base string) error {
 	if e != nil {
 		return errors.New("fresh application JSON invalid")
 	}
-	expectedRaw, _ := json.Marshal(p.Combined.Fixture.Tables[0].Rows)
+	var expectedRows any
+	for _, table := range p.Combined.Fixture.Tables {
+		if table.Name == p.Prepared.Fixture.Tables[0].Name {
+			expectedRows = table.Rows
+		}
+	}
+	if expectedRows == nil {
+		return errors.New("fresh read table missing from combined oracle")
+	}
+	expectedRaw, _ := json.Marshal(expectedRows)
 	expected, e := jsonoracle.Decode(string(expectedRaw))
 	if e != nil {
 		return e
