@@ -116,6 +116,7 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 	b.Policy.TrustedLocalBuild = true
 	falseAck := ""
 	unrelatedLoss := false
+	modeRestoreFailure := false
 	partialTail := false
 	b.Exec = func(c context.Context, a ...string) (string, error) {
 		line := strings.Join(a, " ")
@@ -187,6 +188,9 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 					if a[i+2] == sqliterecovery.Script {
 						args[3] = archive
 					}
+					if modeRestoreFailure && a[i+2] == sqliterecovery.Script && len(args) > 4 && args[4] == "restore" {
+						return "", fmt.Errorf("restore helper outcome unknown")
+					}
 					out, e := exec.CommandContext(c, python, args...).CombinedOutput()
 					if unrelatedLoss && a[i+2] == sqliterecovery.Script && len(args) > 4 && args[4] == "drop" {
 						if _, bad := exec.CommandContext(c, python, "-c", `import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute("DELETE FROM unrelated");c.commit();c.close()`, database).CombinedOutput(); bad != nil {
@@ -204,7 +208,7 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
-	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "missing-original", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "archive-sink-failure", "corrupt-archive", "unrelated-missing-key", "unrelated-loss-before-agent", "restore-only", "replay-sink-failure", "partial-tail-before-replay", "repeat-replay", "tampered-original-receipt", "partial-replay-failure"} {
+	for repeat, mode := range []string{"repair", "repair", "no-repair", "restore-intent-failure", "restore-receipt-failure", "restore-helper-failure", "corrupt-data", "missing-original", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "archive-sink-failure", "corrupt-archive", "unrelated-missing-key", "unrelated-loss-before-agent", "restore-only", "replay-sink-failure", "partial-tail-before-replay", "repeat-replay", "tampered-original-receipt", "partial-replay-failure"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
 			t.Fatal(e)
@@ -225,6 +229,7 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 		os.Remove(archive)
 		stopDB()
 		falseAck = ""
+		modeRestoreFailure = mode == "restore-helper-failure"
 		partialTail = mode == "partial-tail-before-replay"
 		unrelatedLoss = mode == "unrelated-loss-before-agent"
 		if mode == "false-ack" {
@@ -264,6 +269,9 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 			return f.Sync()
 		}
 		b.RecoverySink = func(event sqliterecovery.Event) error {
+			if (mode == "restore-intent-failure" && event.State == "restore_intent") || (mode == "restore-receipt-failure" && (event.State == "restore_verified" || event.State == "restore_snapshot_verified")) {
+				return fmt.Errorf("restore evidence sink unavailable")
+			}
 			if mode == "archive-sink-failure" {
 				return fmt.Errorf("test sink failure")
 			}
@@ -415,11 +423,29 @@ func TestNativeSQLiteReplayGraphWithFakeDocker(t *testing.T) {
 				t.Fatal("replay repeated")
 			}
 		}
+		if strings.HasPrefix(mode, "restore-") && mode != "restore-only" {
+			if _, fileErr := os.Stat(replayFile); !os.IsNotExist(fileErr) {
+				t.Fatal("replay attempted despite failed restore", mode, fileErr)
+			}
+			if b.EvidenceError() == nil || e == nil || res.Scored || res.Passed || res.Reason != "recovery_evidence_unavailable" {
+				t.Fatalf("restore evidence ignored %+v %v", res, e)
+			}
+			if _, retry := b.RestoreSQLiteBackup(context.Background(), "db"); retry == nil {
+				t.Fatal("uncertain restore retried")
+			}
+		}
+		if mode == "repair" {
+			if _, retry := b.RestoreSQLiteBackup(context.Background(), "db"); retry == nil {
+				t.Fatal("successful restore repeated")
+			}
+		}
 		provider.Close()
 		if res.Mode != "incident_library" {
 			t.Fatal("requested mode lost", res.Mode)
 		}
-		if mode == "unrelated-loss-before-agent" {
+		if strings.HasPrefix(mode, "restore-") && mode != "restore-only" {
+			// handled above; no scored result despite submit
+		} else if mode == "unrelated-loss-before-agent" {
 			if e == nil || res.Scored || res.Passed || hits != 0 || res.Reason != "fault_changed_preserved_data" {
 				t.Fatalf("unrelated pre-agent loss excused %+v %v hits%d", res, e, hits)
 			}
