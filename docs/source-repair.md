@@ -137,3 +137,8 @@ Optional [repair stability](repair-stability.md) extends the joined fixed-source
 graph flow beyond one passing restart. Native actual-process tests catch late
 SQLite corruption, other-service runtime drift and dependency readiness loss;
 production API/history retains stable/regressed/cancelled stability evidence.
+
+Source snapshot publication is now staged/fsynced/verified before atomic rename.
+`inspect-run` separately classifies retained source/journal state after an
+interruption; pending deployment never becomes success. No automatic resume or
+source overwrite. See [source crash recovery](source-crash-recovery.md).
