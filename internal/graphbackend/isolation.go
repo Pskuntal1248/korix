@@ -93,6 +93,11 @@ func (b *Backend) VerifyFaultRuntimeInvariants(c context.Context) (runner.Runtim
 			return runner.RuntimeInvariants{}, e
 		}
 	}
+	if ok, e := b.verifyDeclaredEnvironment(c, true); e != nil {
+		return runner.RuntimeInvariants{}, e
+	} else if !ok {
+		return runner.RuntimeInvariants{Checked: true, Passed: false, Violations: []string{"declared_environment_changed"}}, nil
+	}
 	if e := b.verifyConfigProjection(c, true); e != nil {
 		return runner.RuntimeInvariants{}, e
 	}
