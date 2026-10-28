@@ -241,3 +241,10 @@ scripted Python/local HTTP and simulated source build/backend effects.
 One fixed declared build service inside a policy-admitted graph now supports source repair with independent all-service data/runtime constraints and restart. See version2 in [source repair](source-repair.md). This is not general multi-service source import or new Docker/model evidence.
 
 The fixed graph source route now has production authenticated API registration/start/result/export/reopen evidence for passed/failed/cancelled runs, plus selected-input/replacement stale-binding rejection and reopened private source journal. Actual Python/TCP/SQLite processes; Docker/repair choices simulated, API models still disabled.
+
+Opt-in bounded repair stability now repeats all hidden checks and available
+independent service/data/runtime oracles after a passing repair and restart.
+Late regression is separate from initial repair failure; partial uncertain or
+cancelled evidence is unscored. Native actual-process and joined API/history
+negatives include late data/runtime/readiness drift and mid-window cancellation.
+Docker/model decisions remain simulated. See [repair stability](repair-stability.md).
