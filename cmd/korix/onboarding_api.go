@@ -159,7 +159,7 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			}
 			args = append(args, path)
 			code := runCommand(ctx, args, io.Discard, io.Discard, runID, func(r ledger.Record) error {
-				return emit("phase."+map[string]string{"start": "started", "end": "ended"}[r.Event], r)
+				return emit("phase."+map[string]string{"start": "started", "end": "ended", "sample": "sample"}[r.Event], r)
 			})
 			result, e := execution.ResultFile(dir)
 			if e != nil {
