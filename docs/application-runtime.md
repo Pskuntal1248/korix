@@ -169,7 +169,7 @@ The supported `environment` form is a mapping of literal string keys/values.
 No list/host-lookup form, implicit bool/number/null, env-file, interpolation or
 host environment inheritance. At most64 fields,4096bytes per value,32KiB total.
 Reserved Korix fields and credential-looking names are rejected; values with
-control/newline/NUL, dollar interpolation or credential-URL `@` shapes are
+CR/LF/NUL, dollar interpolation or credential-URL `@` shapes are
 refused. These conservative shape checks do NOT detect arbitrary unlabeled,
 encoded or innocently named secrets. Use only approved non-secret test config.
 No secret store is read and no authorization to disclose private data follows.
