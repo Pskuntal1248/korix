@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 )
 
@@ -85,5 +86,41 @@ func TestLatchedGuardBlocksNextMutationBeforeEffect(t *testing.T) {
 	}
 	if g.calls != 1 || g.guards != 1 {
 		t.Fatal("later mutation ran", g)
+	}
+}
+
+func TestActionJournalCorrelatesConcurrentAndRefusedCalls(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolGetEnv, ToolSetEnv}, nil, Limits{})
+	g := &guardedExecutor{}
+	var mu sync.Mutex
+	rows := []Action{}
+	s := &Server{Exec: g, Policy: p, Record: func(a Action) error { mu.Lock(); defer mu.Unlock(); rows = append(rows, a); return nil }}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.Do(context.Background(), Request{Tool: ToolGetEnv}) }()
+	}
+	wg.Wait()
+	s.Do(context.Background(), Request{Tool: "unsupported-private-name"})
+	starts := map[uint64]string{}
+	ends := map[uint64]bool{}
+	for _, row := range rows {
+		if row.Sequence == 0 {
+			t.Fatal(row)
+		}
+		if row.Stage == "started" {
+			if _, ok := starts[row.Sequence]; ok {
+				t.Fatal("duplicate", row)
+			}
+			starts[row.Sequence] = row.Tool
+		} else {
+			if starts[row.Sequence] != row.Tool || ends[row.Sequence] {
+				t.Fatal("uncorrelated", row)
+			}
+			ends[row.Sequence] = true
+		}
+	}
+	if len(starts) != 5 || len(ends) != 5 {
+		t.Fatal(rows)
 	}
 }

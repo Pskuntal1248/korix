@@ -18,6 +18,7 @@ type ExportCoverage struct {
 	OmittedPayloads    int    `json:"omitted_payloads"`
 }
 type HistoryExport struct {
+	Actions     *ActionTimeline  `json:"actions,omitempty"`
 	APIVersion  string           `json:"api_version"`
 	CapturedAt  time.Time        `json:"captured_at"`
 	Run         runstore.Record  `json:"run"`

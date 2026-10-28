@@ -69,7 +69,8 @@ type Server struct {
 	submitted bool
 	closed    bool
 	calls     int
-	traceSeq  uint64
+	actionSeq uint64
+	actionMu  sync.Mutex
 	llmCalls  int
 	once      sync.Once
 	done      chan struct{}
@@ -164,6 +165,7 @@ type TraceEvent struct {
 }
 
 type Action struct {
+	Sequence    uint64 `json:"sequence,omitempty"`
 	Tool        string `json:"tool"`
 	Stage       string `json:"stage"`
 	Status      int    `json:"status,omitempty"`
@@ -171,14 +173,14 @@ type Action struct {
 	At          string `json:"occurred_at"`
 }
 
-func (s *Server) record(tool, stage string, status, n int) error {
+func (s *Server) record(sequence uint64, tool, stage string, status, n int) error {
 	if s.Record == nil {
 		return nil
 	}
 	if !known[tool] {
 		tool = "unknown"
 	}
-	return s.Record(Action{tool, stage, status, n, time.Now().UTC().Format(time.RFC3339Nano)})
+	return s.Record(Action{Sequence: sequence, Tool: tool, Stage: stage, Status: status, OutputBytes: n, At: time.Now().UTC().Format(time.RFC3339Nano)})
 }
 
 // Do runs one already-authenticated call and returns an HTTP-style status
@@ -193,11 +195,16 @@ func (s *Server) Do(ctx context.Context, r Request) (int, Response) {
 }
 
 func (s *Server) do(ctx context.Context, r Request) (status int, response Response) {
-	if e := s.record(r.Tool, "started", 0, 0); e != nil {
+	s.actionMu.Lock()
+	s.actionSeq++
+	sequence := s.actionSeq
+	startErr := s.record(sequence, r.Tool, "started", 0, 0)
+	s.actionMu.Unlock()
+	if startErr != nil {
 		return http.StatusInternalServerError, Response{Error: "run evidence unavailable"}
 	}
 	defer func() {
-		if e := s.record(r.Tool, "ended", status, len(response.Output)); e != nil {
+		if e := s.record(sequence, r.Tool, "ended", status, len(response.Output)); e != nil {
 			status = http.StatusInternalServerError
 			response = Response{Error: "run evidence unavailable"}
 		}
@@ -224,8 +231,7 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	defer cancel()
 	s.audit("call: %s", Audit(r))
 	if s.Trace != nil {
-		s.traceSeq++
-		seq := s.traceSeq
+		seq := sequence
 		if e := s.Trace(TraceEvent{Sequence: seq, Tool: r.Tool, Stage: "started", At: time.Now().UTC().Format(time.RFC3339Nano), Request: &r}); e != nil {
 			return http.StatusInternalServerError, Response{Error: "private trajectory unavailable"}
 		}
