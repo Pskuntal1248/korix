@@ -444,6 +444,10 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	} else if e := phase(ctx, l, plan.PhaseAgent, s.Limits.Agent.Duration, func(c context.Context) error {
 		return a.Run(c)
 	}); e != nil {
+		if guarded, ok := b.(interface{ ActionConstraintError() error }); ok && guarded.ActionConstraintError() != nil {
+			ge := guarded.ActionConstraintError()
+			return fail(failure.ClassOf(ge), reasonOf(ge, "action_constraints_unverified"), ge)
+		}
 		if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
 			return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
 		}
@@ -460,6 +464,10 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return fail(fe.Class, fe.Reason, e)
 		}
 		return fail(failure.Agent, "agent_error", e)
+	}
+	if guarded, ok := b.(interface{ ActionConstraintError() error }); ok && guarded.ActionConstraintError() != nil {
+		ge := guarded.ActionConstraintError()
+		return fail(failure.ClassOf(ge), reasonOf(ge, "action_constraints_unverified"), ge)
 	}
 	if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
 		return fail(failure.Environment, reasonOf(evidence.EvidenceError(), "recovery_evidence_unavailable"), evidence.EvidenceError())
