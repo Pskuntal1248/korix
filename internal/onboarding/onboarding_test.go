@@ -196,3 +196,25 @@ func TestSingleOnboardingRejectsAmbiguousMissingAndGraphOnlyInputs(t *testing.T)
 		t.Fatal("ignored policy")
 	}
 }
+
+func TestOwnAppDiagnosisIsIndependentAndRequiresSubmissionTool(t *testing.T) {
+	s, e := scenario.Load("../../test/multiservice/diagnosis-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := Profile{APIVersion: Version, Name: s.Metadata.Name, Compose: s.App.Compose.File, Primary: s.App.Compose.Service, Incident: *s.Incident, Agent: s.Agent, Checks: s.Checks, Preserve: s.Preserve, Config: s.App.Config, Data: s.App.Data, Restart: s.RestartProbe, Limits: s.Limits, Diagnosis: s.Diagnosis}
+	compiled, e := Compile(p, "../..", "../../test/multiservice/runtime-policy.json")
+	if e != nil || compiled.Scenario.Diagnosis == nil || *compiled.Scenario.Diagnosis != *s.Diagnosis {
+		t.Fatal(compiled, e)
+	}
+	tools := []string{}
+	for _, tool := range p.Agent.Tools {
+		if tool != "submit_diagnosis" {
+			tools = append(tools, tool)
+		}
+	}
+	p.Agent.Tools = tools
+	if _, e = Compile(p, "../..", "../../test/multiservice/runtime-policy.json"); e == nil {
+		t.Fatal("missing diagnostic submission contract accepted")
+	}
+}
