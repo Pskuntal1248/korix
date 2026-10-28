@@ -44,7 +44,7 @@ func exportHistory(row runstore.Record, events []runstore.Event) HistoryExport {
 			if json.Unmarshal(ev.Payload, &p) == nil {
 				delete(p, "reason")
 				for key, allowed := range map[string][]string{
-					"phase":  {"setup", "baseline", "inject", "manifest", "fault-preservation", "agent", "observe", "grade", "teardown", "workload", "during-workload", "acknowledged-work", "fault-acknowledged-work", "fault-work-preservation", "during-repair-acknowledged-work", "during-write-reconciliation", "recovery-snapshot", "restart-probe", "restart-probe-grade"},
+					"phase":  {"fresh-post-repair-work", "fresh-post-repair-grade", "setup", "baseline", "inject", "manifest", "fault-preservation", "agent", "observe", "grade", "teardown", "workload", "during-workload", "acknowledged-work", "fault-acknowledged-work", "fault-work-preservation", "during-repair-acknowledged-work", "during-write-reconciliation", "recovery-snapshot", "restart-probe", "restart-probe-grade"},
 					"status": {"ok", "failed", "started", "ended", ""}, "class": {"environment", "app", "agent", "unknown", ""}, "event": {"start", "end", "sample"},
 				} {
 					if raw, ok := p[key]; ok {
