@@ -31,10 +31,23 @@ import (
 // Production authenticated onboarding/run/result/export/reopen with the production
 // graph/source backends and actual app/TCP/SQLite/Python protocol processes.
 // Docker replies and agent choices are simulated. No model calls or Docker proof.
-func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
+func TestGraphSourceAPIProductionLifecycle(t *testing.T)           { graphSourceAPILifecycle(t, false) }
+func TestNodeSQLiteGraphSourceAPIProductionLifecycle(t *testing.T) { graphSourceAPILifecycle(t, true) }
+func graphSourceAPILifecycle(t *testing.T, nodeDB bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
+	}
+	node := ""
+	if nodeDB {
+		var e error
+		node, e = exec.LookPath("node")
+		if e != nil {
+			t.Fatal("Node with node:sqlite required")
+		}
+		if out, e := exec.Command(node, "-e", `require('node:sqlite')`).CombinedOutput(); e != nil {
+			t.Fatalf("node:sqlite unavailable: %s %v", out, e)
+		}
 	}
 	for _, mode := range []string{"passed", "failed", "cancelled", "unstable", "stability-cancelled"} {
 		t.Run(mode, func(t *testing.T) {
@@ -44,7 +57,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 			}
 			repo := root
 			root = t.TempDir()
-			for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py"} {
+			for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py", "test/multiservice/node-sqlite/server.js", "test/multiservice/node-sqlite/Dockerfile"} {
 				b, e := os.ReadFile(filepath.Join(repo, p))
 				if e != nil {
 					t.Fatal(e)
@@ -52,8 +65,23 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 				os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0700)
 				os.WriteFile(filepath.Join(root, p), b, 0600)
 			}
-			good, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
+			sourcePath := "test/multiservice/tcp-db/app.py"
+			sourceFile := "app.py"
+			if nodeDB {
+				sourcePath = "test/multiservice/node-sqlite/server.js"
+				sourceFile = "server.js"
+				composePath := filepath.Join(root, "test/multiservice/cpu-quota-compose.yaml")
+				b, e := os.ReadFile(composePath)
+				if e != nil {
+					t.Fatal(e)
+				}
+				os.WriteFile(composePath, []byte(strings.Replace(string(b), "context: tcp-db", "context: node-sqlite", 1)), 0600)
+			}
+			good, _ := os.ReadFile(filepath.Join(root, sourcePath))
 			bad := strings.Replace(string(good), `mode = os.environ.get("RECORDS_MODE", "ok")`, `mode = "broken"`, 1)
+			if nodeDB {
+				bad = strings.Replace(string(good), "const mode = process.env.RECORDS_MODE || 'ok';", "const mode = 'broken';", 1)
+			}
 			os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
 			raw, e := os.ReadFile(filepath.Join(root, "test/multiservice/cpu-quota-scenario.yaml"))
 			if e != nil {
@@ -68,8 +96,8 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 			s.Agent.LLM = nil
 			s.Agent.Tools = []string{"http_get", "service_status", "read_source", "write_source", "rebuild_app", "submit"}
 			s.RestartProbe = []string{"db"}
-			cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}
-			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "stability": &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}, "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+			cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", sourceFile}, Editable: []string{sourceFile}}
+			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "stability": &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}, "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: sourceFile, Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -98,7 +126,11 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 				if !filepath.IsAbs(path) {
 					path = filepath.Join(root, path)
 				}
-				cmd := exec.Command(python, path)
+				appRuntime := python
+				if nodeDB && strings.HasSuffix(path, ".js") {
+					appRuntime = node
+				}
+				cmd := exec.Command(appRuntime, path)
 				cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1"}, env...)...)
 				if e := cmd.Start(); e != nil {
 					t.Fatal(e)
@@ -143,7 +175,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 							}
 						}
 						if strings.HasSuffix(a[len(a)-1], "source-candidate") {
-							candidateScript = filepath.Join(a[len(a)-1], "app.py")
+							candidateScript = filepath.Join(a[len(a)-1], sourceFile)
 						}
 					case "network":
 						if a[1] == "inspect" {
@@ -212,7 +244,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 					case "restart", "start":
 						if strings.HasSuffix(a[len(a)-1], "-db") {
 							stopDB()
-							script := "test/multiservice/tcp-db/app.py"
+							script := sourcePath
 							if candidateScript != "" {
 								script = candidateScript
 							}
@@ -233,7 +265,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 								image = id
 							}
 							sourceImage = image
-							script := "test/multiservice/tcp-db/app.py"
+							script := sourcePath
 							if candidateScript != "" {
 								script = candidateScript
 							}
@@ -341,7 +373,7 @@ func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
 				if mode == "failed" {
 					content = bad
 				}
-				qs := []gateway.Request{{Tool: "read_source", Args: map[string]string{"path": "app.py"}}, {Tool: "write_source", Args: map[string]string{"path": "app.py", "content": content}}, {Tool: "rebuild_app"}, {Tool: "submit"}}
+				qs := []gateway.Request{{Tool: "read_source", Args: map[string]string{"path": sourceFile}}, {Tool: "write_source", Args: map[string]string{"path": sourceFile, "content": content}}, {Tool: "rebuild_app"}, {Tool: "submit"}}
 				encoded, _ := json.Marshal(qs)
 				cmd := exec.CommandContext(c, python, "-c", `import json,sys
 for q in json.loads(sys.argv[1]):
@@ -479,7 +511,7 @@ for q in json.loads(sys.argv[1]):
 			if mode == "passed" && (result.Stability == nil || !result.Stability.Verified || !result.Stability.Passed || result.Stability.Samples != 2 || !result.Passed || !result.Scored || !result.FaultManifested || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed || result.Restart == nil || !result.Restart.Passed) {
 				t.Fatal(string(exp.Run.Result))
 			}
-			original, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
+			original, _ := os.ReadFile(filepath.Join(root, sourcePath))
 			if string(original) != string(good) {
 				t.Fatal("original mutated")
 			}
