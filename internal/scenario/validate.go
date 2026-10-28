@@ -528,8 +528,8 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 			if s.App.Data == nil || s.App.Data.Postgres == nil || s.App.Compose == nil || f.Target != s.App.Data.Postgres.Service || len(s.Faults) != 1 || len(f.Params) != 1 || !idRe.MatchString(f.Params["table"]) {
 				add(p, "one declared PostgreSQL table lock required")
 			}
-			if s.App.Data != nil && (s.App.Data.Acknowledged != nil || s.App.Data.Fresh != nil) {
-				add(p, "initial lock adapter refuses acknowledged-write combinations")
+			if s.App.Data != nil && (s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing != "" || s.App.Data.Fresh != nil && s.App.Data.Acknowledged == nil) {
+				add(p, "lock writes require original accepted work before the fault; no fault-time writes")
 			}
 			if s.Limits.Agent.Duration <= 0 || s.Limits.Grade.Duration <= 0 || s.Limits.Agent.Duration > 90*time.Second || s.Limits.Grade.Duration > 30*time.Second {
 				add(p, "lock adapter requires agent at most90s and grade at most30s")
