@@ -16,14 +16,20 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 )
 
 type Backend struct {
+	sourcePlan            *sourcerepair.Plan
+	sourceDir             string
+	sourceSink            func(sourcerepair.Event) error
+	sourceFaultSHA        string
 	ResourceReader        dockercli.Exec // fixed resource reads; bounded OS capture in production
 	actionConstraintError error
 	primaryEnvWritable    bool
@@ -146,6 +152,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return errors.New("generic data commands unsupported; data adapter must be explicit")
 	}
+	if (s.App.Source != nil || b.sourcePlan != nil) && (s.App.Source == nil || b.sourcePlan == nil || !reflect.DeepEqual(*s.App.Source, b.sourcePlan.Config)) {
+		return errors.New("graph source evidence unconfigured")
+	}
 	b.actionConstraintError = nil
 	b.primaryEnvWritable = false
 	if s.Agent != nil {
@@ -225,6 +234,12 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if f.Type == scenario.FaultSQLiteTableLoss {
 			if b.recoveryPlan == nil || f.Target != b.recoveryPlan.Config.Service || f.Target == s.App.Compose.Service || len(f.Params) != 0 || len(s.Faults) != 1 {
 				return errors.New("table-loss outside recovery declaration")
+			}
+			continue
+		}
+		if f.Type == scenario.FaultSourceOverlay {
+			if b.sourcePlan == nil || f.Target != b.sourcePlan.Config.Service || !b.sourcePlan.Allows(f.Params["file"]) || len(s.Faults) != 1 {
+				return errors.New("source fault outside fixed service contract")
 			}
 			continue
 		}
@@ -469,6 +484,13 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			local.App.Image = ""
 			local.App.Port = 0
 			local.App.Build = &scenario.Build{Context: d.Build.Context, Dockerfile: d.Build.Dockerfile, Port: d.Port}
+		}
+		if b.sourcePlan != nil && id == b.sourcePlan.Config.Service {
+			local.App.Source = &b.sourcePlan.Config
+			if e := be.ConfigureSource(*b.sourcePlan, b.sourceDir, b.sourceSink); e != nil {
+				return e
+			}
+			be.PinSourceFault(b.sourceFaultSHA)
 		}
 		if id != primary {
 			local.Agent = nil
