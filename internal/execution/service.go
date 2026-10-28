@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 var ErrBusy = errors.New("runtime occupied by another active run")
@@ -25,12 +26,13 @@ var ErrNotActive = errors.New("run is not active")
 type Emit func(string, any) error
 type Execute func(context.Context, string, string, Emit) (json.RawMessage, error)
 type Service struct {
-	Store  *runstore.Store
-	mu     sync.Mutex
-	active string
-	cancel context.CancelFunc
-	done   chan struct{}
-	keys   map[string]string
+	InspectRuntime func(context.Context, string, string) (RuntimeInventory, error)
+	Store          *runstore.Store
+	mu             sync.Mutex
+	active         string
+	cancel         context.CancelFunc
+	done           chan struct{}
+	keys           map[string]string
 }
 
 func New(s *runstore.Store) (*Service, error) {
@@ -72,7 +74,21 @@ func (s *Service) Start(experiment, key string, fn Execute) (runstore.Record, er
 		return runstore.Record{}, readErr
 	}
 	for _, r := range rows {
-		if r.State == "interrupted" || r.State == "accepted" || r.State == "running" || r.State == "cancelling" {
+		if r.State == "interrupted" {
+			if r.RuntimeReconciliation == nil || s.InspectRuntime == nil {
+				return runstore.Record{}, ErrBusy
+			}
+			dir, e := s.Store.Directory(r.ID)
+			if e != nil {
+				return runstore.Record{}, ErrBusy
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			v, e := s.InspectRuntime(ctx, r.ID, dir)
+			cancel()
+			if e != nil || v.Containers != 0 || v.Networks != 0 {
+				return runstore.Record{}, ErrBusy
+			}
+		} else if r.State == "accepted" || r.State == "running" || r.State == "cancelling" {
 			return runstore.Record{}, ErrBusy
 		}
 	}
