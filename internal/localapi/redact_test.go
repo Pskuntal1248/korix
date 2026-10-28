@@ -124,3 +124,10 @@ func TestFaultOnlyScopePublicProjection(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestFreshWorkProjectionWithholdsPrivateValues(t *testing.T) {
+	out := safeResult(json.RawMessage(`{"fresh_work":{"planned":2,"acknowledged":2,"verified":true,"passed":true,"fixture_sha256":"SECRET","events":[{"state":"intent","request_sha256":"PRIVATE"}]}}`))
+	if strings.Contains(string(out), "SECRET") || strings.Contains(string(out), "PRIVATE") || !strings.Contains(string(out), `"fresh_work"`) {
+		t.Fatal(string(out))
+	}
+}
