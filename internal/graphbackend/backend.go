@@ -11,6 +11,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
@@ -22,6 +23,8 @@ import (
 )
 
 type Backend struct {
+	diagnosisEnabled    bool
+	diagnosisSubmission *diagnosis.Submission
 	ExpectedAckSHA256   string
 	ackStarted          bool
 	ackPlan             *ackwork.Plan
@@ -120,6 +123,8 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return errors.New("generic data commands unsupported; data adapter must be explicit")
 	}
+	b.diagnosisEnabled = s.Diagnosis != nil
+	b.diagnosisSubmission = nil
 	plan, e := Prepare(b.ProjectDir, s.App.Compose.File, b.Policy)
 	if e != nil {
 		return e
@@ -193,6 +198,11 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			if _, ok := definitions[c.Target]; !ok {
 				return fmt.Errorf("hidden check target %s missing from graph", c.Target)
 			}
+		}
+	}
+	if s.Diagnosis != nil {
+		if _, ok := definitions[s.Diagnosis.Component]; !ok {
+			return errors.New("diagnosis expected component outside graph")
 		}
 	}
 	primary := s.App.Compose.Service
@@ -522,4 +532,28 @@ func (b *Backend) RuntimeImages() []dockercli.ImageIdentity {
 		out = append(out, b.services[id].RuntimeImages()...)
 	}
 	return out
+}
+
+func (b *Backend) SubmitDiagnosis(c context.Context, component, cause string) error {
+	if c.Err() != nil {
+		return c.Err()
+	}
+	if !b.diagnosisEnabled || b.services[component] == nil {
+		return errors.New("diagnosis outside declared graph")
+	}
+	if e := diagnosis.Valid(component, cause); e != nil {
+		return e
+	}
+	if b.diagnosisSubmission != nil {
+		return errors.New("diagnosis already submitted")
+	}
+	b.diagnosisSubmission = &diagnosis.Submission{Component: component, Cause: cause}
+	return nil
+}
+func (b *Backend) DiagnosisSubmission() *diagnosis.Submission {
+	if b.diagnosisSubmission == nil {
+		return nil
+	}
+	copy := *b.diagnosisSubmission
+	return &copy
 }
