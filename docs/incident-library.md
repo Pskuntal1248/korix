@@ -193,5 +193,8 @@ It compiles here but has NOT succeeded on real Docker here. The old synthetic
 user-run evidence remains the only runtime success record; no parity claim.
 
 
-Network isolation is currently an explicit custom-fault mechanism, not a new
-postmortem-derived recipe. See [declared network isolation](network-isolation.md).
+Dependency run-network detachment and explicit bounded CPU reduction are also
+selectable through pinned inspired incident recipes. See [resource incident
+bindings and fidelity limits](resource-incidents.md). These reuse the existing
+custom-fault engines; they are not Kubernetes NetworkPolicy or calibrated
+SREGym CPU-throttling reproductions.
