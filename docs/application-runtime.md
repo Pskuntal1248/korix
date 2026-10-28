@@ -38,7 +38,7 @@ fields fail rather than having their effects discarded. Accepted service fields:
 - exactly one `image` OR `build: {context, dockerfile}`
 - `depends_on: [service-id]` (acyclic)
 - one HTTP port in `expose: [port]`
-- `x-korix-readiness: /path` (every service needs explicit HTTP readiness)
+- `x-korix-readiness: /path`, or `x-korix-readiness-tcp: true` for nonprimary dependencies (one exposed port, not both)
 - optional literal-string `environment: {DB_HOST: "db", MODE: "test"}` for approved non-secret startup config
 - optional `x-korix-resources: {memory_mib, cpu, pids, tmpfs_mib}`
 - optional `volumes: [name:/container/path]` (or `:ro`), declared as empty
@@ -189,3 +189,32 @@ compiled copy isolation, value-bound fingerprints without value output, actual
 backend startup arguments, fault/repair/reset preservation and graph service
 propagation. They use fake Docker/local HTTP, not new real-Docker proof or
 full existing-Compose/app import support.
+
+
+## Native-port dependency readiness
+
+Nonprimary services may declare `x-korix-readiness-tcp: true` with one `expose`
+port and no HTTP readiness path. The primary API remains HTTP. This removes
+mandatory HTTP health wrappers from native-port dependencies. It does not add
+Redis/Postgres/MySQL authentication, queries, transactions, migrations or data
+adapters. Use actual primary operation/data checks, not a TCP connect, to grade
+functional repair. HTTP hidden checks cannot target a TCP-only dependency, and
+service_http_get explicitly refuses it instead of sending HTTP to another protocol.
+
+The fixed controller probe runs inside this run's selected observer relay and
+connects only to the compiled service DNS/port on the internal app network. A
+connect to the relay listener itself would falsely pass when upstream is dead;
+it is deliberately NOT the graph readiness test. No caller host, port, command,
+script or credentials can be supplied. A completed connect-refusal/timeout is
+readiness failure; unknown Docker/observer execution is infrastructure failure.
+Probe output has no data and is not sent to the tested agent. Process restart
+still waits for readiness; config injection preserves its distinct settling policy.
+
+Source guide: SREGym DeathStarBench application.py supplies tcpSocket readiness
+probes on service container ports. Korix uses this smaller Docker mechanism,
+not its Kubernetes/Mongo/replica or workload implementation. Local tests join
+an actual TCP-returned value with a dependent HTTP API, confirmed process-crash
+and scoped restart through the shared runner; unrelated API health is preserved.
+Parser, selected observer exec, actual TCP listener/closed-port, cancellation,
+unknown observer and HTTP-only primary refusal are covered. Fake Docker remains
+in that joined test. No new real-Docker native-protocol evidence is claimed.
