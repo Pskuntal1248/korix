@@ -17,10 +17,10 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
 KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
 ```
 
-The local route runs formatting/vet/race/build, six actual Python graph unit tests,
+The local route runs formatting/vet/race/build, seven actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, joined dependency-config and actual native-port API/SQLite/native-agent success and negative cases, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
-Docker route additionally builds synthetic fixtures and runs seven native CLI
+Docker route additionally builds synthetic fixtures and runs eight native CLI
 gates, including fresh two-repeat graph/seed/process/dependency deployments.
 No `.env` or external model key is read. Docker may download public images and
 Python packages. It touches only generated labeled test resources, although
@@ -34,7 +34,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup; controller phase-boundary cancellation/deadline enforcement | New data/dependency/history/topology paths lack real Docker success here; crash/host death recovery incomplete |
 | Apps | Explicit image/Dockerfile and controlled graph subset with bounded explicit non-secret initial env, HTTP primary/TCP dependency readiness, resource policies | General own-app import; wider protocol/business/data adapters and app catalog; Kubernetes runtime |
 | Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original record oracle | PostgreSQL/MySQL, backups/journal/replica checks, acknowledged transaction workloads; direct SQLite oracle exact/default or explicit preserved-original identities, not acknowledged new work; WAL limitations |
-| Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes and source-guided dependent-operation config recipe | Broad source-grounded catalog; network/resource/storage/source failures; app-specific faults |
+| Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes, dependent-operation config and declared dependency network isolation | Broad source-grounded catalog; directional network policies/resource/storage/source failures; app-specific faults |
 | Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and explicitly service/key-scoped config repair | Source/file config edits/rebuild, metrics/traces, wider config/adapters, reversible action journal |
 | Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Independent diagnosis scoring, complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
 | Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, host-death crash recovery; filtering not universal secret stripping |
@@ -62,7 +62,7 @@ do not describe all mode1 paths as runtime-verified. No paid model/infra was
 used for these changes. No laptop check is requested during the college/status
 checkpoint. Continue work after status; completion is a separate evidence bar.
 
-Focused contracts: [service tools](service-tools.md),
+Focused contracts: [service tools](service-tools.md), [network isolation](network-isolation.md),
 [direct data oracle](direct-data-oracle.md),
 [runtime invariants](runtime-invariants.md),
 [runtime identities](runtime-identities.md),
