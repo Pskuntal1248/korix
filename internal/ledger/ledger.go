@@ -14,15 +14,18 @@ import (
 
 // Record is one line of the ledger.
 type Record struct {
-	Run    string  `json:"run"`
-	Phase  string  `json:"phase"`
-	Event  string  `json:"event"` // "start" or "end"
-	Wall   string  `json:"wall"`
-	MonoMS int64   `json:"mono_ms"`
-	Status string  `json:"status,omitempty"`
-	Class  string  `json:"class,omitempty"`
-	Reason string  `json:"reason,omitempty"`
-	Secs   float64 `json:"seconds,omitempty"`
+	Sample   int     `json:"sample,omitempty"`
+	Requests int     `json:"requests,omitempty"`
+	Failed   int     `json:"failed,omitempty"`
+	Run      string  `json:"run"`
+	Phase    string  `json:"phase"`
+	Event    string  `json:"event"` // "start" or "end"
+	Wall     string  `json:"wall"`
+	MonoMS   int64   `json:"mono_ms"`
+	Status   string  `json:"status,omitempty"`
+	Class    string  `json:"class,omitempty"`
+	Reason   string  `json:"reason,omitempty"`
+	Secs     float64 `json:"seconds,omitempty"`
 }
 
 // Ledger writes records to a file, fsyncing each one.
@@ -154,4 +157,16 @@ func splitLines(b []byte) [][]byte {
 		out = append(out, b[start:])
 	}
 	return out
+}
+
+// Sample durably records value-free workload observation, never a grade.
+func (l *Ledger) Sample(sequence, requests, failed int, infra bool) error {
+	status := "ok"
+	if failed > 0 {
+		status = "observed_failure"
+	}
+	if infra {
+		status = "observer_error"
+	}
+	return l.write(Record{Run: l.run, Phase: "during-workload-sample", Event: "sample", Wall: l.now().UTC().Format(time.RFC3339Nano), MonoMS: time.Since(l.start).Milliseconds(), Sample: sequence, Requests: requests, Failed: failed, Status: status})
 }
