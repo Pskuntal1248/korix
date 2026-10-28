@@ -60,6 +60,7 @@ func TestNativeJSONIncidentGraphWithFakeDocker(t *testing.T) {
 	if e != nil {
 		t.Fatalf("onboarding CLI: %v", e)
 	}
+	raw = generated
 	s, e = scenario.Parse(strings.NewReader(string(generated)))
 	if e != nil {
 		t.Fatal(e)
