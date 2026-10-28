@@ -104,3 +104,14 @@ func TestSourceRepairProjectionWithholdsSourceAndImage(t *testing.T) {
 		t.Fatal("unbounded summary", string(b))
 	}
 }
+
+func TestSafeStabilitySummaryDoesNotDiscloseRows(t *testing.T) {
+	raw := json.RawMessage(`{"stability":{"planned":3,"samples":2,"verified":true,"passed":false,"rows":[{"secret":"PRIVATE"}],"elapsed":"SECRET"}}`)
+	b := safeResult(raw)
+	if !strings.Contains(string(b), `"stability"`) || strings.Contains(string(b), "PRIVATE") || strings.Contains(string(b), "SECRET") || strings.Contains(string(b), "rows") {
+		t.Fatal(string(b))
+	}
+	if strings.Contains(string(safeResult(json.RawMessage(`{"stability":{"planned":100,"samples":2}}`))), "stability") {
+		t.Fatal("invalid stability counts exported")
+	}
+}
