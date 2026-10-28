@@ -39,12 +39,13 @@ fields fail rather than having their effects discarded. Accepted service fields:
 - `depends_on: [service-id]` (acyclic)
 - one HTTP port in `expose: [port]`
 - `x-korix-readiness: /path`, or `x-korix-readiness-tcp: true` for nonprimary dependencies (one exposed port, not both)
+- optional explicit nonempty string argv `command: [python, app.py]`
 - optional literal-string `environment: {DB_HOST: "db", MODE: "test"}` for approved non-secret startup config
 - optional `x-korix-resources: {memory_mib, cpu, pids, tmpfs_mib}`
 - optional `volumes: [name:/container/path]` (or `:ro`), declared as empty
   entries under top-level `volumes`.
 
-Unsupported: regular Compose healthchecks/command/env_file/secrets,
+Unsupported: regular Compose healthchecks/string-command/entrypoint/env_file/secrets,
 includes/interpolation/extensions other than the two above, profiles, anchors,
 host network/privileges/devices/socket/bind mounts, external volumes/networks,
 replicas, arbitrary DB readiness protocols and every unlisted Compose field.
@@ -251,3 +252,26 @@ The optional Docker gate includes TestLiveNativePortSQLiteRecoveryCLI, requiring
 two fresh deployments, native tool cycles, pre-agent and final direct data
 verdicts, topology evidence, image identities and cleanup. It has compiled here
 but remains unexecuted here. No generic own-app auto-import claim follows.
+
+
+## Explicit startup argv
+
+Owned images/builds may need startup arguments rather than their default CMD.
+The supported command form is a nonempty list of literal strings (1..32 args,
+4096bytes each,16KiB total), not a shell string. Empty/null/mixed-type lists,
+interpolation and control characters fail before runtime effects. The controller
+never splits/expands args and does not inherit the host environment. An argv
+that explicitly names an interpreter still executes app code, so this does NOT
+make an imported application safe or change the operator build/code trust rule.
+Never put secrets in argv; compiled plans retain it as ordinary configuration.
+
+Compilation copies/fingerprints argv. Service startup, config-fault recreation,
+repair and controller reset retain it with the pinned selected image/current
+config/volumes. Restart uses the existing container config. Agent commands are
+unchanged. The composite tenant app fixture now declares [python,app.py]; local
+joined lifecycle asserts the selected startup args during both baseline and
+config-repair recreation, and actual fixture processes execute that program.
+Parser/copy/fingerprint and backend current/reset tests cover negative forms and
+argument preservation. Docker remains simulated here, not new runtime proof.
+This does not add entrypoint override, profiles, shell expansion, generic
+existing-Compose support or source/file editing and rebuild repair.
