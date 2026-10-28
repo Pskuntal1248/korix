@@ -171,7 +171,7 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			}
 			defer stop()
 
-			marker := filepath.Join(project, "boot-marker")
+			marker := filepath.Join(t.TempDir(), "boot-marker")
 			launch := func(image string) (string, error) {
 				ln, e := net.Listen("tcp", "127.0.0.1:0")
 				if e != nil {
