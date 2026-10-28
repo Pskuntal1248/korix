@@ -117,8 +117,11 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		ids = map[string]bool{}
 		for _, svc := range g.Application.Services {
 			ids[svc.ID] = true
-			if svc.Port < 1 || !strings.HasPrefix(svc.ReadinessPath, "/") || strings.HasPrefix(svc.ReadinessPath, "//") {
-				return p, errors.New("graph services require explicit HTTP readiness/port")
+			if svc.Port < 1 || (svc.ReadinessType != "tcp" && (!strings.HasPrefix(svc.ReadinessPath, "/") || strings.HasPrefix(svc.ReadinessPath, "//"))) {
+				return p, errors.New("graph services require explicit HTTP/TCP readiness and port")
+			}
+			if svc.ID == s.App.Compose.Service && svc.ReadinessType == "tcp" {
+				return p, errors.New("primary API requires HTTP readiness")
 			}
 			if svc.ID == s.App.Compose.Service && svc.Port != s.App.Compose.Port {
 				return p, errors.New("graph primary port mismatch")
@@ -144,6 +147,13 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 	for _, c := range s.Checks {
+		if p.Graph != nil && c.Target != "" && c.Type == scenario.CheckHTTP {
+			for _, svc := range p.Graph.Application.Services {
+				if svc.ID == c.Target && svc.ReadinessType == "tcp" {
+					return p, errors.New("HTTP check cannot target TCP-only dependency; define app operation checks")
+				}
+			}
+		}
 		if c.Target != "" && !ids[c.Target] {
 			return p, errors.New("hidden check target missing from admitted app")
 		}
