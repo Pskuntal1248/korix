@@ -167,5 +167,5 @@ and digest. Korix now observes actual app/service/observer local Docker IDs,
 uses the app ID for same-run config/reset recreations and the selected built
 agent ID for startup. Private `runtime-images.json` preserves these facts.
 See [runtime identities](runtime-identities.md). Registry/source/dependency
-pinning, deterministic builds, seed helper identity and cross-run reproduction
+pinning, deterministic builds, cross-run helper pinning and cross-run reproduction
 remain incomplete; this is not a stronger declaration-fingerprint claim.
