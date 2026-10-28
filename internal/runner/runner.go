@@ -57,6 +57,9 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
+	// FaultWorkCheckpoint is independent evidence collected after fault-time
+	// accepted writes and before agent handoff. It is not a repair verdict.
+	FaultWorkCheckpoint    *FaultWorkCheckpoint   `json:"fault_work_checkpoint,omitempty"`
 	RepairPassed           *bool                  `json:"repair_passed,omitempty"`
 	Diagnosis              *diagnosis.Verdict     `json:"diagnosis,omitempty"`
 	AcknowledgedWork       *ackwork.Report        `json:"acknowledged_work,omitempty"`
@@ -89,6 +92,16 @@ type Result struct {
 	// of) the original Class and Reason. A cleanup failure makes the run
 	// unscored and not passed, but cannot erase an earlier failure.
 	CleanupError string `json:"cleanup_error,omitempty"`
+}
+
+type FaultWorkCheckpoint struct {
+	Verified       bool                   `json:"verified"`
+	Passed         bool                   `json:"passed"`
+	SymptomPresent bool                   `json:"symptom_present"`
+	Verdict        *checks.Verdict        `json:"verdict,omitempty"`
+	Preservation   *checks.Verdict        `json:"preservation,omitempty"`
+	Data           *dataseed.Verification `json:"data,omitempty"`
+	Runtime        *RuntimeInvariants     `json:"runtime,omitempty"`
 }
 
 // manifestPoll is the gap between checks while waiting for a fault to show.
@@ -373,18 +386,23 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		if e := createAcknowledged("fault-acknowledged-work"); e != nil {
 			return fail(failure.Environment, "fault_acknowledged_work_unverified", e)
 		}
+		checkpoint := &FaultWorkCheckpoint{}
+		res.FaultWorkCheckpoint = checkpoint
 		if e := phase(ctx, l, "fault-work-preservation", s.Limits.Grade.Duration, func(c context.Context) error {
 			v := checks.EvaluateOnce(c, b.CheckEnv(), s.Checks)
+			checkpoint.Verdict = &v
 			if e := infraErr(v); e != nil {
 				return e
 			}
 			if c.Err() != nil {
 				return c.Err()
 			}
-			if !symptomShown(v, expected) {
+			checkpoint.SymptomPresent = symptomShown(v, expected)
+			if !checkpoint.SymptomPresent {
 				return errors.New("fault-time work removed expected symptom")
 			}
 			pv := preservationVerdict(s, v)
+			checkpoint.Preservation = &pv
 			if e := infraErr(pv); e != nil {
 				return e
 			}
@@ -392,6 +410,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 				return errors.New("fault-time work broke preserved behavior")
 			}
 			data, e := verifyFaultSeededData(c, b)
+			checkpoint.Data = data
 			if e != nil {
 				return e
 			}
@@ -399,12 +418,15 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 				return errors.New("fault-time work changed preserved data")
 			}
 			inv, e := verifyFaultRuntimeInvariants(c, b)
+			checkpoint.Runtime = inv
 			if e != nil {
 				return e
 			}
 			if inv != nil && !inv.Passed {
 				return errors.New("fault-time work changed runtime contract")
 			}
+			checkpoint.Verified = true
+			checkpoint.Passed = true
 			return nil
 		}); e != nil {
 			return fail(failure.Environment, "fault_work_constraints_unverified", e)
