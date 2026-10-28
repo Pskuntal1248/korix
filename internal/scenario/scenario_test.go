@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"os"
 	"path/filepath"
 	"strings"
@@ -318,6 +319,41 @@ func TestJSONOracleSchemaConstraints(t *testing.T) {
 		s := &Scenario{APIVersion: APIVersion, Kind: Kind, Mode: ModeResilience, Metadata: Metadata{Name: "json-oracle"}, App: App{Image: "test", Port: 80, Health: Health{Path: "/"}}, Faults: []Fault{{ID: "kill", Type: FaultProcessKill, Target: "app"}}, Checks: []Check{check}, Limits: Limits{Setup: Duration{time.Second}, Grade: Duration{time.Second}}}
 		if e := s.Validate(); e == nil {
 			t.Fatal(check)
+		}
+	}
+}
+
+func TestPostgresLockWorkTimingContract(t *testing.T) {
+	for _, timing := range []string{"", "after-fault", "during-repair", "after-repair"} {
+		s, e := Load("../../test/multiservice/postgres-scenario.yaml")
+		if e != nil {
+			t.Fatal(e)
+		}
+		s.Faults = []Fault{{ID: "lock", Type: FaultPostgresLock, Target: "db", Params: map[string]string{"table": "records"}, Expect: []string{"up"}}}
+		s.Stability = &Stability{Samples: 5, Interval: Duration{Duration: 2 * time.Second}}
+		s.Limits.Agent.Duration = 90 * time.Second
+		s.Limits.Grade.Duration = 30 * time.Second
+		s.App.Data.Acknowledged = &ackwork.Config{Fixture: "old.json", Path: "/write", Timing: timing}
+		if timing == "after-repair" {
+			s.App.Data.Acknowledged.ReadPath = "/records"
+		}
+		e = s.Validate()
+		if timing == "" && e != nil {
+			t.Fatal("pre-fault accepted rows rejected", e)
+		}
+		if timing == "" {
+			s.App.Data.Fresh = &ackwork.Config{Fixture: "fresh.json", Path: "/write", Timing: "after-repair", ReadPath: "/records"}
+			if e := s.Validate(); e != nil {
+				t.Fatal("joined lock writes rejected", e)
+			}
+			s.App.Data.Acknowledged = nil
+			if e := s.Validate(); e == nil || !strings.Contains(e.Error(), "no fault-time writes") {
+				t.Fatal("fresh without original ACK accepted", e)
+			}
+		}
+
+		if timing != "" && (e == nil || !strings.Contains(e.Error(), "no fault-time writes")) {
+			t.Fatal("unsupported lock timing", timing, e)
 		}
 	}
 }
