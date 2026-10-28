@@ -246,3 +246,17 @@ func TestOversizedBodyNeverPassesTruncatedPrefix(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestHTTPMaxElapsedIsIndependentOfStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(30 * time.Millisecond); w.WriteHeader(200) }))
+	defer srv.Close()
+	c := scenario.Check{ID: "latency", Type: scenario.CheckHTTP, Path: "/", MaxElapsed: scenario.Duration{Duration: 10 * time.Millisecond}}
+	v := Once(context.Background(), &Env{BaseURL: srv.URL}, c)
+	if v.Passed || v.Reason != "elapsed_exceeded" {
+		t.Fatal(v)
+	}
+	c.MaxElapsed.Duration = 100 * time.Millisecond
+	if v = Once(context.Background(), &Env{BaseURL: srv.URL}, c); !v.Passed {
+		t.Fatal(v)
+	}
+}
