@@ -18,9 +18,71 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	out := map[string]json.RawMessage{}
-	for _, k := range []string{"mode", "passed", "scored", "class", "reason", "fault_manifested"} {
+	for _, k := range []string{"mode", "passed", "scored", "class", "reason", "fault_manifested", "repair_passed"} {
 		if b := source[k]; len(b) > 0 {
 			out[k] = b
+		}
+	}
+	// Expose only independent verdict booleans/counts, never hidden labels,
+	// requested records, fixture digests, tool arguments or raw runtime scope.
+	if b := source["diagnosis"]; len(b) > 0 {
+		var v struct {
+			Verified  bool   `json:"verified"`
+			Submitted bool   `json:"submitted"`
+			Passed    bool   `json:"passed"`
+			Reason    string `json:"reason"`
+		}
+		if json.Unmarshal(b, &v) == nil {
+			switch v.Reason {
+			case "matched", "diagnosis_missing", "diagnosis_incorrect":
+			default:
+				v.Reason = "withheld"
+			}
+			out["diagnosis"], _ = json.Marshal(v)
+		}
+	}
+	if b := source["acknowledged_work"]; len(b) > 0 {
+		var v struct {
+			Planned      int  `json:"planned"`
+			Acknowledged int  `json:"acknowledged"`
+			Verified     bool `json:"verified"`
+			Passed       bool `json:"passed"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.Planned >= 0 && v.Planned <= 10 && v.Acknowledged >= 0 && v.Acknowledged <= v.Planned {
+			out["acknowledged_work"], _ = json.Marshal(v)
+		}
+	}
+	for _, key := range []string{"data_verification", "fault_data_verification"} {
+		if b := source[key]; len(b) > 0 {
+			var v struct {
+				Verified      bool `json:"verified"`
+				Passed        bool `json:"passed"`
+				TablesChecked int  `json:"tables_checked"`
+			}
+			if json.Unmarshal(b, &v) == nil && v.TablesChecked >= 0 && v.TablesChecked <= 8 {
+				out[key], _ = json.Marshal(v)
+			}
+		}
+	}
+	for _, key := range []string{"runtime_invariants", "fault_runtime_invariants"} {
+		if b := source[key]; len(b) > 0 {
+			var v struct {
+				Checked bool `json:"checked"`
+				Passed  bool `json:"passed"`
+			}
+			if json.Unmarshal(b, &v) == nil {
+				out[key], _ = json.Marshal(v)
+			}
+		}
+	}
+	if b := source["restart_probe"]; len(b) > 0 {
+		var v struct {
+			Verified  bool              `json:"verified"`
+			Passed    bool              `json:"passed"`
+			Restarted []json.RawMessage `json:"restarted"`
+		}
+		if json.Unmarshal(b, &v) == nil && len(v.Restarted) <= 4 {
+			out["restart_probe"], _ = json.Marshal(map[string]any{"verified": v.Verified, "passed": v.Passed, "restarted_count": len(v.Restarted)})
 		}
 	}
 	if b := source["model_usage"]; len(b) > 0 {
@@ -35,7 +97,7 @@ func safeResult(raw json.RawMessage) json.RawMessage {
 			safe := []gateway.Action{}
 			for _, a := range rows {
 				switch a.Tool {
-				case "service_status", "restart_service", "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
+				case "submit_diagnosis", "set_service_config", "set_service_env", "service_http_get", "service_logs", "reconnect_service", "restore_service_cpu", "service_status", "restart_service", "restart_app", "http_get", "get_env", "set_env", "submit", "llm", "llm_native", "logs", "shell", "read_file", "write_file", "unknown":
 				default:
 					a.Tool = "unknown"
 				}
