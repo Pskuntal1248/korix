@@ -208,6 +208,15 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		if !ids[f.Target] {
 			return p, errors.New("fault target missing from admitted app")
 		}
+		if f.Type == scenario.FaultConfigKeyMissing {
+			if s.App.Config == nil || f.Target != s.App.Config.Service {
+				return p, errors.New("missing-key fault requires declared JSON service")
+			}
+			if _, ok := s.App.Config.Values[f.Params["key"]]; !ok {
+				return p, errors.New("missing-key fault key undeclared")
+			}
+			continue
+		}
 		if f.Type == scenario.FaultConfigFailure && f.ConfigSource() == "file" {
 			if s.App.Config == nil || f.Target != s.App.Config.Service || f.Params["file"] != "declared-json" {
 				return p, errors.New("file fault must select declared JSON config")
