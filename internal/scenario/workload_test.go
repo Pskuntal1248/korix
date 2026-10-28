@@ -16,3 +16,13 @@ func TestWorkloadBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkIsolationNoCallerNetworkParams(t *testing.T) {
+	s := incidentInput()
+	s.Mode = ModeCustomFault
+	s.Incident = nil
+	s.Faults = []Fault{{ID: "isolated", Type: FaultNetworkIsolation, Target: "db", Params: map[string]string{"network": "host"}}}
+	if e := s.Validate(); e == nil || !strings.Contains(e.Error(), "network_isolation") {
+		t.Fatal("caller network params accepted", e)
+	}
+}
