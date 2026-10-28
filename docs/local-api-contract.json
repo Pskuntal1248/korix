@@ -3,6 +3,11 @@
   "routes": [
     {
       "method": "GET",
+      "path": "/v1/onboarding/schema",
+      "implemented": true
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects",
       "implemented": true
     },
@@ -287,6 +292,395 @@
       ],
       "type": "object"
     },
+    "onboarding_profile": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "additionalProperties": false,
+          "properties": {
+            "allowedServices": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "build": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "type": "string"
+                },
+                "dockerfile": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "entrypoint": {
+              "type": "string"
+            },
+            "llm": {
+              "additionalProperties": false,
+              "properties": {
+                "endpoint": {
+                  "type": "string"
+                },
+                "inPricePerM": {
+                  "type": "number"
+                },
+                "keyEnv": {
+                  "type": "string"
+                },
+                "maxCalls": {
+                  "type": "integer"
+                },
+                "maxCostUSD": {
+                  "type": "number"
+                },
+                "maxTokens": {
+                  "type": "integer"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "outPricePerM": {
+                  "type": "number"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "reasoningEffort": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "maxSteps": {
+              "type": "integer"
+            },
+            "model": {
+              "type": "string"
+            },
+            "runtime": {
+              "type": "string"
+            },
+            "serviceConfigKeys": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "serviceEnvKeys": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "task": {
+              "type": "string"
+            },
+            "tools": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "visibleEnv": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "apiVersion": {
+          "type": "string"
+        },
+        "checks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bodyContains": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "jsonEquals": {
+                "type": "string"
+              },
+              "jsonRecords": {
+                "additionalProperties": false,
+                "properties": {
+                  "allowAdditional": {
+                    "type": "boolean"
+                  },
+                  "expected": {
+                    "type": "string"
+                  },
+                  "keys": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "maxElapsed": {
+                "description": "Go duration, e.g.30s or3m",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "run": {
+                "type": "string"
+              },
+              "status": {
+                "type": "integer"
+              },
+              "sustain": {
+                "description": "Go duration, e.g.30s or3m",
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "compose": {
+          "type": "string"
+        },
+        "config": {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "service": {
+              "type": "string"
+            },
+            "values": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "volume": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "data": {
+          "additionalProperties": false,
+          "properties": {
+            "acknowledged": {
+              "additionalProperties": false,
+              "properties": {
+                "fixture": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "timing": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "fixtures": {
+              "type": "string"
+            },
+            "recovery": {
+              "additionalProperties": false,
+              "properties": {
+                "archive": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "snapshot": {
+                  "type": "string"
+                },
+                "table": {
+                  "type": "string"
+                },
+                "volume": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "schema": {
+              "type": "string"
+            },
+            "seed": {
+              "additionalProperties": false,
+              "properties": {
+                "adapter": {
+                  "type": "string"
+                },
+                "database": {
+                  "type": "string"
+                },
+                "fixture": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "verification_policy": {
+                  "type": "string"
+                },
+                "volume": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "incident": {
+          "additionalProperties": false,
+          "properties": {
+            "expectedCheck": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "properties": {
+            "agent": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            },
+            "grade": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            },
+            "manifest": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            },
+            "setup": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            },
+            "teardown": {
+              "description": "Go duration, e.g.30s or3m",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "preserve": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "primary": {
+          "type": "string"
+        },
+        "restart": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "single": {
+          "additionalProperties": false,
+          "properties": {
+            "build": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "type": "string"
+                },
+                "dockerfile": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "health": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "integer"
+                },
+                "within": {
+                  "description": "Go duration, e.g.30s or3m",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "image": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "writable_paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "onboarding_registration": {
       "additionalProperties": false,
       "properties": {
@@ -341,6 +735,9 @@
     "onboarding_request": {
       "additionalProperties": false,
       "properties": {
+        "profile": {
+          "description": "structured JSON; raw private engine evidence withheld by browser projection"
+        },
         "profile_yaml": {
           "type": "string"
         },
@@ -349,8 +746,7 @@
         }
       },
       "required": [
-        "project_id",
-        "profile_yaml"
+        "project_id"
       ],
       "type": "object"
     },
