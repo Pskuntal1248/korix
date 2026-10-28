@@ -25,6 +25,7 @@ import (
 // among them; anything else is refused.
 const (
 	ToolSubmitDiagnosis   = "submit_diagnosis"
+	ToolRestoreSQLite     = "restore_sqlite_backup"
 	ToolSetServiceConfig  = "set_service_config"
 	ToolRestoreServiceCPU = "restore_service_cpu"
 	ToolReconnectService  = "reconnect_service"
@@ -49,7 +50,7 @@ const (
 )
 
 var known = map[string]bool{ToolSubmitDiagnosis: true,
-	ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
+	ToolRestoreSQLite: true, ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
 
@@ -213,7 +214,7 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != 3 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) || strings.HasPrefix(strings.ToUpper(r.Args["key"]), "KORIX_") || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
 			return deny("service config needs bounded service/key/value")
 		}
-	case ToolRestoreServiceCPU, ToolReconnectService, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
+	case ToolRestoreSQLite, ToolRestoreServiceCPU, ToolReconnectService, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		if len(r.Args) != 1 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) {
 			return deny("service tool requires one declared service ID")
 		}
@@ -298,7 +299,7 @@ func Audit(r Request) string {
 	switch r.Tool {
 	case ToolSetServiceConfig, ToolSetServiceEnv:
 		return "set_service_env (service/key/value withheld)"
-	case ToolServiceHTTPGet, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
+	case ToolRestoreSQLite, ToolServiceHTTPGet, ToolServiceLogs, ToolServiceStatus, ToolRestartService:
 		return r.Tool + " (service identity redacted)"
 	case ToolHTTPGet:
 		return "http_get (app-relative path redacted)"
