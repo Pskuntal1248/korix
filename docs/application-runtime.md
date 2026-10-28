@@ -39,17 +39,17 @@ fields fail rather than having their effects discarded. Accepted service fields:
 - `depends_on: [service-id]` (acyclic)
 - one HTTP port in `expose: [port]`
 - `x-korix-readiness: /path` (every service needs explicit HTTP readiness)
+- optional literal-string `environment: {DB_HOST: "db", MODE: "test"}` for approved non-secret startup config
 - optional `x-korix-resources: {memory_mib, cpu, pids, tmpfs_mib}`
 - optional `volumes: [name:/container/path]` (or `:ro`), declared as empty
   entries under top-level `volumes`.
 
-Unsupported: regular Compose healthchecks/command/environment/env_file/secrets,
+Unsupported: regular Compose healthchecks/command/env_file/secrets,
 includes/interpolation/extensions other than the two above, profiles, anchors,
 host network/privileges/devices/socket/bind mounts, external volumes/networks,
 replicas, arbitrary DB readiness protocols and every unlisted Compose field.
-This is NOT general existing-Compose import. Current scenario tools and hidden
-HTTP checks bind the primary service; the graph internally resolves service
-identities. Multi-target tool schemas and per-service oracles are future work.
+This is NOT general existing-Compose import. Scoped native service tools and hidden HTTP checks resolve declared graph
+identities; this does not add general protocol adapters or shell execution.
 
 Run with an operator-selected JSON `--runtime-policy PATH`. Required properties:
 `per_service_max`, `application_total_max`, `default_service`, each containing
@@ -161,3 +161,31 @@ this is NOT a generic SQL/protocol adapter. No generic data migration/reset adde
 Default hidden-check HTTP client refuses redirects, preventing a graph service
 from redirecting its evaluator onto an unrelated host. Agent-target tools remain
 primary-only until their own explicit capability/allowlist contract is implemented.
+
+
+## Explicit initial environment, not secret management
+
+The supported `environment` form is a mapping of literal string keys/values.
+No list/host-lookup form, implicit bool/number/null, env-file, interpolation or
+host environment inheritance. At most64 fields,4096bytes per value,32KiB total.
+Reserved Korix fields and credential-looking names are rejected; values with
+control/newline/NUL, dollar interpolation or credential-URL `@` shapes are
+refused. These conservative shape checks do NOT detect arbitrary unlabeled,
+encoded or innocently named secrets. Use only approved non-secret test config.
+No secret store is read and no authorization to disclose private data follows.
+
+The compiled plan copies config into controller memory, passes it explicitly to
+the selected service startup and retains other current values through scoped
+fault/repair recreation. Controller reset restores admitted initial config.
+Public declaration JSON contains sorted environment key names, not values;
+values contribute to the declaration fingerprint, so a config change changes
+identity. A fingerprint is not encryption or a safe-sharing guarantee. Source
+Compose files and execution arguments still hold values. Agent `get_env` remains
+restricted to explicitly visible primary keys; allowedServices does not imply
+environment read. Service key writes retain their independent grant.
+
+Local tests cover string-only form, bounds/refusal before daemon effects,
+compiled copy isolation, value-bound fingerprints without value output, actual
+backend startup arguments, fault/repair/reset preservation and graph service
+propagation. They use fake Docker/local HTTP, not new real-Docker proof or
+full existing-Compose/app import support.
