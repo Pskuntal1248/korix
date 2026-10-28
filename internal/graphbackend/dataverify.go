@@ -9,12 +9,24 @@ import (
 )
 
 func (b *Backend) VerifySeededData(ctx context.Context) (*dataseed.Verification, error) {
+	if b.lockErr != nil {
+		return nil, b.lockErr
+	}
 	if b.postgresPlan != nil {
+		if b.lockHolder != nil && !b.lockReleased {
+			if _, e := b.lockContract.Inspect(ctx, b.postgresPlan.Prepared, b.postgresSQL); e != nil {
+				return nil, e
+			}
+			return nil, errors.New("full direct rows unavailable while confirmed lock remains")
+		}
 		return b.verifyPostgres(ctx)
 	}
 	return b.verifyData(ctx, "", false)
 }
 func (b *Backend) VerifyFaultSeededData(ctx context.Context) (*dataseed.Verification, error) {
+	if b.lockHolder != nil && !b.lockReleased {
+		return b.verifyLockedFaultData(ctx)
+	}
 	if b.recoveryLost && b.recoveryPlan != nil {
 		if _, e := b.recoveryOperation(ctx, "missing"); e != nil {
 			return nil, e
