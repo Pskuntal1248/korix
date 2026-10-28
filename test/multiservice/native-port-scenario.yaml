@@ -55,6 +55,7 @@ agent:
   - db
   serviceEnvKeys:
     db: [RECORDS_MODE]
+restartProbe: [db]
 checks:
 - id: up
   type: http
