@@ -12,6 +12,7 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/configfile"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"go.yaml.in/yaml/v3"
@@ -28,8 +29,9 @@ type Single struct {
 	WritablePaths []string        `yaml:"writable_paths,omitempty"`
 }
 type Profile struct {
-	Workload *scenario.Workload `yaml:"workload,omitempty"`
-	Single   *Single            `yaml:"single,omitempty"`
+	Diagnosis *diagnosis.Expected `yaml:"diagnosis,omitempty"`
+	Workload  *scenario.Workload  `yaml:"workload,omitempty"`
+	Single    *Single             `yaml:"single,omitempty"`
 
 	APIVersion string             `yaml:"apiVersion"`
 	Name       string             `yaml:"name"`
@@ -113,6 +115,9 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 
 	app := scenario.App{Config: p.Config, Data: p.Data}
 	if p.Single != nil {
+		if p.Diagnosis != nil {
+			return result, errors.New("authored diagnosis currently requires graph backend")
+		}
 		if p.Compose != "" || p.Primary != "" {
 			return result, errors.New("choose single or compose/primary, not both")
 		}
@@ -166,7 +171,7 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 		app.Compose = &scenario.Compose{File: p.Compose, Service: p.Primary, Port: port}
 		app.Health = scenario.Health{Path: readiness}
 	}
-	s := &scenario.Scenario{APIVersion: scenario.APIVersion, Kind: scenario.Kind, Metadata: scenario.Metadata{Name: p.Name}, Mode: scenario.ModeIncidentLibrary, App: app, Incident: &p.Incident, Agent: p.Agent, Checks: p.Checks, Preserve: p.Preserve, RestartProbe: p.Restart, Limits: p.Limits, Workload: p.Workload}
+	s := &scenario.Scenario{APIVersion: scenario.APIVersion, Kind: scenario.Kind, Metadata: scenario.Metadata{Name: p.Name}, Mode: scenario.ModeIncidentLibrary, App: app, Incident: &p.Incident, Agent: p.Agent, Checks: p.Checks, Preserve: p.Preserve, RestartProbe: p.Restart, Limits: p.Limits, Workload: p.Workload, Diagnosis: p.Diagnosis}
 	var e error
 	// Defensive copy and normal parser ensure generated YAML is the same contract
 	// accepted later by admit/run. No authority or provider defaults are added.
