@@ -109,6 +109,9 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		add(PhaseAgent, fmt.Sprintf("run agent (%s) with tools [%s]", s.Agent.Runtime, strings.Join(s.Agent.Tools, ", ")), s.Limits.Agent.Duration)
 	}
 
+	if s.Diagnosis != nil {
+		add(PhaseGrade, "compare submitted component/cause labels with hidden authored expectation separately from repair; no semantic judge", 0)
+	}
 	add(PhaseGrade, fmt.Sprintf("evaluate %d hidden check(s) against live app behavior", len(s.Checks)), s.Limits.Grade.Duration)
 	if len(s.Preserve) > 0 {
 		add(PhaseGrade, fmt.Sprintf("require preserved behavior [%s] in the same fault and repair verdicts; stage boundaries only", strings.Join(s.Preserve, ", ")), 0)
