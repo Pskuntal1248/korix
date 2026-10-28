@@ -3,8 +3,9 @@
 This mode1 slice supports one explicitly built single-container owned app.
 It is not automatic repository import, a hosted build service or a safe way to
 execute untrusted Dockerfiles. Existing operator build/isolation prerequisites
-remain. Graph/Compose source repair and source repair with a data adapter are
-rejected. No dependency install, host shell, arbitrary build flags or Dockerfile
+remain. Version1 remains single-app without a data adapter. The separately declared
+version2 graph route below permits one fixed source target with the existing
+graph data/runtime oracles. No dependency install, host shell, arbitrary build flags or Dockerfile
 editing is added.
 
 Declare `single.source: {inputs: [Dockerfile, app.py], editable: [app.py]}` in
@@ -83,3 +84,34 @@ remain actual local Python process/native-tool tests with simulated Docker and
 scripted provider decisions, not real deployment or model-quality evidence.
 
 The confirmed [source preparation route](source-preparation.md#source-repair-from-the-confirmed-snapshot) can now supply a generated Dockerfile plus separately pinned private fixture inputs to this same repair contract. Fixtures are not app COPY inputs or agent-editable source. This does not infer setup or relax build trust.
+
+
+## One declared source target inside a controlled graph
+
+Authored incident `source-behavior-regression` version2 supports a policy-admitted
+Compose graph with one explicitly built source target, including a nonprimary
+service. Declare top-level onboarding `source: {service: db, inputs:
+[Dockerfile, app.py], editable: [app.py]}`. Incident target must be that same
+service; `agent.allowedServices` must include it. The target needs a local build
+using default Dockerfile, existing trusted-local-build policy and the same
+small selected-file limits. This is not arbitrary Compose execution or general
+multi-service source import. Single-app profiles still use `single.source`.
+
+The same three source tools address only that fixed source service. They take
+no caller service/container/build context. Read/write source does not reach
+other graph services or hidden fixture files. Rebuild retains that service's
+current admitted environment/command/resources/volumes/network and authorizes
+only its confirmed new image. Other services retain original image/runtime
+constraints. The graph mutation-boundary oracle still checks nonwritable env,
+config and all-service runtime, latching violations across later submit.
+The existing direct SQLite/preservation/readiness/liveness and restart oracles
+are independent of source tool success. No general PostgreSQL/MySQL is added.
+
+Joined native validation starts at public own-app onboarding and runs actual
+Python API/TCP dependency/SQLite/native-agent processes with source regression,
+repair, data preservation and dependency restart/regrade. Wrong source,
+no-rebuild, backing-data corruption and unrelated-service runtime drift cannot
+pass. Source read/edit/rebuild/image operations use the production backends
+with simulated Docker replies and scripted provider decisions. No real Docker
+or model-quality proof, general graph source preparation, source crash recovery
+or new model-callable tool is claimed.
