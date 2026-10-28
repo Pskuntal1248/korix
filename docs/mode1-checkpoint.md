@@ -17,7 +17,7 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
 KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
 ```
 
-The local route runs formatting/vet/race/build, actual Python graph unit tests,
+The local route runs formatting/vet/race/build, five actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
 Docker route additionally builds synthetic fixtures and runs five native CLI
@@ -31,16 +31,39 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 
 | Capability | Implemented and automated | Remaining |
 | --- | --- | --- |
-| Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup | New data/dependency paths lack real Docker success here; crash/host death recovery incomplete |
+| Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup | New data/dependency/history/topology paths lack real Docker success here; crash/host death recovery incomplete |
 | Apps | Explicit image/Dockerfile and controlled graph subset, HTTP readiness, resource policies | General own-app import; wider protocols/app catalog; Kubernetes runtime |
-| Data | Declarative SQLite fresh volume, hash and cell readback, strict JSON/identity-record checks | PostgreSQL/MySQL, backups/journal/replica checks, transaction workloads, independent direct storage oracles |
+| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact-record oracle | PostgreSQL/MySQL, backups/journal/replica checks, acknowledged transaction workloads; direct SQLite oracle exact-seed only/WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes | Broad source-grounded catalog; network/resource/storage/source failures; app-specific faults |
-| Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart | Source/config edits/rebuild, logs/metrics/traces, richer dependency config, reversible action journal |
-| Verification | Hidden functional/data checks, expected symptom, preservation and bounded workloads | Independent diagnosis scoring, topology/resource invariants, forbidden-fix rules, real transaction evidence |
-| Reproducibility/history | Durable results/phase/actions/usage/cleanup, independent graph runs | Fully pinned source/image/agent/data identities, complete reopenable private trajectory and crash recovery |
+| Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs and explicitly service/key-scoped config repair | Source/file config edits/rebuild, metrics/traces, wider config/adapters, reversible action journal |
+| Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle | Independent diagnosis scoring, complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
+| Reproducibility/history | Durable results/phase/actions/usage/cleanup, private filtered boundary trajectory/inspect-run; actual app/agent/observer/seed/oracle image IDs, same-run app config/reset image pinning | Cross-run source/build/dependency/registry pinning, full trajectory/discovery/safe export, host-death crash recovery; filtering not universal secret stripping |
 
 SREGym source guide: [reference mechanisms and gaps](core-reference-map.md).
 Inspected 53c03e and fetched newer e382324; consulted data-owning files are
 unchanged, conductor adds pod networking. Our container crash is not a kubelet
 failure; HTTP record projections are not its recovery/transaction oracles.
 Do not report complete mode1 or upstream parity from these narrower tests.
+
+
+## What the local gate does not prove
+
+The fresh-source local gate was rerun after each coherent core slice. Unit/fake
+Docker checks exercise controller paths; actual local Python graph/SQLite/HTTP
+checks exercise those components. Neither substitutes for actual Docker
+volume/network/log/inspect/helper behavior or external model competence. The
+Docker-native gate now REQUIRES topology verdicts, actual image evidence and
+seeded direct-oracle verdicts, including fresh repeats, instead of accepting
+only a top-level pass. It has compiled here but has NOT run successfully here.
+
+Only an earlier user-run synthetic multiservice/native-scripted-provider case
+has a real-Docker success record. New paths retain missing runtime evidence;
+do not describe all mode1 paths as runtime-verified. No paid model/infra was
+used for these changes. No laptop check is requested during the college/status
+checkpoint. Continue work after status; completion is a separate evidence bar.
+
+Focused contracts: [service tools](service-tools.md),
+[direct data oracle](direct-data-oracle.md),
+[runtime invariants](runtime-invariants.md),
+[runtime identities](runtime-identities.md),
+[private run history](private-run-history.md).
