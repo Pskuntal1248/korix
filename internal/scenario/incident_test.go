@@ -1,6 +1,7 @@
 package scenario
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -99,5 +100,35 @@ func TestDependencyRecipeBindsExplicitServiceScope(t *testing.T) {
 	s.Agent.AllowedServices = nil
 	if _, _, e = s.ResolveIncident(); e == nil {
 		t.Fatal("implicit dependency grant")
+	}
+}
+
+func TestJSONConfigIncidentBindsOnlyDeclaredRepairAndLeavesInputUnchanged(t *testing.T) {
+	raw, e := os.ReadFile("../../test/multiservice/json-incident-scenario.yaml")
+	if e != nil {
+		t.Fatal(e)
+	}
+	load := func() *Scenario {
+		s, e := Parse(strings.NewReader(string(raw)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}
+	s := load()
+	out, recipe, e := s.ResolveIncident()
+	if e != nil || recipe.ID != "dependency-json-config-invalid" || !strings.Contains(recipe.Fidelity, "Not Kubernetes") || out.Faults[0].ConfigSource() != "file" || out.Faults[0].Params["file"] != "declared-json" || out.Faults[0].Expect[0] != "up" {
+		t.Fatal(out, recipe, e)
+	}
+	out.Faults[0].Params["value"] = "changed"
+	if s.Incident.Value != "broken" || s.Mode != ModeIncidentLibrary || len(s.Faults) != 0 {
+		t.Fatal("input mutated")
+	}
+	for _, change := range []func(*Scenario){func(s *Scenario) { s.Incident.Target = "api" }, func(s *Scenario) { s.Incident.Key = "UNDECLARED" }, func(s *Scenario) { s.Incident.Value = "ok" }, func(s *Scenario) { s.Agent.ServiceConfigKeys = nil }, func(s *Scenario) { s.Incident.ExpectedCheck = "absent" }, func(s *Scenario) { s.App.Config = nil }, func(s *Scenario) { s.Agent.Tools = []string{"submit"} }} {
+		s = load()
+		change(s)
+		if _, _, e := s.ResolveIncident(); e == nil {
+			t.Fatal("invalid binding accepted")
+		}
 	}
 }
