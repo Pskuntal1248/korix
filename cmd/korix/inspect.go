@@ -37,9 +37,9 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		return 3
 	}
 	defer root.Close()
-	names := []string{"result.json", "incident-manifest.json", "data-seed.json", "model-usage.json", "application-plan.json", "runtime-images.json", "agent-context-private.json"}
+	names := []string{"result.json", "incident-manifest.json", "data-seed.json", "model-usage.json", "application-plan.json", "runtime-images.json", "run-contract.json", "agent-context-private.json"}
 	if !*private {
-		names = names[:6]
+		names = names[:7]
 	}
 	response := map[string]any{"api_version": "korix/run-inspection-v1alpha1", "private_trajectory_included": *private}
 	missing := []string{}
@@ -75,7 +75,7 @@ func inspectCmd(args []string, out, errw io.Writer) int {
 		response[name] = json.RawMessage(b)
 		found = true
 	}
-	for _, name := range []string{"ledger.jsonl", "tool-actions.jsonl", "trajectory-private.jsonl"} {
+	for _, name := range []string{"ledger.jsonl", "tool-actions.jsonl", "acknowledged-work.jsonl", "trajectory-private.jsonl"} {
 		b, e := read(name)
 		if os.IsNotExist(e) {
 			missing = append(missing, name)
