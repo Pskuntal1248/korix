@@ -130,3 +130,20 @@ func TestServiceNativeSchemasRejectOtherArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceEnvNativeStrictFields(t *testing.T) {
+	b := &Broker{cfg: Config{ToolNames: []string{"set_service_env"}}}
+	if len(b.nativeTools()) != 1 {
+		t.Fatal("schema absent")
+	}
+	for _, a := range []string{`{"service":"db","key":"MODE","value":"fixed"}`, `{"service":"db","key":"MODE","value":""}`} {
+		if e := b.validCall(ToolCall{"id", "function", FunctionCall{"set_service_env", a}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, a := range []string{`{"service":"db","key":"MODE"}`, `{"service":"db","key":"MODE","value":null}`, `{"service":"db","key":"MODE","value":"fixed","host":"other"}`} {
+		if e := b.validCall(ToolCall{"id", "function", FunctionCall{"set_service_env", a}}); e == nil {
+			t.Fatal(a)
+		}
+	}
+}
