@@ -97,3 +97,34 @@ changed/unreadable/unchecked runtime, and nil/unverified/failed write reports.
 These are controller test doubles; the joined native success path also writes
 and reopens the serialized checkpoint. It does not establish actual Docker
 behavior for any new path.
+
+## Bounded writes spanning agent repair (opt-in)
+
+`data.acknowledged.timing: during-repair` in an own-app profile starts the
+existing synthetic HTTP write contract after symptom/fault-preservation checks
+and before the agent. The first request starts immediately; later rows use
+`interval_ms` (100..5000, default 1000). There are still only 1..10 explicitly
+declared rows, no automatic retries and no arbitrary request generator. The
+write endpoint must support this particular incident. The controller snapshots
+its own loopback app address at launch; recreation that invalidates that address
+can make a request uncertain rather than silently selecting another destination.
+
+The concurrent writer owns its report and never changes the backend data plan.
+After agent completion the controller joins the writer, binds all intents and
+receipts to the declared rows, extends the independent SQLite oracle, then
+reconciles accepted data before ordinary final grading and the restart probe.
+Agent actions therefore cannot race a changing expected-data fixture. On early
+failure/cancellation the writer is cancelled and joined before teardown; any
+uncertain request or missing evidence leaves the run unscored. Accepted receipts
+with independently verified missing/changed backing rows are a scored app
+failure (`accepted_rows_changed`), including false acknowledgments. A receipt
+is not proof that the row was stored.
+
+This is finite synthetic work concurrent with repair, not sustained production
+load, exactly-once recovery, arbitrary transaction correctness or a guarantee
+that a fast repair overlaps every write. There is no snapshot/replay combination.
+Two delayed-repair test gates verify receipts at different actual Python agent
+phases over local HTTP/TCP/SQLite; missing accepted rows, false acknowledgments
+and sink failure are negative cases. Cancellation/join/cadence tests use local
+HTTP and controller doubles. Docker lifecycle remains simulated, and the
+provider remains scripted. No real Docker or paid model result is added.
