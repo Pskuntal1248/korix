@@ -58,3 +58,29 @@ func (b *Backend) VerifyDetachedInvariant(ctx context.Context, network string) (
 	}
 	return v, nil
 }
+
+// CPU fault-only comparison changes exactly nano_cpus, not any other field.
+func (b *Backend) VerifyCPUFaultInvariant(c context.Context, n int64) (runner.RuntimeInvariants, error) {
+	v := runner.RuntimeInvariants{Scope: "original projection except confirmed injected CPU quota"}
+	if b.invariantBaseline == "" || n <= 0 {
+		return v, errors.New("CPU baseline unavailable")
+	}
+	now, e := dockercli.InvariantSnapshot(c, b.Exec, b.name)
+	if e != nil {
+		return v, e
+	}
+	lines := strings.Split(b.invariantBaseline, "\n")
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(lines[0]), &fields) != nil {
+		return v, errors.New("CPU baseline malformed")
+	}
+	fields["nano_cpus"], _ = json.Marshal(n)
+	raw, _ := json.Marshal(fields)
+	lines[0] = string(raw)
+	v.Checked = true
+	v.Passed = strings.Join(lines, "\n") == now
+	if !v.Passed {
+		v.Violations = []string{"service_runtime_projection_changed"}
+	}
+	return v, nil
+}
