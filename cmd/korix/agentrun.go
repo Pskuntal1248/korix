@@ -81,7 +81,7 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 		actions.Close()
 		return nil, nil, e
 	}
-	contextBytes, e := json.Marshal(map[string]any{"api_version": "korix/agent-context-v1alpha1", "task": gateway.RetentionText(s.Agent.AgentTask()), "tools": s.Agent.Tools, "allowed_services": s.Agent.AllowedServices, "service_env_keys": s.Agent.ServiceEnvKeys, "visible_env_names": s.Agent.VisibleEnv})
+	contextBytes, e := json.Marshal(map[string]any{"api_version": "korix/agent-context-v1alpha1", "task": gateway.RetentionText(s.Agent.AgentTask()), "tools": s.Agent.Tools, "allowed_services": s.Agent.AllowedServices, "service_env_keys": s.Agent.ServiceEnvKeys, "service_config_keys": s.Agent.ServiceConfigKeys, "visible_env_names": s.Agent.VisibleEnv})
 	if e == nil {
 		e = durableEvidence(filepath.Join(outDir, "agent-context-private.json"), append(contextBytes, '\n'))
 	}
