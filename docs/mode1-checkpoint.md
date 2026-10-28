@@ -73,6 +73,11 @@ before/after fault, repair and restart. Local actual HTTP/TCP/SQLite/Python
 coverage includes false-ack and lost-write negatives; Docker/model replies
 remain simulated, with no new actual-runtime evidence.
 
+The explicit JSON config/acknowledged-work/restart path is now also reachable
+through pinned authored incident-library binding, with the same admission,
+injection and independent oracles. It remains a synthetic mechanism, not
+ConfigMap key-deletion reproduction or additional runtime/model proof.
+
 Focused contracts: [acknowledged work](acknowledged-work.md), [JSON file config](json-file-config.md), [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md), [CPU quota](cpu-quota.md),
 [direct data oracle](direct-data-oracle.md),
 [runtime invariants](runtime-invariants.md),
