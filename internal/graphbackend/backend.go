@@ -265,7 +265,7 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if e != nil {
 			return e
 		}
-		be := &dockerbackend.Backend{InitialEnv: d.Environment, PortResolver: func(context.Context) (string, error) { return relayAddr, nil }, RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
+		be := &dockerbackend.Backend{InitialCommand: d.Command, InitialEnv: d.Environment, PortResolver: func(context.Context) (string, error) { return relayAddr, nil }, RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
 		if d.ReadinessType == "tcp" {
 			be.TCPProbe = func(c context.Context) error { return b.probeTCPService(c, id, d.Port) }
 		}
