@@ -67,7 +67,13 @@ path with a separate config volume, explicit native key tool and restart
 probe. Local actual-process checks use fake Docker/scripted model replies;
 this adds no new real-Docker or model-quality evidence.
 
-Focused contracts: [JSON file config](json-file-config.md), [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md), [CPU quota](cpu-quota.md),
+Explicit acknowledged synthetic work now creates bounded rows through the app,
+fsyncs intent/receipt digests, and independently checks accepted backing rows
+before/after fault, repair and restart. Local actual HTTP/TCP/SQLite/Python
+coverage includes false-ack and lost-write negatives; Docker/model replies
+remain simulated, with no new actual-runtime evidence.
+
+Focused contracts: [acknowledged work](acknowledged-work.md), [JSON file config](json-file-config.md), [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md), [CPU quota](cpu-quota.md),
 [direct data oracle](direct-data-oracle.md),
 [runtime invariants](runtime-invariants.md),
 [runtime identities](runtime-identities.md),
