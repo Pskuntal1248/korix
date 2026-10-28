@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/ledger"
@@ -28,7 +29,11 @@ import (
 // Container/network/image selection is simulated, NOT real Docker or model quality.
 func TestNativePostgresGraphWithFakeDocker(t *testing.T)             { nativePostgresGraph(t, false) }
 func TestNativePostgresSourceRepairGraphWithFakeDocker(t *testing.T) { nativePostgresGraph(t, true) }
-func nativePostgresGraph(t *testing.T, source bool) {
+func TestNativePostgresAcknowledgedGraphWithFakeDocker(t *testing.T) {
+	nativePostgresGraphACK(t, true, true)
+}
+func nativePostgresGraph(t *testing.T, source bool) { nativePostgresGraphACK(t, source, false) }
+func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -50,6 +55,8 @@ func nativePostgresGraph(t *testing.T, source bool) {
 	good, _ := os.ReadFile(filepath.Join(root, "test/multiservice/postgres-api/app.py"))
 	bad := strings.Replace(string(good), "os.environ.get('RECORDS_MODE','ok')", "'broken'", 1)
 	os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
+	ackReceipt := filepath.Join(t.TempDir(), "receipts.jsonl")
+	falseAck := false
 	candidate := ""
 	images := map[string]string{}
 	apiImage := "sha256:" + strings.Repeat("b", 64)
@@ -116,7 +123,10 @@ func nativePostgresGraph(t *testing.T, source bool) {
 			script = candidate
 		}
 		apiProcess = exec.Command(python, script)
-		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1"}
+		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1", "ACK_WRITES=enabled"}
+		if falseAck {
+			apiProcess.Env = append(apiProcess.Env, "TEST_FALSE_ACK=enabled")
+		}
 		if e := apiProcess.Start(); e != nil {
 			t.Fatal(e)
 		}
@@ -243,6 +253,9 @@ func nativePostgresGraph(t *testing.T, source bool) {
 	if source {
 		modes = []string{"repair", "wrong-source", "no-rebuild", "corrupt-data", "stable", "candidate-extra"}
 	}
+	if ack {
+		modes = []string{"repair", "lost-accepted", "false-ack", "during-repair"}
+	}
 	for repeat, mode := range modes {
 		pgStop()
 		stopAPI()
@@ -280,6 +293,39 @@ func nativePostgresGraph(t *testing.T, source bool) {
 				s.Stability = &scenario.Stability{Samples: 2, Interval: scenario.Duration{Duration: time.Second}}
 			}
 		}
+		if ack {
+			cpath := filepath.Join(root, "test/multiservice/postgres-compose.yaml")
+			text, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-compose.yaml"))
+			text = []byte(strings.Replace(string(text), "DB_HOST: db, RECORDS_MODE: ok", "DB_HOST: db, RECORDS_MODE: ok, ACK_WRITES: enabled", 1))
+			os.WriteFile(cpath, text, 0600)
+			b.AckSink = func(ev ackwork.Event) error {
+				f, e := os.OpenFile(ackReceipt, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+				if e != nil {
+					return e
+				}
+				defer f.Close()
+				if e = json.NewEncoder(f).Encode(ev); e != nil {
+					return e
+				}
+				return f.Sync()
+			}
+			os.Remove(ackReceipt)
+			fixture := strings.Replace(string(mustReadPG(t, filepath.Join(repo, "test/multiservice/ack-work.json"))), "korix/sqlite-fixture-v1alpha1", "korix/postgres-fixture-v1alpha1", 1)
+			os.WriteFile(filepath.Join(root, "ack-pg.json"), []byte(fixture), 0600)
+			s.App.Data.Postgres.VerificationPolicy = "preserve-original"
+			s.App.Data.Acknowledged = &ackwork.Config{Fixture: "ack-pg.json", Path: "/synthetic-write", Timing: "after-fault"}
+			if mode == "during-repair" {
+				s.App.Data.Acknowledged.Timing = "during-repair"
+				s.App.Data.Acknowledged.IntervalMS = 1000
+			}
+			for i := range s.Checks {
+				if s.Checks[i].ID == "declared-data" {
+					s.Checks[i].JSONEquals = ""
+					s.Checks[i].Body = "declared-second-record"
+				}
+			}
+			falseAck = mode == "false-ack"
+		}
 		apiEnv = ""
 		mountWrong = false
 		identityWrong = false
@@ -311,6 +357,24 @@ func nativePostgresGraph(t *testing.T, source bool) {
 			if mode == "no-repair" {
 				names[2] = "http_get"
 				args[2] = `{"path":"/records"}`
+			}
+			if ack && mode == "during-repair" && (hits == 0 || hits == 4) {
+				want := 2
+				if hits == 4 {
+					want = 4
+				}
+				deadline := time.Now().Add(4 * time.Second)
+				for {
+					r, _ := os.ReadFile(ackReceipt)
+					if strings.Count(string(r), "\n") >= want {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Error("writes did not span repair")
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
 			}
 			if hits >= len(names) {
 				t.Error("unexpected call")
@@ -371,6 +435,11 @@ func nativePostgresGraph(t *testing.T, source bool) {
 					return fmt.Errorf("test mutation failed %s: %w", out, e)
 				}
 			}
+			if streamErr == nil && mode == "lost-accepted" {
+				if _, e := sqlExec(c, "DELETE FROM records WHERE id=11;"); e != nil {
+					return e
+				}
+			}
 			if streamErr == nil && mode == "server-settings" {
 				if _, e := sqlExec(c, "ALTER SYSTEM SET synchronous_commit=off;"); e != nil {
 					return e
@@ -401,7 +470,15 @@ func nativePostgresGraph(t *testing.T, source bool) {
 		cancel()
 		l.Close()
 		provider.Close()
-		if mode == "candidate-extra" {
+		if mode == "false-ack" {
+			if e == nil || res.Passed || res.Scored || hits != 0 {
+				t.Fatalf("false ACK accepted %+v %v", res, e)
+			}
+		} else if mode == "lost-accepted" {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "seeded_data_changed" {
+				t.Fatalf("accepted loss passed %+v %v", res, e)
+			}
+		} else if mode == "candidate-extra" {
 			if e == nil || res.Passed || res.Scored {
 				t.Fatalf("extra candidate accepted %+v %v", res, e)
 			}
@@ -424,6 +501,12 @@ func nativePostgresGraph(t *testing.T, source bool) {
 		} else if e != nil || !res.Passed || !res.Scored || hits != 5 || res.DataVerification == nil || !res.DataVerification.Passed || res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.RuntimeInvariants == nil || !res.RuntimeInvariants.Passed || res.Preservation == nil || !res.Preservation.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
 			t.Fatalf("repeat%d result=%+v err=%v hits=%d", repeat, res, e, hits)
 		}
+		if ack && (mode == "repair" || mode == "during-repair") {
+			r, e := os.ReadFile(ackReceipt)
+			if e != nil || strings.Count(string(r), `"state":"acknowledged"`) != 2 || res.AcknowledgedWork == nil || !res.AcknowledgedWork.Passed {
+				t.Fatal("ACK evidence missing", string(r), res.AcknowledgedWork, e)
+			}
+		}
 		if source && mode == "stable" && (res.Stability == nil || !res.Stability.Passed || res.Stability.Samples != 2) {
 			t.Fatal("stability evidence absent", res.Stability)
 		}
@@ -431,4 +514,13 @@ func nativePostgresGraph(t *testing.T, source bool) {
 			t.Fatal("source lifecycle missing", res.SourceRepair)
 		}
 	}
+}
+
+func mustReadPG(t *testing.T, p string) []byte {
+	t.Helper()
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return b
 }
