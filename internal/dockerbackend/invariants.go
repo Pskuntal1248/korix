@@ -10,6 +10,9 @@ import (
 )
 
 func (b *Backend) VerifyRuntimeInvariants(ctx context.Context) (runner.RuntimeInvariants, error) {
+	if b.sourceErr != nil {
+		return runner.RuntimeInvariants{}, errors.New("source candidate evidence unavailable")
+	}
 	v := runner.RuntimeInvariants{Scope: "selected image/resource/isolation/network/mount projection against setup; excludes env, data content, running state and dynamic addresses"}
 	if b.invariantBaseline == "" {
 		return v, errors.New("runtime invariant baseline missing")
@@ -20,6 +23,9 @@ func (b *Backend) VerifyRuntimeInvariants(ctx context.Context) (runner.RuntimeIn
 	}
 	v.Checked = true
 	v.Passed = current == b.invariantBaseline
+	if b.sourceCurrentImage != "" {
+		v.Passed = sameRuntimeExceptImage(b.invariantBaseline, current, b.sourceCurrentImage)
+	}
 	if !v.Passed {
 		v.Violations = []string{"service_runtime_projection_changed"}
 	}
