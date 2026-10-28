@@ -128,3 +128,9 @@ phases over local HTTP/TCP/SQLite; missing accepted rows, false acknowledgments
 and sink failure are negative cases. Cancellation/join/cadence tests use local
 HTTP and controller doubles. Docker lifecycle remains simulated, and the
 provider remains scripted. No real Docker or paid model result is added.
+
+Post-repair timing is now available separately: `timing: after-repair` and
+`read_path: /records` require successful initial repair, a single-table typed
+full-row app projection, independent backing rows and restart of the data service.
+This is a fresh synthetic CRUD proof, not old receipt preservation or general
+transactions. See [bounded PostgreSQL contract](postgres-compatibility.md#fresh-writes-after-repair).
