@@ -10,6 +10,7 @@
 package scenario
 
 import (
+	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"sort"
 	"time"
@@ -63,9 +64,10 @@ type Metadata struct {
 // App says how to build and start the user's application. Exactly one of
 // Build, Compose or Image must be set.
 type App struct {
-	Build   *Build   `yaml:"build,omitempty"`
-	Compose *Compose `yaml:"compose,omitempty"`
-	Image   string   `yaml:"image,omitempty"`
+	Config  *configfile.Config `yaml:"config,omitempty"`
+	Build   *Build             `yaml:"build,omitempty"`
+	Compose *Compose           `yaml:"compose,omitempty"`
+	Image   string             `yaml:"image,omitempty"`
 	// Port is the app port; required with image, ignored otherwise.
 	Port int `yaml:"port,omitempty"`
 
@@ -146,11 +148,12 @@ type Fault struct {
 
 // Agent describes the agent under test. Python is the default runtime.
 type Agent struct {
-	Runtime    string   `yaml:"runtime"` // "python" or "command"
-	Entrypoint string   `yaml:"entrypoint"`
-	Model      string   `yaml:"model,omitempty"`
-	Tools      []string `yaml:"tools"` // allowlist of tool names
-	MaxSteps   int      `yaml:"maxSteps,omitempty"`
+	ServiceConfigKeys map[string][]string `yaml:"serviceConfigKeys,omitempty"`
+	Runtime           string              `yaml:"runtime"` // "python" or "command"
+	Entrypoint        string              `yaml:"entrypoint"`
+	Model             string              `yaml:"model,omitempty"`
+	Tools             []string            `yaml:"tools"` // allowlist of tool names
+	MaxSteps          int                 `yaml:"maxSteps,omitempty"`
 	// VisibleEnv lists the app environment variable names whose VALUES get_env
 	// may show the agent. Every other variable is listed by name only, value
 	// hidden. Default-deny: a credential in an unexpected variable (a DB URL
