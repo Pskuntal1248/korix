@@ -185,7 +185,7 @@ func (s *Scenario) Validate() error {
 			add("app.data.acknowledged.timing", "cannot combine with snapshot recovery")
 		}
 	}
-	if s.App.Data != nil && s.App.Data.Acknowledged != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && ((s.App.Data.Seed == nil && s.App.Data.Postgres == nil) || s.App.Compose == nil) {
 		add("app.data.acknowledged", "requires explicit graph seed")
 	}
 	if s.App.Config != nil && s.App.Compose == nil {
@@ -413,7 +413,7 @@ func (s *Scenario) validateApp(add func(string, string, ...any)) {
 			}
 		}
 		if d.Postgres != nil {
-			if s.App.Compose == nil || d.Seed != nil || d.Recovery != nil || d.Acknowledged != nil || d.Schema != "" || d.Fixtures != "" {
+			if s.App.Compose == nil || d.Seed != nil || d.Recovery != nil || d.Schema != "" || d.Fixtures != "" {
 				add("app.data.postgres", "only explicit graph PostgreSQL without SQLite/legacy data supported")
 			}
 			if !safeRelPath(d.Postgres.Fixture) {
