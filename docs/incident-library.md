@@ -191,3 +191,7 @@ admission. Its opt-in real-Docker route adds TestLiveNativeDependencyConfigRecov
 with two fresh deployments and required direct DB/pre-agent/topology evidence.
 It compiles here but has NOT succeeded on real Docker here. The old synthetic
 user-run evidence remains the only runtime success record; no parity claim.
+
+
+Network isolation is currently an explicit custom-fault mechanism, not a new
+postmortem-derived recipe. See [declared network isolation](network-isolation.md).
