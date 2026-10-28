@@ -137,6 +137,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
 			}
+			graph.FreshSink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "fresh-work.jsonl"), event)
+			}
 			graph.AckSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
 			}
@@ -193,6 +196,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
+			}
+			graph.FreshSink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "fresh-work.jsonl"), event)
 			}
 			graph.AckSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
