@@ -115,3 +115,20 @@ pass. Source read/edit/rebuild/image operations use the production backends
 with simulated Docker replies and scripted provider decisions. No real Docker
 or model-quality proof, general graph source preparation, source crash recovery
 or new model-callable tool is claimed.
+
+
+### Graph API lifecycle evidence
+
+The fixed-service graph route now also has a joined authenticated API test:
+production project registration/admission, start/shared CLI runner, source fault
+and private rebuild through the production graph/backend, independent operation,
+direct SQLite data/runtime constraints, dependency restart, result/export and
+history/registration reopen. Passed, wrong-repair failed and agent-stage cancelled
+runs preserve separate terminal outcomes, confirmed source deployment summaries
+and cleanup. `inspect-run` reopens their actual private source stage journal.
+Changed replacement fixtures or selected source inputs disable restored binding
+and reject a stale start before effects. Safe result/export excludes private
+source paths/content/digests. The test runs actual trusted Python app/TCP/SQLite
+and scripted Python tool protocol processes; Docker replies and repair choices
+are simulated. The existing API still rejects model execution, and this adds
+no real Docker, native-model intelligence or general application support.
