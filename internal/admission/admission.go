@@ -187,14 +187,21 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	}
 
 	if s.App.Data != nil && s.App.Data.Postgres != nil {
-		if s.App.Data.Seed != nil || s.App.Data.Recovery != nil || s.App.Data.Acknowledged != nil {
-			return p, errors.New("PostgreSQL cannot combine SQLite seed/recovery or acknowledged writes yet")
+		if s.App.Data.Seed != nil || s.App.Data.Recovery != nil {
+			return p, errors.New("PostgreSQL cannot combine SQLite seed/recovery")
 		}
 		v, e := postgresdata.Prepare(root, *s.App.Data.Postgres, *p.Graph, s.App.Compose.Service)
 		if e != nil {
 			return p, e
 		}
 		p.Postgres = &v
+		if s.App.Data.Acknowledged != nil {
+			a, e := ackwork.PreparePostgres(root, *s.App.Data.Acknowledged, v.Prepared, v.Config.VerificationPolicy)
+			if e != nil {
+				return p, e
+			}
+			p.Acknowledged = &a
+		}
 	}
 	if s.App.Data != nil && s.App.Data.Seed != nil {
 		d, e := dataseed.Prepare(root, *s.App.Data.Seed, *p.Graph)
