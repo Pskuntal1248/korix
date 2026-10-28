@@ -135,3 +135,33 @@ scripted provider, not a real model or real container validation.
 
 Reference mechanism inspected, not embedded:
 https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/problems/postgres_lock_contention_product_catalog.py
+
+## Fresh writes after repair
+
+Opt-in `data.acknowledged.timing: after-repair` with fixed primary `read_path`
+(such as `/records`) runs a bounded fresh CRUD proof only after ordinary repair
+checks pass. This first contract supports one declared table and an exact typed
+JSON array-of-rows read projection, ignoring row order but preserving multiplicity.
+Original and fresh primary-key identities must be disjoint. Existing original
+rows remain required; `preserve-original` is explicit. The data service itself
+must be selected for the restart probe. Recovery and lock combinations are refused.
+It selects a separate timing for the existing declaration, not concurrent old
+ACK plus fresh work in one run.
+
+Each POST has private fsynced intent/receipt and no retry. A confirmed4xx rejection
+is scored as a broken fresh write; transport/5xx/receipt uncertainty is unscored.
+An exact201 without backing rows or wrong inserted values is a scored content
+failure. After direct backing rows pass, the controller requires exact app
+readback, records its private digest-bound confirmation, regrades constraints,
+restarts the selected database, and repeats app readback plus direct contents.
+This catches read-only repairs and apparent success without persistent writes.
+Public `fresh_work` retains counts/verdicts, not row values or paths. API history
+reopens passed/failed/cancelled runs. Positive actual PG/HTTP/Python-LangGraph
+source-repair tests and write-rejected/false201/wrong-row/lost-receipt/restart-loss
+negatives pass locally with simulated Docker and scripted model choices.
+This is synthetic CRUD proof, not multi-table transactions, checkout, payments,
+replicas, exactly-once production delivery or general imported application proof.
+
+Reference workflow distinctions inspected, not embedded:
+https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/oracles/apps/gitea/application.py
+https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/oracles/application_recovery.py
