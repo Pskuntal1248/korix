@@ -26,6 +26,7 @@ type Build struct {
 	Dockerfile string `json:"dockerfile"`
 }
 type Service struct {
+	ReadinessType   string            `json:"readiness_type,omitempty"`
 	Environment     map[string]string `json:"-"` // explicit non-secret startup config, never public declaration values
 	EnvironmentKeys []string          `json:"environment_keys,omitempty"`
 	ReadinessPath   string            `json:"readiness_path,omitempty"`
@@ -109,6 +110,12 @@ func Compile(services []Service, p Policy, caps Capabilities) (Prepared, error) 
 		sort.Strings(s.EnvironmentKeys)
 		if !idRE.MatchString(s.ID) || ids[s.ID] {
 			return Prepared{}, fmt.Errorf("invalid or duplicate service %q", s.ID)
+		}
+		if s.ReadinessType != "" && s.ReadinessType != "tcp" {
+			return Prepared{}, errors.New("unsupported readiness type")
+		}
+		if s.ReadinessType == "tcp" && (s.ReadinessPath != "" || s.Port < 1) {
+			return Prepared{}, errors.New("TCP readiness requires one port and no HTTP path")
 		}
 		ids[s.ID] = true
 		if (s.Image == "") == (s.Build == nil) {
