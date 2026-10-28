@@ -69,6 +69,9 @@ func TestTCPDependencySharedLifecycleActualOperation(t *testing.T) {
 			if a[1] != "inspect" {
 				return "", nil
 			}
+			if a[3] == dockerbackend.RunningStateFormat {
+				return `{"running":true}`, nil
+			}
 			if a[3] == dockercli.InvariantFormat {
 				return `{"image":"sha256:` + strings.Repeat("a", 64) + `","memory":1,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
 			}
