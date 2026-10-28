@@ -165,3 +165,11 @@ replicas, exactly-once production delivery or general imported application proof
 Reference workflow distinctions inspected, not embedded:
 https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/oracles/apps/gitea/application.py
 https://raw.githubusercontent.com/SREGym/SREGym/main/sregym/conductor/oracles/application_recovery.py
+
+Fresh identity guard: immediately before the POST sequence the controller checks
+original backing rows, selected volume/cluster and that every planned fresh
+primary key is absent. A repair that precreates those keys cannot combine a
+false201 with old rows to pass. The fixed read-only PG query binds composite keys
+with typed values and rejects malformed evidence; SQLite uses its existing
+independent absent-identity helper. This is a point-in-time check, not isolation
+against a hostile application racing another writer.
