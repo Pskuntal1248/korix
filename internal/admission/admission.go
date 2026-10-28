@@ -13,6 +13,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
+	Recovery        *sqliterecovery.Plan     `json:"recovery,omitempty"`
 	Acknowledged    *ackwork.Plan            `json:"acknowledged,omitempty"`
 	Config          *configfile.Plan         `json:"config,omitempty"`
 	Data            *dataseed.Plan           `json:"data,omitempty"`
@@ -52,7 +54,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -150,6 +152,20 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
+	if s.App.Data != nil && s.App.Data.Recovery != nil {
+		if p.Data == nil || p.Graph == nil {
+			return p, errors.New("recovery requires seeded graph data")
+		}
+		recovery, e := sqliterecovery.Prepare(*s.App.Data.Recovery, *p.Graph, *p.Data)
+		if e != nil {
+			return p, e
+		}
+		p.Recovery = &recovery
+		if s.App.Config != nil && s.App.Config.Volume == recovery.Config.Volume {
+			return p, errors.New("archive volume separate from config")
+		}
+	}
+
 	if s.Diagnosis != nil && (p.Graph == nil || !ids[s.Diagnosis.Component]) {
 		return p, errors.New("diagnosis requires declared graph component")
 	}
@@ -169,6 +185,17 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	if s.Agent != nil {
 		for service, keys := range s.Agent.ServiceConfigKeys {
 			allowed := false
+			for _, tool := range s.Agent.Tools {
+				if tool == "restore_sqlite_backup" {
+					allowed := false
+					for _, id := range s.Agent.AllowedServices {
+						allowed = allowed || (p.Recovery != nil && id == p.Recovery.Config.Service)
+					}
+					if !allowed {
+						return p, errors.New("restore grant requires declared recovery service")
+					}
+				}
+			}
 			for _, id := range s.Agent.AllowedServices {
 				allowed = allowed || id == service
 			}
@@ -207,6 +234,12 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	for _, f := range resolved.Faults {
 		if !ids[f.Target] {
 			return p, errors.New("fault target missing from admitted app")
+		}
+		if f.Type == scenario.FaultSQLiteTableLoss {
+			if p.Recovery == nil || f.Target != p.Recovery.Config.Service || f.Target == s.App.Compose.Service || len(f.Params) != 0 || len(resolved.Faults) != 1 {
+				return p, errors.New("table-loss needs one declared nonprimary recovery target")
+			}
+			continue
 		}
 		if f.Type == scenario.FaultConfigKeyMissing {
 			if s.App.Config == nil || f.Target != s.App.Config.Service {
