@@ -237,7 +237,21 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 		}()
 	}
 
+	if mutatingTool(r.Tool) {
+		if guard, ok := s.Exec.(interface{ ActionConstraintError() error }); ok && guard.ActionConstraintError() != nil {
+			return http.StatusBadGateway, Response{Error: "controller action constraints are already failed"}
+		}
+	}
 	out, err := s.dispatch(ctx, r)
+	// Controller-only post-effect checkpoint. Even failed mutations may have effects.
+	if mutatingTool(r.Tool) {
+		if guard, ok := s.Exec.(interface{ CheckActionConstraints(context.Context) error }); ok {
+			if e := guard.CheckActionConstraints(ctx); e != nil {
+				return http.StatusBadGateway, Response{Error: "controller action constraints could not be confirmed"}
+			}
+		}
+	}
+
 	switch {
 	case errors.Is(err, errLLMBudget):
 		s.audit("refused: llm budget of %d used", s.Policy.Limits.MaxLLMCalls)
@@ -480,4 +494,12 @@ func (s *Server) renderEnv(env map[string]string) string {
 	}
 	fmt.Fprintf(&b, "(%d other variables set; names and values hidden)\n", hidden)
 	return b.String()
+}
+
+func mutatingTool(tool string) bool {
+	switch tool {
+	case ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
+		return true
+	}
+	return false
 }
