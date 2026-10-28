@@ -132,6 +132,9 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	if len(s.RestartProbe) > 0 {
 		add("restart-probe", "restart explicit services with current config/volumes, then repeat hidden functional/data/runtime/workload grading", s.Limits.Grade.Duration)
 	}
+	if v := s.Stability; v != nil {
+		add("repair-stability", fmt.Sprintf("after successful repair/restart, sample all hidden checks and available independent data/runtime/service oracles %d times at %s spacing; regression fails and unverifiable evidence is unscored", v.Samples, v.Interval.Duration), s.Limits.Grade.Duration)
+	}
 	add(PhaseTeardown, "remove containers, networks and injected faults", s.Limits.Teardown.Duration)
 	return p, nil
 }
