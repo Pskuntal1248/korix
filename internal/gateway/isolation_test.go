@@ -87,3 +87,21 @@ func TestSQLiteRestoreRequiresExplicitServiceAndRejectsPathsSQL(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func (f *reconnectFake) ReplayAcknowledgedWork(context.Context, string) (string, error) {
+	return "replayed", nil
+}
+func TestReplayRejectsArbitraryRowsPathsAndServices(t *testing.T) {
+	p, _ := NewPolicy([]string{ToolReplayAcknowledged}, nil, Limits{})
+	s := Server{Policy: p, Exec: &reconnectFake{}, AllowedServices: map[string]bool{"db": true}}
+	for _, args := range []map[string]string{{"service": "other"}, {"service": "db", "records": "caller-work"}, {"service": "db", "journal": "/host/file"}} {
+		_, v := s.Do(context.Background(), Request{Tool: ToolReplayAcknowledged, Args: args})
+		if v.OK {
+			t.Fatal("unscoped replay accepted")
+		}
+	}
+	_, v := s.Do(context.Background(), Request{Tool: ToolReplayAcknowledged, Args: map[string]string{"service": "db"}})
+	if !v.OK {
+		t.Fatal(v)
+	}
+}
