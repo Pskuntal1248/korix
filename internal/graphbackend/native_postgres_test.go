@@ -106,6 +106,8 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 	mountWrong := false
 	identityWrong := false
 	unavailable := false
+	lateReacquire := false
+	postRepairReads := 0
 	var apiProcess *exec.Cmd
 	var apiEnv, volume string
 	stopAPI := func() {
@@ -223,6 +225,27 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 				if unavailable {
 					return "", fmt.Errorf("direct DB unavailable")
 				}
+				if lateReacquire && strings.Contains(a[15], "json_build_object('table'") {
+					postRepairReads++
+					if postRepairReads == 4 {
+						contract := pglock.Contract{Run: b.RunID, Table: "records"}
+						sql, e := contract.HoldSQL(b.postgresPlan.Prepared)
+						if e != nil {
+							return "", e
+						}
+						cmd := exec.Command(filepath.Join(bin, "psql"), "-X", "-qAt", "-w", "-v", "ON_ERROR_STOP=1", "-h", sock, "-U", "postgres", "-d", "postgres", "-c", sql)
+						if e = cmd.Start(); e != nil {
+							return "", e
+						}
+						go cmd.Wait()
+						for i := 0; i < 100; i++ {
+							if _, e = contract.Inspect(c, b.postgresPlan.Prepared, sqlExec); e == nil {
+								break
+							}
+							time.Sleep(10 * time.Millisecond)
+						}
+					}
+				}
 				out, e := sqlExec(c, a[15])
 				if identityWrong && strings.Contains(a[15], "pg_control_system") {
 					var v map[string]any
@@ -272,7 +295,7 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 		modes = []string{"repair", "lost-accepted", "false-ack", "during-repair"}
 	}
 	if lock {
-		modes = []string{"repair", "no-repair", "wrong-target", "corrupt-data", "stable", "wrong-mount", "lost-receipt", "reacquired"}
+		modes = []string{"repair", "no-repair", "wrong-target", "corrupt-data", "wrong-mount", "lost-receipt", "reacquired", "late-lock"}
 	}
 	for repeat, mode := range modes {
 		pgStop()
@@ -363,7 +386,7 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 			s.Agent.AllowedServices = []string{"db"}
 			s.Limits.Agent.Duration = 90 * time.Second
 			s.Limits.Grade.Duration = 30 * time.Second
-			s.Stability = &scenario.Stability{Samples: 3, Interval: scenario.Duration{Duration: time.Second}}
+			s.Stability = &scenario.Stability{Samples: 5, Interval: scenario.Duration{Duration: 2 * time.Second}}
 			b.LockSink = func(ev pglock.Event) error {
 				if mode == "lost-receipt" && ev.State == "release_confirmed" {
 					return fmt.Errorf("disk unavailable")
@@ -375,6 +398,8 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 		mountWrong = false
 		identityWrong = false
 		unavailable = false
+		lateReacquire = false
+		postRepairReads = 0
 		hits := 0
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
@@ -527,6 +552,7 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 				}
 			}
 			if streamErr == nil {
+				lateReacquire = lock && mode == "late-lock"
 				mountWrong = mode == "wrong-mount"
 				identityWrong = mode == "wrong-cluster"
 				unavailable = mode == "oracle-unavailable"
@@ -547,7 +573,7 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 				if e != nil || !res.Passed || !res.Scored || res.FaultDataVerification == nil || res.FaultDataVerification.Passed || res.FaultDataVerification.Verified || res.FaultDataVerification.FaultScope == nil || !res.FaultDataVerification.FaultScope.Passed || res.DataVerification == nil || !res.DataVerification.Passed || res.Stability == nil || !res.Stability.Passed {
 					t.Fatalf("lock repair %+v %v", res, e)
 				}
-			} else if mode == "wrong-mount" || mode == "lost-receipt" || mode == "reacquired" {
+			} else if mode == "wrong-mount" || mode == "lost-receipt" || mode == "reacquired" || mode == "late-lock" {
 				if e == nil || res.Passed || res.Scored {
 					t.Fatalf("uncertain lock %+v %v", res, e)
 				}
