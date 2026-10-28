@@ -55,6 +55,9 @@ func TestLiveNativeCPUQuotaCLI(t *testing.T) {
 func TestLiveNativeCompositeIdentityCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, true)
 }
+func TestLiveNativeSQLiteRecoveryCLI(t *testing.T) {
+	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, false, false, false, true)
+}
 func TestLiveNativeMissingConfigCLI(t *testing.T) {
 	liveNative(t, true, true, false, false, false, true, false, false, false, true, true, false, true, true)
 }
@@ -77,6 +80,7 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	jsonIncident := len(cpuMode) >= 5 && cpuMode[4]
 	diagnosisMode := len(cpuMode) >= 6 && cpuMode[5]
 	missingConfig := len(cpuMode) >= 7 && cpuMode[6]
+	recoveryMode := len(cpuMode) >= 8 && cpuMode[7]
 	fileConfig := len(cpuMode) >= 3 && cpuMode[2]
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("Docker CLI required; test not verified")
@@ -125,7 +129,10 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 		if nativePort || isolation || cpu {
 			names = []string{"http_get", "service_status", "set_service_env", "http_get", "submit"}
 		}
-		if fileConfig {
+		if recoveryMode {
+			names[2] = "restore_sqlite_backup"
+		}
+		if fileConfig && !recoveryMode {
 			names[2] = "set_service_config"
 		}
 		if cpu {
@@ -166,6 +173,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 			args = `{"service":"db","key":"RECORDS_MODE","value":"ok"}`
 		}
 		if (isolation || cpu) && hits == 2 {
+			args = `{"service":"db"}`
+		}
+		if recoveryMode && hits == 2 {
 			args = `{"service":"db"}`
 		}
 		if diagnosisMode && hits == 4 {
@@ -232,6 +242,9 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	if diagnosisMode {
 		fixture = "test/multiservice/diagnosis-scenario.yaml"
 	}
+	if recoveryMode {
+		fixture = "test/multiservice/recovery-scenario.yaml"
+	}
 	if missingConfig {
 		fixture = "test/multiservice/missing-config-scenario.yaml"
 	}
@@ -293,7 +306,12 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 			t.Fatal("invalid actual image evidence", im)
 		}
 	}
-	if explicitSeed && (res.DataVerification == nil || !res.DataVerification.Verified || !res.DataVerification.Passed || res.DataVerification.TablesChecked != 1) {
+	if explicitSeed && (res.DataVerification == nil || !res.DataVerification.Verified || !res.DataVerification.Passed || res.DataVerification.TablesChecked != func() int {
+		if recoveryMode {
+			return 2
+		}
+		return 1
+	}()) {
 		t.Fatalf("direct database oracle evidence missing: %s", raw)
 	}
 	if (config || nativePort || isolation || cpu) && (res.FaultDataVerification == nil || !res.FaultDataVerification.Passed || res.FaultRuntimeInvariants == nil || !res.FaultRuntimeInvariants.Passed) {
@@ -343,6 +361,13 @@ func liveNative(t *testing.T, multiservice, explicitSeed, process, dependency, c
 	}
 	if fileConfig {
 		expectedTools = []string{"http_get", "service_status", "set_service_config", "submit"}
+	}
+	if recoveryMode {
+		expectedTools = []string{"http_get", "service_status", "restore_sqlite_backup", "submit"}
+		history, e := os.ReadFile(filepath.Join(outDir, "sqlite-recovery.jsonl"))
+		if e != nil || len(strings.Split(strings.TrimSpace(string(history)), "\n")) != 3 {
+			t.Fatal("archive/loss/restore evidence missing", e)
+		}
 	}
 	for _, tool := range expectedTools {
 		if !strings.Contains(string(audit), tool) {
