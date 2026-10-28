@@ -221,6 +221,18 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}
 	res.Baseline = &base
 
+	if s.App.Data != nil && s.App.Data.Recovery != nil && s.App.Data.Recovery.Snapshot == "before-acknowledged" {
+		if e := phase(ctx, l, "recovery-snapshot", s.Limits.Grade.Duration, func(c context.Context) error {
+			maker, ok := b.(interface{ PrepareRecoverySnapshot(context.Context) error })
+			if !ok {
+				return errors.New("recovery snapshot adapter unavailable")
+			}
+			return maker.PrepareRecoverySnapshot(c)
+		}); e != nil {
+			return fail(failure.Environment, "recovery_snapshot_unverified", e)
+		}
+	}
+
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
 		if e := phase(ctx, l, "acknowledged-work", s.Limits.Grade.Duration, func(c context.Context) error {
 			v, ok := b.(interface {
@@ -355,6 +367,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	} else if e := phase(ctx, l, plan.PhaseAgent, s.Limits.Agent.Duration, func(c context.Context) error {
 		return a.Run(c)
 	}); e != nil {
+		if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
+			return fail(failure.Environment, "recovery_evidence_unavailable", evidence.EvidenceError())
+		}
 		if errors.Is(e, context.DeadlineExceeded) {
 			return fail(failure.Agent, "agent_timeout", e)
 		}
@@ -368,6 +383,9 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 			return fail(fe.Class, fe.Reason, e)
 		}
 		return fail(failure.Agent, "agent_error", e)
+	}
+	if evidence, ok := b.(interface{ EvidenceError() error }); ok && evidence.EvidenceError() != nil {
+		return fail(failure.Environment, "recovery_evidence_unavailable", evidence.EvidenceError())
 	}
 
 	if s.Diagnosis != nil {
