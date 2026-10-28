@@ -1,0 +1,49 @@
+# Direct read-only seeded SQLite preservation
+
+HTTP record checks remain useful but cannot prove backing storage stayed intact:
+a service can return cached/correct-looking records while its database changed.
+For an admitted declarative SQLite seed, the controller now separately verifies
+the actual run-owned volume before fault injection and after repair, alongside
+HTTP/data behavior and runtime topology checks. `data_verification` in the engine
+result records verified/passed, checked-table count and expected fixture hash,
+never raw rows or SQL output. No agent tool can invoke or write this oracle.
+
+The fixed controller helper mounts only the admitted volume read-only, root
+filesystem read-only, network none, capabilities dropped, no-new-privileges,
+bounded CPU/memory/PIDs. Volume ownership labels are checked before the helper.
+Only fixed code and strict declarative fixture data are supplied, no caller SQL
+or scripts. It opens an existing non-symlink database in SQLite read-only mode,
+sets query_only and uses one read transaction. It checks integrity, declared
+column/type/primary-key schema and every seeded table's exact row multiset,
+including duplicate/extra rows. Reads are bounded to expected rows plus one.
+Missing table/schema mismatch is a verified failure; an inaccessible database,
+SQLite exception, invalid reply or helper identity/removal failure is unscored,
+not a guessed data-loss verdict. It never creates, resets or repairs the DB.
+
+The helper remains for actual image-ID inspection and is explicitly removed.
+Run teardown handles leftovers on failure. At baseline, any mismatch is an
+invalid/unscored setup. At final grade, verified changed data blocks a pass even
+if HTTP recovers; unreadable evidence remains unscored. Actor/root-cause
+attribution is not inferred. The original HTTP checks still run independently.
+
+This exact-seed policy rejects new records in declared tables. It is suitable
+for preserved fixtures, NOT a live transaction workload that intentionally adds
+work. Extra undeclared tables are not examined. It is not an acknowledged-write
+journal, cross-table business oracle, backup/replica verification, PostgreSQL or
+MySQL adapter, or general database importer. Live WAL/journal modes may require
+read-only shared-memory access the volume does not permit; those attempts fail
+unscored rather than weaken the mount or retry writable. Host death, concurrent
+writers and storage snapshots have their own limits; the result is the observed
+read transaction, not proof of continuous durability. The helper runs as root
+with dropped capabilities for existing root-owned fixture files; it is not a
+hostile-build sandbox. Use approved/synthetic fixture data, not production
+secrets, and preserve output/build-context isolation.
+
+Owning SREGym Gitea database recovery oracle compares actual database members
+and acknowledged records separately from app behavior. Korix implements this
+narrower SQLite fixture-preservation boundary, not its replicas/archive/git/
+acknowledged-journal mechanisms. Real local SQLite tests mutate/delete/append/
+drop records and verify the oracle changes no bytes; controller tests show
+healthy HTTP cannot mask data mismatch and unreadable storage is unscored.
+Fake-Docker tests cover owned read-only selection and helper failures. New
+real-Docker direct-oracle execution remains unverified here.
