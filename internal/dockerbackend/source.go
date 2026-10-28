@@ -48,6 +48,13 @@ func (b *Backend) ReadSource(c context.Context, name string) (string, error) {
 	if b.sourcePlan == nil || !b.sourcePlan.Allows(name) {
 		return "", errors.New("source outside editable scope")
 	}
+	if b.sourceErr != nil {
+		return "", errors.New("source candidate evidence unavailable")
+	}
+	if _, e := sourcerepair.VerifyCandidate(b.sourceDir, *b.sourcePlan); e != nil {
+		b.sourceErr = e
+		return "", e
+	}
 	raw, e := sourcerepair.Read(b.sourceDir, name)
 	return string(raw), e
 }
@@ -60,6 +67,10 @@ func (b *Backend) WriteSource(c context.Context, name, content string) (string, 
 	}
 	target := filepath.Join(b.sourceDir, filepath.FromSlash(name))
 	if _, e := sourcerepair.Read(b.sourceDir, name); e != nil {
+		return "", e
+	}
+	if _, e := sourcerepair.VerifyCandidate(b.sourceDir, *b.sourcePlan); e != nil {
+		b.sourceErr = e
 		return "", e
 	}
 	if e := b.sourceSink(sourcerepair.Event{Stage: "edit_intent", Sequence: b.sourceSequence}); e != nil {
@@ -96,7 +107,7 @@ func (b *Backend) WriteSource(c context.Context, name, content string) (string, 
 		b.sourceErr = e
 		return "", e
 	}
-	plan, e := sourcerepair.Prepare(b.sourceDir, b.sourcePlan.Config)
+	plan, e := sourcerepair.VerifyCandidate(b.sourceDir, *b.sourcePlan)
 	if e == nil {
 		e = b.sourceSink(sourcerepair.Event{Stage: "edited", Sequence: b.sourceSequence, SourceSHA256: plan.SHA256})
 	}
@@ -124,24 +135,10 @@ func (b *Backend) rebuildSource(c context.Context, stage string) (note string, e
 	if b.sourcePlan == nil || b.name == "" || b.sourceErr != nil || b.sourceSequence >= 4 {
 		return "", errors.New("source rebuild unavailable or four-candidate budget exhausted")
 	}
-	p, e := sourcerepair.Prepare(b.sourceDir, b.sourcePlan.Config)
+	p, e := sourcerepair.VerifyCandidate(b.sourceDir, *b.sourcePlan)
 	if e != nil {
+		b.sourceErr = e
 		return "", e
-	}
-	// All noneditable bytes, including Dockerfile, must remain original.
-	for _, f := range b.sourcePlan.Files {
-		if b.sourcePlan.Allows(f.Path) {
-			continue
-		}
-		found := false
-		for _, now := range p.Files {
-			if now.Path == f.Path && now.SHA256 == f.SHA256 {
-				found = true
-			}
-		}
-		if !found {
-			return "", errors.New("immutable source/build input changed")
-		}
 	}
 	b.sourceSequence++
 	image := "korix-source:" + b.RunID + "-" + string(rune('0'+b.sourceSequence))
@@ -163,6 +160,11 @@ func (b *Backend) rebuildSource(c context.Context, stage string) (note string, e
 	}
 	if _, e = b.Exec(c, args...); e != nil {
 		return "", errors.New("candidate build failed; running app unchanged")
+	}
+	afterBuild, e := sourcerepair.VerifyCandidate(b.sourceDir, *b.sourcePlan)
+	if e != nil || afterBuild.SHA256 != p.SHA256 {
+		b.sourceErr = errors.New("candidate changed during build")
+		return "", b.sourceErr
 	}
 	built, e := dockercli.ImageID(c, b.Exec, image)
 	if e != nil {
