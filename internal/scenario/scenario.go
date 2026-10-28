@@ -320,7 +320,9 @@ func (s *Scenario) ExpectedFailures() []string {
 // Workload is low-rate, bounded application traffic at stage boundaries.
 // Selected checks are hidden, read-only HTTP requests, not agent tools.
 type Workload struct {
-	Checks   []string `yaml:"checks"`
-	Samples  int      `yaml:"samples"`
-	Interval Duration `yaml:"interval"`
+	DuringRepair     bool     `yaml:"duringRepair,omitempty"`
+	MaxDuringSamples int      `yaml:"maxDuringSamples,omitempty"`
+	Checks           []string `yaml:"checks"`
+	Samples          int      `yaml:"samples"`
+	Interval         Duration `yaml:"interval"`
 }
