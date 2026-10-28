@@ -155,3 +155,28 @@ operator configuration, restart behavior and limits. This does not enable public
 uploads, code-only inference or model execution. Earlier statements limiting
 Start to startup-preconfigured experiments are superseded for these admitted
 private registrations; all execution and evidence boundaries remain in force.
+
+## Point-in-time history export
+
+GET `/v1/runs/{id}/export` returns an authenticated JSON attachment with version
+`korix/history-export-v1alpha1`. Record and ordered events are read under one
+store lock. It includes the same browser-safe result, per-check summaries,
+value-free action rows, provider usage if present, phase/sample events, cleanup
+state and explicit missing-evidence statements. There is no filesystem path or
+arbitrary artifact selector. Unknown event payloads are omitted, not forwarded.
+The response is `no-store` and uses the existing bearer/Host/Origin checks.
+
+Coverage records whether the run was terminal at capture, whether a result
+exists, event count/last sequence, omitted payload count and the recorded cleanup
+state. Active exports are explicitly partial. Failed/cancelled runs remain
+exportable; interrupted attempts retain unknown cleanup and no invented result.
+Corrupt/torn/nonsequential events return409 rather than a deceptively complete
+export. A downloaded export is a snapshot, not a live subscription.
+
+Raw logs, prompts, tool arguments/output, hidden-check labels and source bytes
+remain omitted. The export is not complete detailed history, reproducibility
+proof, an invoice or evidence that every private artifact exists. Missing usage
+is unknown, never zero. Tests cover actual cancel/reopen, restart-to-interrupted,
+concurrent snapshots, all terminal states and corrupt/secret-bearing payloads.
+The joined own-app API test exports successful and failed shared-runner history
+after reopen with actual local Python; its Docker backend remains simulated.
