@@ -132,3 +132,8 @@ source paths/content/digests. The test runs actual trusted Python app/TCP/SQLite
 and scripted Python tool protocol processes; Docker replies and repair choices
 are simulated. The existing API still rejects model execution, and this adds
 no real Docker, native-model intelligence or general application support.
+
+Optional [repair stability](repair-stability.md) extends the joined fixed-source
+graph flow beyond one passing restart. Native actual-process tests catch late
+SQLite corruption, other-service runtime drift and dependency readiness loss;
+production API/history retains stable/regressed/cancelled stability evidence.
