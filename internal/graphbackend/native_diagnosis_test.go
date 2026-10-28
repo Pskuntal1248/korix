@@ -352,7 +352,7 @@ func TestNativeDiagnosisGraphWithFakeDocker(t *testing.T) {
 			if res.DataVerification == nil || !res.DataVerification.Passed {
 				t.Fatal("failed operation lost data evidence")
 			}
-			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" || hits != 6 {
+			if e == nil || res.Passed || !res.Scored || res.Reason != "runtime_invariant_violated" || hits != 6 || res.RepairPassed == nil || *res.RepairPassed {
 				t.Fatalf("no-repair false pass result=%+v err=%v", res, e)
 			}
 		} else if mode == "corrupt-data" || mode == "missing-original" || mode == "missing-ack" || mode == "changed-ack" {
