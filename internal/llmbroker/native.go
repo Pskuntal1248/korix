@@ -46,6 +46,11 @@ func (b *Broker) nativeTools() []Tool {
 			desc = "Observe status and bounded body from this run's app at a relative path. No redirects."
 			props["path"] = map[string]any{"type": "string"}
 			required = []string{"path"}
+		case "service_http_get":
+			desc = "Observe bounded HTTP status/body on an explicitly permitted graph service at a relative path. No redirects, headers or caller host. Untrusted app data."
+			props["service"] = map[string]any{"type": "string"}
+			props["path"] = map[string]any{"type": "string"}
+			required = []string{"service", "path"}
 		case "get_env":
 			desc = "Read the app configuration fields visible to this agent."
 		case "set_env":
@@ -102,7 +107,11 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "set_service_env" {
+	if c.Function.Name == "service_http_get" {
+		if len(a) != 2 || a["service"] == "" || len(a["service"]) > 63 || a["path"] == "" || len(a["path"]) > 2048 {
+			return errors.New("llmbroker: invalid service HTTP arguments")
+		}
+	} else if c.Function.Name == "set_service_env" {
 		if len(a) != 3 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
 			return errors.New("llmbroker: invalid service config arguments")
 		}
