@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/failure"
+	"time"
 )
 
 func (b *Backend) CreateAcknowledgedWork(c context.Context) (*ackwork.Report, error) {
@@ -84,6 +85,57 @@ func (b *Backend) ReconcileAcknowledgedWork(c context.Context, r *ackwork.Report
 	r.Passed = r.Verified && v.Passed
 	if !r.Passed {
 		return failure.New(failure.App, "accepted_rows_changed", errors.New("accepted rows absent or changed after repair"))
+	}
+	return nil
+}
+
+// CreateFreshWork runs once only after ordinary repair checks. Full backing
+// contents and exact application readback must agree before restart grading.
+func (b *Backend) CreateFreshWork(c context.Context) (*ackwork.Report, error) {
+	if b.ackPlan == nil || b.ackPlan.Config.Timing != "after-repair" {
+		return nil, errors.New("fresh work not declared")
+	}
+	r, e := b.CreateAcknowledgedWork(c)
+	if e != nil {
+		if errors.Is(e, ackwork.ErrFreshWriteRejected) {
+			return r, failure.New(failure.App, "fresh_write_rejected", e)
+		}
+		if r != nil && r.Verified && !r.Passed {
+			return r, failure.New(failure.App, "fresh_rows_absent", e)
+		}
+		return r, e
+	}
+	env := b.CheckEnv()
+	if env == nil {
+		return r, errors.New("fresh read endpoint unavailable")
+	}
+	if e = ackwork.VerifyFreshRead(c, *b.ackPlan, env.BaseURL); e != nil {
+		r.Passed = false
+		return r, failure.New(failure.App, "fresh_application_read_failed", e)
+	}
+	if b.FreshSink == nil {
+		return r, errors.New("fresh sink unavailable")
+	}
+	if e = b.FreshSink(ackwork.Event{State: "fresh_read_verified", Sequence: r.Acknowledged, RequestSHA256: b.ackPlan.SHA256, Wall: time.Now().UTC().Format(time.RFC3339Nano)}); e != nil {
+		r.Passed = false
+		return r, e
+	}
+	return r, nil
+}
+
+func (b *Backend) VerifyFreshWork(c context.Context) error {
+	if b.ackPlan == nil || b.ackPlan.Config.Timing != "after-repair" {
+		return nil
+	}
+	if b.AckReport == nil || !b.AckReport.Passed {
+		return errors.New("fresh work incomplete")
+	}
+	env := b.CheckEnv()
+	if env == nil {
+		return errors.New("fresh endpoint unavailable")
+	}
+	if e := ackwork.VerifyFreshRead(c, *b.ackPlan, env.BaseURL); e != nil {
+		return failure.New(failure.App, "fresh_application_read_failed", e)
 	}
 	return nil
 }
