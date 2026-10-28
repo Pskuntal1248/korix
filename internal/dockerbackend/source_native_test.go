@@ -28,11 +28,21 @@ type sourceAgent func(context.Context) error
 
 func (f sourceAgent) Run(c context.Context) error { return f(c) }
 
-// Generated trusted fixture executes as actual Python; all Docker replies are simulated.
-func TestNativeSourceRepairWithFakeDocker(t *testing.T) {
+// Trusted fixtures execute actual Python or Node; all Docker replies are simulated.
+func TestNativeSourceRepairWithFakeDocker(t *testing.T)     { nativeSourceRepair(t, false) }
+func TestNativeNodeSourceRepairWithFakeDocker(t *testing.T) { nativeSourceRepair(t, true) }
+func nativeSourceRepair(t *testing.T, nodeApp bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit native Python required")
+	}
+	node := ""
+	if nodeApp {
+		var e error
+		node, e = exec.LookPath("node")
+		if e != nil {
+			t.Fatal("explicit Node native compatibility check requires node")
+		}
 	}
 	repo, _ := filepath.Abs("../..")
 	good := `import http.server,os
@@ -43,14 +53,30 @@ class H(http.server.BaseHTTPRequestHandler):
 MODE='ok'
 http.server.HTTPServer(('127.0.0.1',int(os.environ['PORT'])),H).serve_forever()
 `
+	sourceFile := "app.py"
+	baseImage := "python:3.12-slim"
+	command := []string{"python", "app.py"}
+	appRuntime := python
+	if nodeApp {
+		b, e := os.ReadFile(filepath.Join(repo, "test/node-source/server.js"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		good = string(b)
+		sourceFile = "server.js"
+		baseImage = "node:22-alpine"
+		command = []string{"node", "server.js"}
+		appRuntime = node
+	}
 	broken := strings.Replace(good, "MODE='ok'", "MODE='broken'", 1)
 	for _, mode := range []string{"repair", "wrong-repair", "no-rebuild", "restart-regression", "prepared-source"} {
 		t.Run(mode, func(t *testing.T) {
 			project := t.TempDir()
 			os.Mkdir(filepath.Join(project, "app"), 0700)
 			os.Mkdir(filepath.Join(project, "agent"), 0700)
-			os.WriteFile(filepath.Join(project, "app/Dockerfile"), []byte("FROM python:3.12-slim\nCOPY app.py /app.py\nCMD [\"python\",\"/app.py\"]\n"), 0600)
-			os.WriteFile(filepath.Join(project, "app/app.py"), []byte(good), 0600)
+			argv, _ := json.Marshal(command)
+			os.WriteFile(filepath.Join(project, "app/Dockerfile"), []byte("FROM "+baseImage+"\nWORKDIR /app\nCOPY "+sourceFile+" .\nCMD "+string(argv)+"\n"), 0600)
+			os.WriteFile(filepath.Join(project, "app/"+sourceFile), []byte(good), 0600)
 			os.WriteFile(filepath.Join(project, "broken.py"), []byte(broken), 0600)
 			os.WriteFile(filepath.Join(project, "agent/Dockerfile"), []byte("FROM scratch\n"), 0600)
 			yml := `apiVersion: korix/onboarding-v1alpha1
@@ -75,14 +101,30 @@ preserve: [unrelated]
 restart: [app]
 limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 `
+			if nodeApp {
+				records, e := os.ReadFile(filepath.Join(repo, "test/node-source/records.json"))
+				if e != nil {
+					t.Fatal(e)
+				}
+				os.WriteFile(filepath.Join(project, "app/records.json"), records, 0600)
+				os.WriteFile(filepath.Join(project, "records.json"), records, 0600)
+				yml = strings.Replace(yml, "inputs: [Dockerfile, app.py]", "inputs: [Dockerfile, app.py, records.json]", 1)
+				yml = strings.Replace(yml, "id: unrelated, type: http, path: /unrelated", "id: unrelated, type: http, path: /unrelated, jsonEquals: '[{\"id\":1,\"value\":\"node-owned-record\"},{\"id\":2,\"value\":\"preserved-record\"}]'", 1)
+			}
+			if nodeApp {
+				yml = strings.ReplaceAll(yml, "app.py", sourceFile)
+			}
 			if mode == "repair" {
 				yml += "workload: {duringRepair: true, maxDuringSamples: 6, samples: 2, interval: 1s, checks: [business]}\n"
 			}
 			originalProject := project
 			if mode == "prepared-source" {
-				os.WriteFile(filepath.Join(project, "app.py"), []byte(good), 0600)
+				os.WriteFile(filepath.Join(project, sourceFile), []byte(good), 0600)
 				os.WriteFile(filepath.Join(project, "agent/agent.py"), []byte("test agent"), 0600)
-				spec := sourceprep.Spec{BaseImage: "python:3.12-slim", Files: []string{"app.py"}, FixtureFiles: []string{"broken.py"}, Command: []string{"python", "app.py"}, Port: 8080, AgentContext: "agent", AgentFiles: []string{"agent/Dockerfile", "agent/agent.py"}}
+				spec := sourceprep.Spec{BaseImage: baseImage, Files: []string{sourceFile}, FixtureFiles: []string{"broken.py"}, Command: command, Port: 8080, AgentContext: "agent", AgentFiles: []string{"agent/Dockerfile", "agent/agent.py"}}
+				if nodeApp {
+					spec.Files = append(spec.Files, "records.json")
+				}
 				plan, e := sourceprep.Prepare(context.Background(), project, spec)
 				if e != nil {
 					t.Fatal(e)
@@ -118,6 +160,7 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			current := "sha256:" + strings.Repeat("a", 64)
 			images := map[string]string{}
 			sources := map[string]string{}
+			contexts := map[string]string{}
 			serial := 0
 			stop := func() {
 				if proc != nil {
@@ -136,7 +179,12 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 				}
 				port = strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 				ln.Close()
-				proc = exec.Command(python, "-c", sources[image])
+				if nodeApp {
+					proc = exec.Command(appRuntime, "-e", sources[image])
+					proc.Dir = contexts[image]
+				} else {
+					proc = exec.Command(appRuntime, "-c", sources[image])
+				}
 				proc.Env = []string{"PATH=" + os.Getenv("PATH"), "PORT=" + port, "BOOT_MARKER=" + marker}
 				if e = proc.Start(); e != nil {
 					return "", e
@@ -178,8 +226,9 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 					for i, x := range a {
 						if x == "-t" {
 							images[a[i+1]] = id
-							content, _ := os.ReadFile(filepath.Join(a[len(a)-1], "app.py"))
+							content, _ := os.ReadFile(filepath.Join(a[len(a)-1], sourceFile))
 							sources[id] = string(content)
+							contexts[id] = a[len(a)-1]
 						}
 					}
 				case "image":
@@ -220,11 +269,19 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 					Messages []llmbroker.Message `json:"messages"`
 				}
 				json.NewDecoder(r.Body).Decode(&req)
+				if nodeApp && hits == 0 {
+					if _, e := b.WriteSource(context.Background(), "records.json", `[]`); e == nil {
+						t.Error("immutable module input writable")
+					}
+					if _, e := b.ReadSource(context.Background(), "../fixtures/broken.py"); e == nil {
+						t.Error("hidden replacement source readable")
+					}
+				}
 				if mode == "repair" && hits == 0 {
 					time.Sleep(1200 * time.Millisecond)
 				}
 				names := []string{"http_get", "read_source", "write_source", "rebuild_app", "http_get", "submit"}
-				args := []string{`{"path":"/business"}`, `{"path":"app.py"}`, "", `{}`, `{"path":"/business"}`, `{}`}
+				args := []string{`{"path":"/business"}`, fmt.Sprintf(`{"path":%q}`, sourceFile), "", `{}`, `{"path":"/business"}`, `{}`}
 				content := good
 				if mode == "restart-regression" {
 					content = strings.Replace(good, "MODE='ok'", `MODE='ok'
@@ -232,10 +289,13 @@ marker=os.environ['BOOT_MARKER']
 if os.path.exists(marker): MODE='broken'
 else: open(marker,'w').close()`, 1)
 				}
+				if nodeApp && mode == "restart-regression" {
+					content = strings.Replace(good, "MODE='ok'", `MODE='ok'; const fs=require('fs'); const marker=process.env.BOOT_MARKER; if(fs.existsSync(marker)) MODE='broken'; else fs.writeFileSync(marker,'boot');`, 1)
+				}
 				if mode == "wrong-repair" {
 					content = broken
 				}
-				encoded, _ := json.Marshal(map[string]string{"path": "app.py", "content": content})
+				encoded, _ := json.Marshal(map[string]string{"path": sourceFile, "content": content})
 				args[2] = string(encoded)
 				if mode == "no-rebuild" {
 					names[3] = "http_get"
@@ -311,7 +371,7 @@ else: open(marker,'w').close()`, 1)
 					t.Fatal("restart regrade missing", result.RestartProbe)
 				}
 			}
-			original, _ := os.ReadFile(filepath.Join(originalProject, "app/app.py"))
+			original, _ := os.ReadFile(filepath.Join(originalProject, "app/"+sourceFile))
 			if string(original) != good || hits != 6 || len(events) < 8 {
 				t.Fatal("private source/evidence/native flow", hits, len(events))
 			}
