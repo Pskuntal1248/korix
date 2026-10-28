@@ -20,10 +20,11 @@ type ComposeSubset struct {
 	Volumes  map[string]map[string]any `yaml:"volumes,omitempty"`
 }
 type composeService struct {
-	Readiness string      `yaml:"x-korix-readiness,omitempty"`
-	Image     string      `yaml:"image,omitempty"`
-	Build     *BuildInput `yaml:"build,omitempty"`
-	DependsOn []string    `yaml:"depends_on,omitempty"`
+	Environment map[string]string `yaml:"environment,omitempty"`
+	Readiness   string            `yaml:"x-korix-readiness,omitempty"`
+	Image       string            `yaml:"image,omitempty"`
+	Build       *BuildInput       `yaml:"build,omitempty"`
+	DependsOn   []string          `yaml:"depends_on,omitempty"`
 	// Only explicit container ports, not caller-chosen host exposure.
 	Expose    []int     `yaml:"expose,omitempty"`
 	Volumes   []string  `yaml:"volumes,omitempty"`
@@ -55,6 +56,21 @@ func plainTree(n *yaml.Node) error {
 	}
 	if n.Kind == yaml.ScalarNode && (n.Value == "<<" || strings.Contains(n.Value, "$")) {
 		return errors.New("Compose merges and interpolation unsupported; supply explicit prepared values")
+	}
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == "environment" {
+				env := n.Content[i+1]
+				if env.Kind != yaml.MappingNode {
+					return errors.New("environment must be explicit literal string mapping")
+				}
+				for _, item := range env.Content {
+					if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+						return errors.New("environment keys/values must be explicit strings")
+					}
+				}
+			}
+		}
 	}
 	for _, c := range n.Content {
 		if e := plainTree(c); e != nil {
@@ -95,7 +111,7 @@ func PrepareCompose(input []byte, p Policy, caps Capabilities) (ComposePlan, err
 	out.Mounts = map[string][]Mount{}
 	used := map[string]bool{}
 	for id, cs := range c.Services {
-		s := Service{ID: id, Image: cs.Image, DependsOn: cs.DependsOn, State: "ephemeral", Resources: cs.Resources, ReadinessPath: cs.Readiness}
+		s := Service{Environment: cs.Environment, ID: id, Image: cs.Image, DependsOn: cs.DependsOn, State: "ephemeral", Resources: cs.Resources, ReadinessPath: cs.Readiness}
 		if len(cs.Expose) > 1 {
 			return out, fmt.Errorf("service %s: multiple ports need explicit endpoint mapping", id)
 		}
