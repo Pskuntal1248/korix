@@ -66,14 +66,19 @@ func (s *Scenario) ResolveIncident() (*Scenario, *IncidentRecipe, error) {
 			return nil, nil, fmt.Errorf("table-loss incident needs explicit seeded dependency recovery and no config params")
 		}
 		allowed, tool, found := false, false, false
+		replay := false
 		for _, id := range s.Agent.AllowedServices {
 			allowed = allowed || id == i.Target
 		}
 		for _, t := range s.Agent.Tools {
 			tool = tool || t == "restore_sqlite_backup"
+			replay = replay || t == "replay_acknowledged_work"
 		}
 		for _, c := range s.Checks {
 			found = found || c.ID == i.ExpectedCheck
+		}
+		if s.App.Data.Recovery.Snapshot == "before-acknowledged" && !replay {
+			return nil, nil, fmt.Errorf("stale archive requires explicit replay tool")
 		}
 		if !allowed || !tool || !found || len(s.Preserve) == 0 {
 			return nil, nil, fmt.Errorf("table-loss incident needs explicit restore service grant, symptom and preservation")
