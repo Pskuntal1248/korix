@@ -318,7 +318,7 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 		modes = []string{"repair", "no-repair", "wrong-target", "corrupt-data", "wrong-mount", "lost-receipt", "reacquired", "late-lock"}
 	}
 	if fresh {
-		modes = []string{"repair", "write-broken", "false-ack", "wrong-write", "lost-receipt", "lost-fresh-confirmation", "restart-loss"}
+		modes = []string{"repair", "write-broken", "false-ack", "wrong-write", "lost-receipt", "lost-fresh-confirmation", "restart-loss", "precreated-false-ack"}
 	}
 	for repeat, mode := range modes {
 		pgStop()
@@ -397,7 +397,7 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 					s.Checks[i].Body = "declared-second-record"
 				}
 			}
-			falseAck = mode == "false-ack"
+			falseAck = mode == "false-ack" || mode == "precreated-false-ack"
 			writeBroken = fresh && mode == "write-broken"
 			wrongWrite = fresh && mode == "wrong-write"
 			restartLoss = fresh && mode == "restart-loss"
@@ -555,6 +555,19 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 					return fmt.Errorf("test mutation failed %s: %w", out, e)
 				}
 			}
+			if fresh && streamErr == nil && mode == "precreated-false-ack" {
+				for _, table := range b.ackPlan.Prepared.Fixture.Tables {
+					for _, row := range table.Rows {
+						var id int
+						var value string
+						json.Unmarshal(row[0], &id)
+						json.Unmarshal(row[1], &value)
+						if _, e := sqlExec(c, fmt.Sprintf("INSERT INTO records VALUES(%d,'%s')", id, strings.ReplaceAll(value, "'", "''"))); e != nil {
+							return e
+						}
+					}
+				}
+			}
 			if streamErr == nil && mode == "lost-accepted" {
 				if _, e := sqlExec(c, "DELETE FROM records WHERE id=11;"); e != nil {
 					return e
@@ -612,7 +625,7 @@ func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 				if e != nil || !res.Passed || !res.Scored || res.FreshWork == nil || !res.FreshWork.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
 					t.Fatalf("fresh pass %+v %v", res, e)
 				}
-			} else if mode == "wrong-write" || mode == "restart-loss" || mode == "false-ack" || mode == "write-broken" {
+			} else if mode == "wrong-write" || mode == "restart-loss" || mode == "false-ack" || mode == "write-broken" || mode == "precreated-false-ack" {
 				if e == nil || res.Passed || !res.Scored {
 					t.Fatalf("fresh data negative %s %+v %v", mode, res, e)
 				}
