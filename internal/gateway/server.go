@@ -212,7 +212,7 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if r.Tool == ToolSetServiceEnv && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "service config outside write scope"}
 	}
-	if (r.Tool == ToolReplayAcknowledged || r.Tool == ToolRestoreSQLite || r.Tool == ToolRestoreServiceCPU || r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
+	if (r.Tool == ToolReplayAcknowledged || r.Tool == ToolRestoreSQLite || r.Tool == ToolRestoreServiceCPU || r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceMetrics || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
 		return http.StatusForbidden, Response{Error: "service outside this agent scope"}
 	}
 	s.mu.Lock()
@@ -364,6 +364,14 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return "", errNotBuilt
 		}
 		return observer.ServiceHTTPGet(ctx, r.Args["service"], r.Args["path"])
+	case ToolServiceMetrics:
+		observer, ok := s.Exec.(interface {
+			ServiceMetrics(context.Context, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return observer.ServiceMetrics(ctx, r.Args["service"])
 	case ToolServiceLogs:
 		logs, ok := s.Exec.(interface {
 			ServiceLogs(context.Context, string) (string, error)
