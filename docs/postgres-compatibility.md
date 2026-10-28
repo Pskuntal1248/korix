@@ -197,3 +197,32 @@ pass/fail/cancel/reopen checks cover this joined path. Lost old rows, rejected o
 false fresh writes, lost fresh receipts/confirmation, and old or fresh rows lost
 at restart fail. Docker/model choices remain simulated; this is bounded
 synthetic continuity, not general transactions or replica durability.
+
+
+## Contention with accepted and fresh work
+
+The lock incident can now join that continuity contract. Original
+`data.acknowledged` uses the default pre-fault timing only. All accepted rows are
+independently checked before the lock, then belong to the full combined oracle
+after release. Optional `data.fresh` creates new, disjoint identities after the
+ordinary repair checks. Writes at `after-fault`, `during-repair` or standalone
+`after-repair` in the original declaration remain refused for this incident.
+There is no attempt to write through a deliberately exclusive table lock.
+
+The fresh application read has one explicitly declared write table, selected
+from its fixture, even when the backing fixture also declares other tables.
+It requires every original, old accepted and fresh row in that table, with exact
+typed values and multiplicity. The full independent backing oracle still checks
+all declared tables, including the required unaffected table. It is not enough
+to release a lock, serve cached rows, retain only old work, or silently lose
+unrelated data. Restart and the lock's five samples spanning at least eight
+seconds still apply. Separate receipt/confirmation/history contracts are
+unchanged.
+
+Actual local PostgreSQL/app/Python tests exercise pre-fault accepted rows,
+confirmed blocking, scoped native release, fresh writes/readback and
+restart/stability. Negatives include old/unrelated row loss, rejected or false
+fresh writes, missing release/fresh evidence, restart row loss and no/wrong-target
+repair. Authenticated API pass/fail/cancel/reopen retains the separate summaries
+and private journals. Container/model choices remain simulated; this does not
+add real Docker evidence, production workload durability or general lock repair.
