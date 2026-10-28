@@ -4,6 +4,8 @@
 package admission
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,17 +26,18 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
-	Source          *sourcerepair.Plan       `json:"source,omitempty"`
-	Recovery        *sqliterecovery.Plan     `json:"recovery,omitempty"`
-	Acknowledged    *ackwork.Plan            `json:"acknowledged,omitempty"`
-	Config          *configfile.Plan         `json:"config,omitempty"`
-	Data            *dataseed.Plan           `json:"data,omitempty"`
-	APIVersion      string                   `json:"api_version"`
-	Runtime         string                   `json:"runtime"`
-	Runnable        bool                     `json:"runnable"`
-	Policy          application.Policy       `json:"-"`
-	Graph           *application.ComposePlan `json:"graph,omitempty"`
-	MissingEvidence []string                 `json:"missing_evidence"`
+	SourceFaultSHA256 string                   `json:"source_fault_sha256,omitempty"`
+	Source            *sourcerepair.Plan       `json:"source,omitempty"`
+	Recovery          *sqliterecovery.Plan     `json:"recovery,omitempty"`
+	Acknowledged      *ackwork.Plan            `json:"acknowledged,omitempty"`
+	Config            *configfile.Plan         `json:"config,omitempty"`
+	Data              *dataseed.Plan           `json:"data,omitempty"`
+	APIVersion        string                   `json:"api_version"`
+	Runtime           string                   `json:"runtime"`
+	Runnable          bool                     `json:"runnable"`
+	Policy            application.Policy       `json:"-"`
+	Graph             *application.ComposePlan `json:"graph,omitempty"`
+	MissingEvidence   []string                 `json:"missing_evidence"`
 }
 
 func LoadPolicy(path string) (application.Policy, error) {
@@ -322,6 +325,8 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			if e != nil || len(b) == 0 || strings.ContainsRune(string(b), 0) {
 				return p, errors.New("replacement source fixture unavailable")
 			}
+			h := sha256.Sum256(b)
+			p.SourceFaultSHA256 = hex.EncodeToString(h[:])
 			continue
 		}
 		if f.Type == scenario.FaultProcessKill {
