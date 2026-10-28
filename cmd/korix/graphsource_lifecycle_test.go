@@ -1,0 +1,485 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/dockerbackend"
+	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/execution"
+	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/graphbackend"
+	"github.com/Pskuntal1248/korix/internal/localapi"
+	"github.com/Pskuntal1248/korix/internal/runstore"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
+	"go.yaml.in/yaml/v3"
+	"io"
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Production authenticated onboarding/run/result/export/reopen with the production
+// graph/source backends and actual app/TCP/SQLite/Python protocol processes.
+// Docker replies and agent choices are simulated. No model calls or Docker proof.
+func TestGraphSourceAPIProductionLifecycle(t *testing.T) {
+	python := os.Getenv("KORIX_NATIVE_PYTHON")
+	if python == "" {
+		t.Skip("explicit pinned Python required")
+	}
+	for _, mode := range []string{"passed", "failed", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			root, e := filepath.Abs("../..")
+			if e != nil {
+				t.Fatal(e)
+			}
+			repo := root
+			root = t.TempDir()
+			for _, p := range []string{"test/multiservice/cpu-quota-compose.yaml", "test/multiservice/cpu-quota-scenario.yaml", "test/multiservice/tcp-db/Dockerfile", "test/multiservice/tcp-db/app.py", "test/multiservice/tcp-api/Dockerfile", "test/multiservice/tcp-api/app.py", "test/multiservice/seed.json", "test/multiservice/runtime-policy.json", "test/agent-llm/agent/Dockerfile", "test/agent-llm/agent/agent.py"} {
+				b, e := os.ReadFile(filepath.Join(repo, p))
+				if e != nil {
+					t.Fatal(e)
+				}
+				os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0700)
+				os.WriteFile(filepath.Join(root, p), b, 0600)
+			}
+			good, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
+			bad := strings.Replace(string(good), `mode = os.environ.get("RECORDS_MODE", "ok")`, `mode = "broken"`, 1)
+			os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
+			raw, e := os.ReadFile(filepath.Join(root, "test/multiservice/cpu-quota-scenario.yaml"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			s, e := scenario.Parse(strings.NewReader(string(raw)))
+			if e != nil {
+				t.Fatal(e)
+			}
+
+			s.Agent.Task = "The application operation is failing. Investigate using available tools, repair the cause, then submit."
+			s.Agent.LLM = nil
+			s.Agent.Tools = []string{"http_get", "service_status", "read_source", "write_source", "rebuild_app", "submit"}
+			s.RestartProbe = []string{"db"}
+			cfg := &sourcerepair.Config{Service: "db", Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}}
+			profile, e := yaml.Marshal(map[string]any{"apiVersion": "korix/onboarding-v1alpha1", "name": "graph-source", "source": cfg, "compose": s.App.Compose.File, "primary": s.App.Compose.Service, "incident": scenario.Incident{ID: "source-behavior-regression", Version: "2", Target: "db", Key: "app.py", Value: "broken.py", ExpectedCheck: "up"}, "agent": s.Agent, "checks": s.Checks, "preserve": s.Preserve, "data": s.App.Data, "restart": s.RestartProbe, "limits": s.Limits})
+			if e != nil {
+				t.Fatal(e)
+			}
+			var dbEnv, volume string
+			database := filepath.Join(t.TempDir(), "records.sqlite")
+			reserve := func() string {
+				ln, e := net.Listen("tcp", "127.0.0.1:0")
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer ln.Close()
+				return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+			}
+			dbPort, apiPort := reserve(), reserve()
+			var dbProcess *exec.Cmd
+			stopDB := func() {
+				if dbProcess != nil {
+					dbProcess.Process.Kill()
+					dbProcess.Wait()
+					dbProcess = nil
+				}
+			}
+			defer stopDB()
+			startProcess := func(script, port string, env ...string) *exec.Cmd {
+				path := script
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(root, path)
+				}
+				cmd := exec.Command(python, path)
+				cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, append([]string{"TEST_BIND=127.0.0.1", "TEST_PORT=" + port, "PYTHONDONTWRITEBYTECODE=1"}, env...)...)
+				if e := cmd.Start(); e != nil {
+					t.Fatal(e)
+				}
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) {
+					c, e := net.DialTimeout("tcp", "127.0.0.1:"+port, 50*time.Millisecond)
+					if e == nil {
+						c.Close()
+						return cmd
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				cmd.Process.Kill()
+				cmd.Wait()
+				t.Fatal("actual fixture listener did not start")
+				return nil
+			}
+			apiProcess := startProcess("test/multiservice/tcp-api/app.py", apiPort, "DB_HOST=127.0.0.1", "DB_PORT="+dbPort)
+			defer func() { apiProcess.Process.Kill(); apiProcess.Wait() }()
+			var b *graphbackend.Backend
+			oldFactory := newGraphAgentBackend
+			defer func() { newGraphAgentBackend = oldFactory }()
+			newGraphAgentBackend = func(runID, project string, policy application.Policy) *graphbackend.Backend {
+				b = graphbackend.NewOS(runID, project, policy)
+				sourceImages := map[string]string{}
+				sourceImage := "sha256:" + strings.Repeat("b", 64)
+				candidateScript := ""
+				buildSequence := 0
+				b.ResourceReader = nil
+				b.Policy.TrustedLocalBuild = true
+				b.Exec = func(c context.Context, a ...string) (string, error) {
+					line := strings.Join(a, " ")
+					switch a[0] {
+					case "build":
+						buildSequence++
+						image := fmt.Sprintf("sha256:%064x", buildSequence+100)
+						for i, v := range a {
+							if v == "-t" {
+								sourceImages[a[i+1]] = image
+							}
+						}
+						if strings.HasSuffix(a[len(a)-1], "source-candidate") {
+							candidateScript = filepath.Join(a[len(a)-1], "app.py")
+						}
+					case "network":
+						if a[1] == "inspect" {
+							return `{"korix.run":"` + b.RunID + `","korix.managed":"true"}`, nil
+						}
+
+					case "container", "image":
+						if a[1] != "inspect" {
+							return "", nil
+						}
+						if a[3] == dockercli.InvariantFormat {
+							extra := "\nnetwork \"korix-net-" + b.RunID + "\""
+
+							n := int64(1000000000)
+							if strings.HasSuffix(a[len(a)-1], "-db") {
+								n = 1000000000
+							}
+							image := "sha256:" + strings.Repeat("b", 64)
+							if strings.HasSuffix(a[len(a)-1], "-db") {
+								image = sourceImage
+							}
+							memory := "1"
+							return `{"image":"` + image + `","memory":` + memory + `,"nano_cpus":` + strconv.FormatInt(n, 10) + `,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}` + extra, nil
+						}
+						if a[0] == "image" {
+							if id := sourceImages[a[len(a)-1]]; id != "" {
+								return id, nil
+							}
+						}
+						if a[0] == "container" && strings.HasSuffix(a[len(a)-1], "-db") {
+							return sourceImage, nil
+						}
+						return "sha256:" + strings.Repeat("b", 64), nil
+					case "volume":
+						if a[1] == "ls" || a[1] == "rm" {
+							return "", nil
+						}
+						if a[1] == "create" {
+							volume = a[len(a)-1]
+							return volume, nil
+						}
+						return fmt.Sprintf(`[{"Name":%q,"Labels":{"korix.run":%q,"korix.managed":"true"}}]`, volume, b.RunID), nil
+					case "port":
+						return "127.0.0.1:" + apiPort, nil
+					case "inspect":
+						return fmt.Sprintf(`[{"State":{"Running":true},"Config":{"Env":[%q]}}]`, "RECORDS_MODE="+dbEnv), nil
+					case "exec":
+						if a[1] != "korix-relay-"+b.RunID+"-db" || a[len(a)-2] != "db" || a[len(a)-1] != "8081" {
+							return "", fmt.Errorf("wrong fixed probe")
+						}
+						conn, e := net.DialTimeout("tcp", "127.0.0.1:"+dbPort, time.Second)
+						if e != nil {
+							return "", &dockercli.ExitError{Code: 3}
+						}
+						conn.Close()
+					case "rm":
+						if a[len(a)-1] == "korix-app-"+b.RunID+"-db" {
+							stopDB()
+						}
+					case "restart", "start":
+						if strings.HasSuffix(a[len(a)-1], "-db") {
+							stopDB()
+							script := "test/multiservice/tcp-db/app.py"
+							if candidateScript != "" {
+								script = candidateScript
+							}
+							dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv)
+						}
+					case "run":
+						if strings.Contains(line, "--name korix-app-") && strings.Contains(line, "-db ") {
+							for i, v := range a {
+								if v == "-e" && strings.HasPrefix(a[i+1], "RECORDS_MODE=") {
+									dbEnv = strings.TrimPrefix(a[i+1], "RECORDS_MODE=")
+
+								}
+							}
+
+							stopDB()
+							image := a[len(a)-1]
+							if id := sourceImages[image]; id != "" {
+								image = id
+							}
+							sourceImage = image
+							script := "test/multiservice/tcp-db/app.py"
+							if candidateScript != "" {
+								script = candidateScript
+							}
+							dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv)
+						}
+						// Run only the FIXED controller SQLite helper against this test's temp DB.
+						// Only these authored test app processes and the fixed helper execute locally.
+						for i, v := range a {
+							if v == "python3" && i+4 < len(a) && a[i+1] == "-c" {
+								args := append([]string(nil), a[i+1:]...)
+								args[2] = database
+								out, e := exec.CommandContext(c, python, args...).CombinedOutput()
+								return string(out), e
+							}
+						}
+					}
+					return "", nil
+				}
+
+				original := b.Exec
+				envs := map[string][]string{}
+				b.Exec = func(c context.Context, a ...string) (string, error) {
+					if a[0] == "run" {
+						name := ""
+						values := []string{}
+						for i, arg := range a {
+							if i+1 < len(a) {
+								if arg == "--name" {
+									name = a[i+1]
+								}
+								if arg == "-e" {
+									values = append(values, a[i+1])
+								}
+							}
+						}
+						envs[name] = values
+					}
+					if len(a) > 4 && a[0] == "container" && a[1] == "inspect" && a[3] == dockerbackend.RunningStateFormat {
+						return `{"running":true}`, nil
+					}
+					if len(a) > 4 && a[0] == "container" && a[1] == "inspect" && strings.HasPrefix(a[3], "{{range .Config.Env}}") {
+						out := ""
+						for _, entry := range envs[a[len(a)-1]] {
+							k, _, _ := strings.Cut(entry, "=")
+							quoted, _ := json.Marshal(k)
+							if strings.Contains(a[3], string(quoted)) {
+								v, _ := json.Marshal(entry)
+								out += string(v) + "\n"
+							}
+						}
+						return out, nil
+					}
+					return original(c, a...)
+				}
+				return b
+			}
+
+			history := t.TempDir()
+			st, e := runstore.Open(history)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer func() { st.Close() }()
+			svc, e := execution.New(st)
+			if e != nil {
+				t.Fatal(e)
+			}
+			project := serverProject{ID: "graph-source", Name: "Graph source", Project: root, Policy: filepath.Join(root, "test/multiservice/runtime-policy.json")}
+			api := &localapi.Server{Service: svc, Host: "127.0.0.1:8080", Token: "test", Execute: map[string]execution.Execute{}}
+			if e = configureOnboarding(api, []serverProject{project}, history); e != nil {
+				t.Fatal(e)
+			}
+			request := func(method, path string, v any) *httptest.ResponseRecorder {
+				var raw []byte
+				if v != nil {
+					raw, _ = json.Marshal(v)
+				}
+				req := httptest.NewRequest(method, "http://127.0.0.1:8080"+path, strings.NewReader(string(raw)))
+				req.Header.Set("Authorization", "Bearer test")
+				req.Header.Set("Idempotency-Key", mode)
+				w := httptest.NewRecorder()
+				api.ServeHTTP(w, req)
+				return w
+			}
+			w := request("POST", "/v1/onboarding", localapi.OnboardRequest{ProjectID: project.ID, ProfileYAML: string(profile)})
+			if w.Code != 201 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			var reg localapi.Registration
+			if e = json.Unmarshal(w.Body.Bytes(), &reg); e != nil {
+				t.Fatal(e)
+			}
+			oldStart, oldExec := agentStart, agentExec
+			defer func() { agentStart = oldStart; agentExec = oldExec }()
+			ready := make(chan struct{})
+			var proc *pipeProc
+			agentStart = func(c context.Context, a ...string) (dockercli.Proc, error) {
+				reqR, reqW := io.Pipe()
+				resR, resW := io.Pipe()
+				proc = &pipeProc{in: resW, out: reqR, agentIn: resR, agentW: reqW, done: make(chan struct{})}
+				close(ready)
+				if mode == "cancelled" {
+					return proc, nil
+				}
+				content := string(good)
+				if mode == "failed" {
+					content = bad
+				}
+				qs := []gateway.Request{{Tool: "read_source", Args: map[string]string{"path": "app.py"}}, {Tool: "write_source", Args: map[string]string{"path": "app.py", "content": content}}, {Tool: "rebuild_app"}, {Tool: "submit"}}
+				encoded, _ := json.Marshal(qs)
+				cmd := exec.CommandContext(c, python, "-c", `import json,sys
+for q in json.loads(sys.argv[1]):
+ print(json.dumps(q),flush=True)
+ if not json.loads(sys.stdin.readline()).get('ok'): raise SystemExit(3)
+`, string(encoded))
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+				cmd.Stdin = resR
+				cmd.Stdout = reqW
+				if e := cmd.Start(); e != nil {
+					return nil, e
+				}
+				go func() { cmd.Wait(); reqW.Close() }()
+				return proc, nil
+			}
+			agentExec = func(context.Context, ...string) (string, error) {
+				if proc != nil {
+					proc.Kill()
+					proc.in.Close()
+				}
+				return "", nil
+			}
+			w = request("POST", "/v1/runs", localapi.StartRequest{ExperimentID: reg.Experiment.ID})
+			if w.Code != 202 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			var row runstore.Record
+			if e = json.Unmarshal(w.Body.Bytes(), &row); e != nil {
+				t.Fatal(e)
+			}
+			if mode == "cancelled" {
+				select {
+				case <-ready:
+				case <-time.After(10 * time.Second):
+					t.Fatal("agent not reached")
+				}
+				if w = request("POST", "/v1/runs/"+row.ID+"/cancel", nil); w.Code != 202 {
+					t.Fatal(w.Code, w.Body.String())
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			if e = svc.Wait(ctx); e != nil {
+				t.Fatal(e)
+			}
+			record, e := st.Get(row.ID)
+			if e != nil || record.State != mode || record.Cleanup != "complete" {
+				events, _ := os.ReadFile(filepath.Join(history, row.ID, "events.jsonl"))
+				t.Fatalf("state %s error %v result %s events %s", record.State, e, record.Result, events)
+			}
+			st.Close()
+			st, e = runstore.Open(history)
+			if e != nil {
+				t.Fatal(e)
+			}
+			svc, e = execution.New(st)
+			if e != nil {
+				t.Fatal(e)
+			}
+			api.Service = svc
+			restored := &localapi.Server{Execute: map[string]execution.Execute{}}
+			if e = configureOnboarding(restored, []serverProject{project}, history); e != nil || restored.Execute[reg.Experiment.ID] == nil {
+				t.Fatal("registration lost", e)
+			}
+			for _, suffix := range []string{"result", "export"} {
+				w = request("GET", "/v1/runs/"+row.ID+"/"+suffix, nil)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), `"source_repair"`) || strings.Contains(w.Body.String(), "app.py") || strings.Contains(w.Body.String(), "source_sha256") || strings.Contains(w.Body.String(), root) {
+					t.Fatal(suffix, w.Code, w.Body.String())
+				}
+			}
+			w = request("GET", "/v1/runs/"+row.ID+"/export", nil)
+			var exp localapi.HistoryExport
+			if e = json.Unmarshal(w.Body.Bytes(), &exp); e != nil {
+				t.Fatal(e)
+			}
+			if !exp.Coverage.Terminal || !exp.Coverage.ResultAvailable || exp.Coverage.Cleanup != "complete" {
+				t.Fatal(exp.Coverage)
+			}
+			var result struct {
+				Passed          bool   `json:"passed"`
+				Scored          bool   `json:"scored"`
+				Reason          string `json:"reason"`
+				FaultManifested bool   `json:"fault_manifested"`
+				Runtime         *struct {
+					Passed bool `json:"passed"`
+				} `json:"runtime_invariants"`
+				Source *sourcerepair.Summary `json:"source_repair"`
+				Data   *struct {
+					Passed bool `json:"passed"`
+				} `json:"data_verification"`
+				Restart *struct {
+					Passed bool `json:"passed"`
+				} `json:"restart_probe"`
+			}
+			if e = json.Unmarshal(exp.Run.Result, &result); e != nil {
+				t.Fatal(e)
+			}
+			want := 2
+			if mode == "cancelled" {
+				want = 1
+			}
+			if result.Source == nil || !result.Source.Snapshot || result.Source.Deployments != want || result.Source.EvidenceFailed || !result.Source.LastDeploymentConfirmed {
+				t.Fatalf("source summary %+v", result.Source)
+			}
+			if mode == "passed" && (!result.Passed || !result.Scored || !result.FaultManifested || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed || result.Restart == nil || !result.Restart.Passed) {
+				t.Fatal(string(exp.Run.Result))
+			}
+			original, _ := os.ReadFile(filepath.Join(root, "test/multiservice/tcp-db/app.py"))
+			if string(original) != string(good) {
+				t.Fatal("original mutated")
+			}
+			if mode == "failed" && (!result.Scored || result.Passed || result.Reason != "checks_failed" || result.Runtime == nil || !result.Runtime.Passed || result.Data == nil || !result.Data.Passed) {
+				t.Fatal(string(exp.Run.Result))
+			}
+			// Reopen the real private source/deployment journal through the existing CLI.
+			dir, e := st.Directory(row.ID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var inspected, errs bytes.Buffer
+			if code := inspectCmd([]string{"--out", dir}, &inspected, &errs); code != 0 {
+				t.Fatal(code, errs.String())
+			}
+			var artifacts map[string]json.RawMessage
+			if e = json.Unmarshal(inspected.Bytes(), &artifacts); e != nil {
+				t.Fatal(e)
+			}
+			var events []sourcerepair.Event
+			if e = json.Unmarshal(artifacts["source-repair.jsonl"], &events); e != nil {
+				t.Fatal(e)
+			}
+			snapshots, deploys := 0, 0
+			for _, ev := range events {
+				if ev.Stage == "snapshot" {
+					snapshots++
+				}
+				if strings.HasSuffix(ev.Stage, "_deployed") {
+					deploys++
+				}
+			}
+			if snapshots != 1 || deploys != want {
+				t.Fatalf("missing durable source events %+v", events)
+			}
+
+		})
+	}
+}
