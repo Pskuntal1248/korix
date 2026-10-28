@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/failure"
+	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"time"
 )
 
@@ -94,6 +95,29 @@ func (b *Backend) ReconcileAcknowledgedWork(c context.Context, r *ackwork.Report
 func (b *Backend) CreateFreshWork(c context.Context) (*ackwork.Report, error) {
 	if b.ackPlan == nil || b.ackPlan.Config.Timing != "after-repair" {
 		return nil, errors.New("fresh work not declared")
+	}
+	if b.ackStarted {
+		return nil, errors.New("fresh work already attempted")
+	}
+	v, e := b.VerifySeededData(c)
+	if e != nil || v == nil || !v.Verified {
+		return nil, errors.New("fresh prewrite original contents unavailable")
+	}
+	if !v.Passed {
+		return nil, failure.New(failure.App, "fresh_original_rows_changed", errors.New("original contents changed before fresh write"))
+	}
+	if b.postgresPlan != nil {
+		absent, e := postgresdata.VerifyAbsentIdentities(c, b.ackPlan.Prepared, b.postgresSQL)
+		if e != nil {
+			return nil, e
+		}
+		if !absent {
+			return nil, failure.New(failure.App, "fresh_identity_preexisting", errors.New("planned fresh identity already exists; no POST"))
+		}
+	} else {
+		if _, e := b.replayAbsence(c); e != nil {
+			return nil, e
+		}
 	}
 	r, e := b.CreateAcknowledgedWork(c)
 	if e != nil {
