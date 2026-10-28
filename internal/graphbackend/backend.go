@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/pglock"
 	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -24,9 +25,16 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Backend struct {
+	lockContract           *pglock.Contract
+	lockHolder             *pglock.Holder
+	lockAttempted          bool
+	lockReleased           bool
+	lockErr                error
+	LockSink               func(pglock.Event) error
 	postgresPlan           *postgresdata.Plan
 	postgresIdentity       *postgresdata.ServerState
 	postgresEvidenceError  error
@@ -179,6 +187,11 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		return errors.New("Compose changed after preflight; refusing execution")
 	}
 	var dataPlan *dataseed.Plan
+	b.lockContract = nil
+	b.lockHolder = nil
+	b.lockAttempted = false
+	b.lockReleased = false
+	b.lockErr = nil
 	b.postgresPlan = nil
 	b.postgresIdentity = nil
 	b.postgresEvidenceError = nil
@@ -251,6 +264,20 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	for _, f := range s.Faults {
 		if _, ok := definitions[f.Target]; !ok {
 			return errors.New("fault target missing from graph")
+		}
+		if f.Type == scenario.FaultPostgresLock {
+			if b.postgresPlan == nil || f.Target != b.postgresPlan.Config.Service || len(s.Faults) != 1 || len(f.Params) != 1 || b.LockSink == nil || s.App.Data.Acknowledged != nil || s.Limits.Agent.Duration <= 0 || s.Limits.Agent.Duration > 90*time.Second || s.Limits.Grade.Duration <= 0 || s.Limits.Grade.Duration > 30*time.Second {
+				return errors.New("lock fault requires PG and durable sink")
+			}
+			contract := pglock.Contract{Run: b.RunID, Table: f.Params["table"]}
+			if e := contract.Validate(b.postgresPlan.Prepared); e != nil {
+				return e
+			}
+			if len(b.postgresPlan.Prepared.Fixture.Tables) < 2 {
+				return errors.New("lock needs unaffected declared table")
+			}
+			b.lockContract = &contract
+			continue
 		}
 		if f.Type == scenario.FaultSQLiteTableLoss {
 			if b.recoveryPlan == nil || f.Target != b.recoveryPlan.Config.Service || f.Target == s.App.Compose.Service || len(f.Params) != 0 || len(s.Faults) != 1 {
@@ -560,6 +587,9 @@ func (b *Backend) WaitHealthy(c context.Context, s *scenario.Scenario) error {
 	return b.primary.WaitHealthy(c, s)
 }
 func (b *Backend) Inject(c context.Context, f scenario.Fault) (runner.Injection, error) {
+	if f.Type == scenario.FaultPostgresLock {
+		return b.injectPostgresLock(c, f)
+	}
 	if f.Type == scenario.FaultSQLiteTableLoss {
 		return b.injectTableLoss(c, f)
 	}
