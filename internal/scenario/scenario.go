@@ -94,6 +94,7 @@ type Compose struct {
 }
 
 type Health struct {
+	TCP    bool     `yaml:"-"` // controller-only for admitted nonprimary graph dependencies
 	Path   string   `yaml:"path"`
 	Status int      `yaml:"status,omitempty"` // default 200
 	Within Duration `yaml:"within,omitempty"` // time allowed to become healthy
