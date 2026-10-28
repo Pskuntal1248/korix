@@ -17,10 +17,10 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
 KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
 ```
 
-The local route runs formatting/vet/race/build, ten actual Python graph unit tests,
+The local route runs formatting/vet/race/build, eleven actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, joined dependency-config and actual native-port API/SQLite/native-agent success and negative cases, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
-Docker route additionally builds synthetic fixtures and runs sixteen native CLI
+Docker route additionally builds synthetic fixtures and runs seventeen native CLI
 gates, including fresh two-repeat graph/seed/process/dependency deployments.
 No `.env` or external model key is read. Docker may download public images and
 Python packages. It touches only generated labeled test resources, although
@@ -112,3 +112,10 @@ restore with strict final data plus restart checks. This is full-current snapsho
 recovery, not post-backup journal replay or broader DB recovery. See
 [SQLite recovery](sqlite-recovery.md). New helper/Docker behavior remains simulated
 in joined local tests; no new actual runtime/model proof.
+
+Opt-in stale-snapshot recovery now separately replays the verified accepted
+synthetic tail through the app, with immutable original receipt binding and
+separate durable replay intents/receipts. Restore alone fails; uncertain/partial
+replay is refused without retry and unscored. This is bounded SQLite/HTTP work,
+not general production journal/replica correctness. See
+[acknowledged replay](acknowledged-replay.md). Docker/model proof remains unchanged.
