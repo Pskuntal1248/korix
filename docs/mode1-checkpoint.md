@@ -17,10 +17,10 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --local
 KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docker
 ```
 
-The local route runs formatting/vet/race/build, nine actual Python graph unit tests,
+The local route runs formatting/vet/race/build, ten actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, joined dependency-config and actual native-port API/SQLite/native-agent success and negative cases, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
-Docker route additionally builds synthetic fixtures and runs fifteen native CLI
+Docker route additionally builds synthetic fixtures and runs sixteen native CLI
 gates, including fresh two-repeat graph/seed/process/dependency deployments.
 No `.env` or external model key is read. Docker may download public images and
 Python packages. It touches only generated labeled test resources, although
@@ -33,7 +33,7 @@ Do not delete unrelated containers or weaken isolation to make a test pass.
 | --- | --- | --- |
 | Whole lifecycle | Shared admission/setup/baseline/confirmed fault/symptom/agent/hidden grade/cleanup; controller phase-boundary cancellation/deadline enforcement | New data/dependency/history/topology paths lack real Docker success here; crash/host death recovery incomplete |
 | Apps | Explicit image/Dockerfile and controlled graph subset with bounded explicit non-secret initial env, HTTP primary/TCP dependency readiness, resource policies | General own-app import; wider protocol/business/data adapters and app catalog; Kubernetes runtime |
-| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | PostgreSQL/MySQL, backup restore/journal replay/replicas, concurrent or fault-time transaction workloads; acknowledged synthetic pre-fault rows now independently checked, not general transactions; WAL limitations |
+| Data | Declarative SQLite fresh volume/hash/cell readback, strict JSON/identity-record checks, independent read-only seeded DB schema/integrity/exact/preserved-original/composite-identity record oracle | PostgreSQL/MySQL, general backup/journal replay/replicas, concurrent or fault-time transaction workloads; acknowledged synthetic pre-fault rows now independently checked, not general transactions; WAL limitations |
 | Incidents | Versioned inspired config pattern; authored primary/dependency crash archetypes, dependent-operation config and declared dependency network isolation/CPU quota reduction | Broad source-grounded catalog; directional network policies/memory/disk/storage/source failures; app-specific faults |
 | Investigation/repair | Native Python get/set env, HTTP, primary restart, scoped graph status/restart/logs/dependent HTTP and explicitly service/key-scoped config repair | Arbitrary source/file edits and rebuild, metrics/traces, wider config/adapters, reversible action journal; only declared flat JSON config edits supported |
 | Verification | Hidden functional/data checks, expected symptom, preservation/workloads; selected runtime image/resource/isolation/network/mount invariant oracle; pre-agent fault preservation checkpoint avoids misattributing already-broken data/topology to repair | Semantic/evidence-based diagnosis scoring; exact authored-label verdict implemented separately from repair; opt-in restart/regrade and accepted synthetic row preservation, not general transaction durability; complete/continuous forbidden-fix rules, host/helper/network-policy integrity, real transaction evidence |
@@ -104,3 +104,11 @@ primary+readiness, owner-selected checks/preservation, pinned incident and agent
 compile to the same admitted Scenario. It does not infer business/data truth,
 execute deployments, replace unsupported apps with fixtures or close general
 automatic import. See [own-app onboarding](own-app-onboarding.md).
+
+Bounded SQLite recovery now snapshots current original/accepted work to a separate
+read-only-app archive volume, injects one declared table loss, independently
+preserves unrelated declared tables before handoff, and exposes scoped native
+restore with strict final data plus restart checks. This is full-current snapshot
+recovery, not post-backup journal replay or broader DB recovery. See
+[SQLite recovery](sqlite-recovery.md). New helper/Docker behavior remains simulated
+in joined local tests; no new actual runtime/model proof.
