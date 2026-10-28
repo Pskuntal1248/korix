@@ -202,6 +202,7 @@ func TestNativeSQLiteRecoveryGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
+	trackDeclaredEnvironmentFake(b)
 	for repeat, mode := range []string{"repair", "repair", "no-repair", "restore-intent-failure", "restore-receipt-failure", "restore-helper-failure", "corrupt-data", "missing-original", "missing-ack", "changed-ack", "false-ack", "receipt-failure", "archive-sink-failure", "corrupt-archive", "unrelated-missing-key", "unrelated-loss-before-agent"} {
 		s, e = scenario.Parse(strings.NewReader(string(raw)))
 		if e != nil {
