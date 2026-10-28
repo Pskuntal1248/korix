@@ -167,3 +167,10 @@ Graph config repair: `agent.serviceEnvKeys` maps explicitly allowed service IDs
 to unique non-secret writable environment names. `set_service_env` requires this
 map in addition to `allowedServices` and the tool allowlist; it grants no reads.
 See [service tools](service-tools.md). Missing scope fails admission/validation.
+
+## Repair stability
+
+Optional `stability: {samples: 3, interval: 1s}` repeats all hidden checks once and
+available independent service/data/runtime oracles after successful repair and
+restart.2..10samples,1..5s spacing, at most20s total spacing; grade limit must
+exceed spacing. Repair modes only. See [repair stability](repair-stability.md).
