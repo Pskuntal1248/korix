@@ -50,7 +50,13 @@ func TestNativePostgresFreshWorkAPIOnboardRunAndReopen(t *testing.T) {
 func nativePostgresAPIAll(t *testing.T, source, ack, lock bool) {
 	nativePostgresAPIProfile(t, source, ack, lock, false)
 }
+func TestNativePostgresContinuityAPIOnboardRunAndReopen(t *testing.T) {
+	nativePostgresAPIContinuity(t, true, true, false, true, true)
+}
 func nativePostgresAPIProfile(t *testing.T, source, ack, lock, fresh bool) {
+	nativePostgresAPIContinuity(t, source, ack, lock, fresh, false)
+}
+func nativePostgresAPIContinuity(t *testing.T, source, ack, lock, fresh, continuity bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -334,6 +340,20 @@ func nativePostgresAPIProfile(t *testing.T, source, ack, lock, fresh bool) {
 				if fresh {
 					s.App.Data.Acknowledged.Timing = "after-repair"
 					s.App.Data.Acknowledged.ReadPath = "/records"
+					if continuity {
+						original := *s.App.Data.Acknowledged
+						original.Timing = "after-fault"
+						original.ReadPath = ""
+						s.App.Data.Acknowledged = &original
+						newWork := original
+						newWork.Timing = "after-repair"
+						newWork.ReadPath = "/records"
+						newWork.Fixture = "fresh-pg.json"
+						raw, _ := os.ReadFile(filepath.Join(root, "ack-pg.json"))
+						raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), "11,", "21,"), "12,", "22,"))
+						os.WriteFile(filepath.Join(root, "fresh-pg.json"), raw, 0600)
+						s.App.Data.Fresh = &newWork
+					}
 				}
 				for i := range s.Checks {
 					if s.Checks[i].ID == "declared-data" {
@@ -524,6 +544,12 @@ for q in json.loads(sys.argv[1]):
 					t.Fatal("private lock evidence absent", string(receipt), e)
 				}
 			}
+			if continuity {
+				code, view, se := do("inspect-run", "--out", filepath.Join(history, row.ID))
+				if code != 0 || !strings.Contains(view, `"fresh_recovery"`) || !strings.Contains(view, `"acknowledged_recovery"`) {
+					t.Fatal("separate recovery histories lost", code, view, se)
+				}
+			}
 			st.Close()
 			st, e = runstore.Open(history)
 			if e != nil {
@@ -540,6 +566,12 @@ for q in json.loads(sys.argv[1]):
 			}
 			for _, suffix := range []string{"result", "export"} {
 				w = request("GET", "/v1/runs/"+row.ID+"/"+suffix, nil)
+				if continuity && mode == "passed" {
+					freshReceipts, e := os.ReadFile(filepath.Join(history, row.ID, "fresh-write-receipts.jsonl"))
+					if e != nil || strings.Count(string(freshReceipts), `"state":"acknowledged"`) != 2 {
+						t.Fatal("fresh receipts lost", string(freshReceipts), e)
+					}
+				}
 				if fresh && mode == "passed" && !strings.Contains(w.Body.String(), `"fresh_work"`) {
 					t.Fatal("fresh summary lost on reopen", w.Body.String())
 				}
