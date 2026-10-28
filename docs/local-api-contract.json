@@ -862,6 +862,9 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "service": {
+                  "type": "string"
                 }
               },
               "type": "object"
@@ -871,6 +874,27 @@
                 "type": "string"
               },
               "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "source": {
+          "additionalProperties": false,
+          "properties": {
+            "editable": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "inputs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "service": {
+              "type": "string"
             }
           },
           "type": "object"
