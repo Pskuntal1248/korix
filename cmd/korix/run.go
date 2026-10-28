@@ -127,6 +127,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			graph.AckSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
 			}
+			graph.ReplaySink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "acknowledged-replay.jsonl"), event)
+			}
 			graph.RecoverySink = func(event sqliterecovery.Event) error {
 				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
 			}
@@ -152,6 +155,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			}
 			graph.AckSink = func(event ackwork.Event) error {
 				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
+			}
+			graph.ReplaySink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "acknowledged-replay.jsonl"), event)
 			}
 			graph.RecoverySink = func(event sqliterecovery.Event) error {
 				return appendRecoveryEvidence(filepath.Join(dir, "sqlite-recovery.jsonl"), event)
