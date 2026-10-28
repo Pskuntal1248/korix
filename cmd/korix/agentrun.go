@@ -13,10 +13,12 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/agenthost"
+	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/failure"
 	"github.com/Pskuntal1248/korix/internal/gateway"
+	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -32,6 +34,9 @@ type agentBackend interface {
 
 // Replaced by tests; production uses real Docker.
 var (
+	newGraphAgentBackend = func(runID, projectDir string, p application.Policy) *graphbackend.Backend {
+		return graphbackend.NewOS(runID, projectDir, p)
+	}
 	newAgentBackend = func(runID, projectDir string) agentBackend { return dockerbackend.NewOS(runID, projectDir) }
 	agentStart      = dockercli.OSStart
 	agentExec       = dockercli.OSExec
