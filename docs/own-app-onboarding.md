@@ -122,3 +122,5 @@ repair](source-repair.md). This keeps registration/original inputs unchanged,
 adds scoped native read/edit/rebuild tools and independently confirms image and
 selected runtime preservation. It is not general repository import or actual
 Docker/model validation.
+
+For a controlled graph, authored source-behavior-regression version2 permits one fixed allowed build service selected by top-level `source.service`. It uses the same private candidate tools with graph data/runtime/restart checks. See [source repair](source-repair.md). General graph source generation is not supported.
