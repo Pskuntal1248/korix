@@ -161,3 +161,9 @@ Hidden HTTP checks additionally accept `jsonEquals: '<JSON>'` or
 `jsonRecords: {keys: [id], expected: '<object-array JSON>', allowAdditional: true}`.
 Choose one of these or bodyContains. See [independent structured data checks](independent-data-checks.md)
 for strict identities, precision, duplicates and evidence bounds.
+
+
+Graph config repair: `agent.serviceEnvKeys` maps explicitly allowed service IDs
+to unique non-secret writable environment names. `set_service_env` requires this
+map in addition to `allowedServices` and the tool allowlist; it grants no reads.
+See [service tools](service-tools.md). Missing scope fails admission/validation.
