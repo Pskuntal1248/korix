@@ -27,7 +27,11 @@ func (b *Backend) CreateAcknowledgedWork(c context.Context) (*ackwork.Report, er
 	if e != nil {
 		return &r, e
 	}
-	b.dataPlan.Prepared = p.Combined
+	if b.postgresPlan != nil {
+		b.postgresPlan.Prepared = p.Combined
+	} else {
+		b.dataPlan.Prepared = p.Combined
+	}
 	v, e := b.VerifySeededData(c)
 	if e != nil {
 		return &r, e
@@ -67,7 +71,11 @@ func (b *Backend) ReconcileAcknowledgedWork(c context.Context, r *ackwork.Report
 		return e
 	}
 	b.AckReport = r
-	b.dataPlan.Prepared = b.ackPlan.Combined
+	if b.postgresPlan != nil {
+		b.postgresPlan.Prepared = b.ackPlan.Combined
+	} else {
+		b.dataPlan.Prepared = b.ackPlan.Combined
+	}
 	v, e := b.VerifySeededData(c)
 	if e != nil {
 		return e
