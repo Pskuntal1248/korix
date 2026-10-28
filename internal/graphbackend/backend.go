@@ -29,7 +29,12 @@ import (
 )
 
 type Backend struct {
+	freshPlan              *ackwork.Plan
+	freshStarted           bool
+	freshReport            *ackwork.Report
+	ExpectedFreshSHA256    string
 	FreshSink              func(ackwork.Event) error
+	FreshWriteSink         func(ackwork.Event) error
 	lockContract           *pglock.Contract
 	lockHolder             *pglock.Holder
 	lockAttempted          bool
@@ -373,6 +378,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			}
 		}
 	}
+	b.freshPlan = nil
+	b.freshStarted = false
+	b.freshReport = nil
 	b.ackPlan = nil
 	if s.App.Data != nil && s.App.Data.Acknowledged != nil {
 		if (dataPlan == nil && b.postgresPlan == nil) || b.AckSink == nil {
@@ -412,6 +420,26 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 		b.ackPlan = &p
 		b.ackStarted = false
+	}
+	if s.App.Data != nil && s.App.Data.Fresh != nil {
+		if b.postgresPlan == nil || b.ackPlan == nil || b.ackPlan.Config.Timing == "after-repair" || b.FreshSink == nil || b.FreshWriteSink == nil || s.Mode == scenario.ModeResilience || s.App.Data.Fresh.IntervalMS != 0 || s.App.Data.Fresh.Timing != "after-repair" || b.recoveryPlan != nil {
+			return errors.New("fresh continuity unavailable")
+		}
+		p, e := ackwork.PreparePostgres(b.ProjectDir, *s.App.Data.Fresh, b.ackPlan.Combined, b.postgresPlan.Config.VerificationPolicy)
+		if e != nil {
+			return e
+		}
+		if b.ExpectedFreshSHA256 != "" && p.SHA256 != b.ExpectedFreshSHA256 {
+			return errors.New("fresh fixture changed after admission")
+		}
+		restart := false
+		for _, id := range s.RestartProbe {
+			restart = restart || id == b.postgresPlan.Config.Service
+		}
+		if !restart {
+			return errors.New("fresh requires data restart")
+		}
+		b.freshPlan = &p
 	}
 	var configPlan *configfile.Plan
 	if s.App.Config != nil {
