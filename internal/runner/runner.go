@@ -55,6 +55,7 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
+	RestartProbe           *RestartProbeReport    `json:"restart_probe,omitempty"`
 	Scenario               string                 `json:"scenario"`
 	Mode                   string                 `json:"mode"`
 	Passed                 bool                   `json:"passed"`
@@ -351,7 +352,7 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 
 	// grade
 	var verdict checks.Verdict
-	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, func(c context.Context) error {
+	grade := func(c context.Context) error {
 		data, e := verifySeededData(c, b)
 		if e != nil {
 			return failure.New(failure.Environment, "data_verification_unavailable", e)
@@ -369,7 +370,8 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		var err error
 		res.RepairWorkload, err = workload.Measure(c, s, b.CheckEnv)
 		return err
-	}); e != nil {
+	}
+	if e := phase(ctx, l, plan.PhaseGrade, s.Limits.Grade.Duration, grade); e != nil {
 		return fail(failure.Environment, reasonOf(e, "grade_timeout"), e)
 	}
 	res.Verdict = &verdict
@@ -393,6 +395,36 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	}
 	if !verdict.Passed {
 		res.Class, res.Reason = failure.App, "checks_failed"
+	}
+	if res.Passed && len(s.RestartProbe) > 0 {
+		beforeVerdict := *res.Verdict
+		probe := &RestartProbeReport{Services: append([]string(nil), s.RestartProbe...), BeforeVerdict: &beforeVerdict, BeforeWorkload: res.RepairWorkload, BeforeData: res.DataVerification, BeforeInvariants: res.RuntimeInvariants}
+		res.RestartProbe = probe
+		if e := phase(ctx, l, "restart-probe", s.Limits.Grade.Duration, func(c context.Context) error {
+			for _, id := range s.RestartProbe {
+				if e := restartProbeService(c, b, id); e != nil {
+					return e
+				}
+				probe.Restarted = append(probe.Restarted, id)
+			}
+			return nil
+		}); e != nil {
+			return fail(failure.Environment, "restart_probe_unverifiable", e)
+		}
+		if e := phase(ctx, l, "restart-probe-grade", s.Limits.Grade.Duration, grade); e != nil {
+			return fail(failure.Environment, "restart_probe_grade_unverifiable", e)
+		}
+		res.Verdict = &verdict
+		probe.Verified = true
+		probe.Passed = verdict.Passed && (res.DataVerification == nil || res.DataVerification.Passed) && (res.RuntimeInvariants == nil || res.RuntimeInvariants.Passed) && (res.RepairWorkload == nil || res.RepairWorkload.Passed)
+		if len(s.Preserve) > 0 {
+			v := preservationVerdict(s, verdict)
+			res.Preservation = &v
+			probe.Passed = probe.Passed && v.Passed
+		}
+		if !probe.Passed {
+			return fail(failure.App, "repair_not_restart_resistant", errors.New("declared restart probe did not preserve repair and constraints"))
+		}
 	}
 	return res, nil
 }
