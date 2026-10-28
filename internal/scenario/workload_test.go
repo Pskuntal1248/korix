@@ -26,3 +26,13 @@ func TestNetworkIsolationNoCallerNetworkParams(t *testing.T) {
 		t.Fatal("caller network params accepted", e)
 	}
 }
+
+func TestRestartProbeBounds(t *testing.T) {
+	for _, ids := range [][]string{{"app", "app"}, {"other"}, {"app", "a", "b", "c", "d"}} {
+		s := incidentInput()
+		s.RestartProbe = ids
+		if e := s.Validate(); e == nil {
+			t.Fatal(ids)
+		}
+	}
+}
