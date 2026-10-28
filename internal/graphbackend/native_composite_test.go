@@ -131,6 +131,9 @@ func TestNativeCompositeSQLiteGraphWithFakeDocker(t *testing.T) {
 			}
 		case "run":
 			if strings.Contains(line, "--name korix-app-") && strings.Contains(line, "-db ") {
+				if len(a) < 2 || a[len(a)-2] != "python" || a[len(a)-1] != "app.py" {
+					return "", fmt.Errorf("compiled startup argv missing")
+				}
 				for i, v := range a {
 					if v == "-e" && strings.HasPrefix(a[i+1], "RECORDS_MODE=") {
 						dbEnv = strings.TrimPrefix(a[i+1], "RECORDS_MODE=")
