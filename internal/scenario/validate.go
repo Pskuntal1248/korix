@@ -154,6 +154,9 @@ func (s *Scenario) Validate() error {
 	if len(s.RestartProbe) > 0 && s.Mode == ModeResilience {
 		add("restartProbe", "requires an agent repair mode")
 	}
+	if s.App.Data != nil && s.App.Data.Acknowledged != nil && (s.App.Data.Seed == nil || s.App.Compose == nil) {
+		add("app.data.acknowledged", "requires explicit graph seed")
+	}
 	if s.App.Config != nil && s.App.Compose == nil {
 		add("app.config", "requires graph runtime")
 	}
