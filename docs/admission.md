@@ -21,9 +21,9 @@ Before effects, admission checks schema, incident resolution, contained paths,
 agent container/tool support, selected runtime, resource/build-trust policy,
 whole graph topology/readiness/ports, primary/check/fault targets and available
 injection types. Explicit graph SQLite seed admission is described in [data/reset](data-reset.md).
-Unsupported generic migrations/fixtures, file faults, network/
+Unsupported generic migrations/fixtures, file faults, generic network/
 resource/source faults and unavailable tools fail explicitly. Single-container
-process kill and config-env are supported; graph supports config-env and process-kill.
+process kill and config-env are supported; graph supports config-env, process-kill and explicit nonprimary network_isolation (no params).
 
 This closes a previous gap where a schema-valid but unsupported single-runtime
 fault or app.data could reach setup before rejection. It does not add those
