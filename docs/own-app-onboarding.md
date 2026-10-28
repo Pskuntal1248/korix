@@ -114,3 +114,11 @@ it rather than accepting an unavailable submission adapter. The native Python
 HTTP/TCP/SQLite diagnosis suite now begins at the public onboarding CLI and
 covers wrong/missing diagnosis and correct-diagnosis/bad-repair outcomes. Docker
 and model responses remain simulated/scripted, with no new runtime/model proof.
+
+## Private source candidates
+
+Explicit single-container build profiles can opt into [bounded private source
+repair](source-repair.md). This keeps registration/original inputs unchanged,
+adds scoped native read/edit/rebuild tools and independently confirms image and
+selected runtime preservation. It is not general repository import or actual
+Docker/model validation.
