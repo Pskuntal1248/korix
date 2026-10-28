@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
 	"sort"
 	"time"
@@ -68,10 +69,11 @@ type Metadata struct {
 // App says how to build and start the user's application. Exactly one of
 // Build, Compose or Image must be set.
 type App struct {
-	Config  *configfile.Config `yaml:"config,omitempty"`
-	Build   *Build             `yaml:"build,omitempty"`
-	Compose *Compose           `yaml:"compose,omitempty"`
-	Image   string             `yaml:"image,omitempty"`
+	Source  *sourcerepair.Config `yaml:"source,omitempty"`
+	Config  *configfile.Config   `yaml:"config,omitempty"`
+	Build   *Build               `yaml:"build,omitempty"`
+	Compose *Compose             `yaml:"compose,omitempty"`
+	Image   string               `yaml:"image,omitempty"`
 	// Port is the app port; required with image, ignored otherwise.
 	Port int `yaml:"port,omitempty"`
 
