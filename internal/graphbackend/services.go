@@ -59,5 +59,8 @@ func (b *Backend) ServiceHTTPGet(c context.Context, id, path string) (string, er
 	if be == nil {
 		return "", errors.New("service outside graph")
 	}
+	if b.readiness[id] != nil && b.readiness[id].App.Health.TCP {
+		return "", errors.New("service has TCP readiness, HTTP observation unsupported")
+	}
 	return be.HTTPGet(c, path)
 }
