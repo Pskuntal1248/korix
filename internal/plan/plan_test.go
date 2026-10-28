@@ -26,7 +26,7 @@ func phases(p *Plan) string {
 
 func TestPlans(t *testing.T) {
 	p, err := Build(load(t, "custom-fault.yaml"))
-	if err != nil || p.Runs != 1 || phases(p) != "setup,baseline,inject,manifest,agent,grade,teardown" {
+	if err != nil || p.Runs != 1 || phases(p) != "setup,baseline,inject,manifest,fault-preservation,agent,grade,teardown" {
 		t.Fatalf("%v %+v", err, p)
 	}
 	p, _ = Build(load(t, "benchmark.yaml"))
