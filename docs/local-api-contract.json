@@ -3,6 +3,21 @@
   "routes": [
     {
       "method": "GET",
+      "path": "/v1/projects",
+      "implemented": true
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{id}/discovery",
+      "implemented": true
+    },
+    {
+      "method": "POST",
+      "path": "/v1/onboarding",
+      "implemented": true
+    },
+    {
+      "method": "GET",
       "path": "/v1/providers",
       "implemented": true
     },
@@ -272,6 +287,89 @@
       ],
       "type": "object"
     },
+    "onboarding_registration": {
+      "additionalProperties": false,
+      "properties": {
+        "executed": {
+          "type": "boolean"
+        },
+        "experiment": {
+          "additionalProperties": false,
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "mode",
+            "available"
+          ],
+          "type": "object"
+        },
+        "missing_evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "experiment",
+        "executed",
+        "reused",
+        "missing_evidence"
+      ],
+      "type": "object"
+    },
+    "onboarding_request": {
+      "additionalProperties": false,
+      "properties": {
+        "profile_yaml": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "profile_yaml"
+      ],
+      "type": "object"
+    },
+    "owned_project": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "run": {
       "additionalProperties": false,
       "properties": {
@@ -363,7 +461,7 @@
     "interrupted"
   ],
   "caveats": [
-    "owner-local allowlisted experiments only; no project upload/automatic runnable import",
+    "owner-local allowlisted projects and experiments only; owned-project discover/explicit-profile/register supported; no project upload/automatic runnable import",
     "history/result/phase event replay implemented; full tool outputs/logs not exposed",
     "API model execution disabled until explicit per-experiment approval contract exists",
     "benchmark unsupported; source/image/dataset fingerprints incomplete",
