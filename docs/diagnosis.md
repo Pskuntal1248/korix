@@ -42,3 +42,11 @@ Source consulted: SREGym `conductor/oracles/diagnosis_oracle.py` at
 53c03e673fbddc97cd285755f9b37957f9ae6d94 distinguishes diagnosis answers from
 mitigation and records a checkpoint. Korix implements its own exact-label
 contract, not that environment checkpoint or SREGym's semantic/LLM judge.
+
+Browser history now includes allowlisted diagnosis/repair verdict booleans and
+stable diagnosis reasons, plus bounded accepted-work/direct-data/runtime/
+restart summaries. It excludes expected/submitted labels, records, fixture
+hashes, receipt events, service names, raw invariant scope and nested before
+checks. This is a status projection, not full browser-safe trajectory export.
+Once independent grading begins, repair_passed is false until all repair and
+restart constraints pass, even if an early data/config failure ends grading.
