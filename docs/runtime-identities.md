@@ -24,7 +24,7 @@ architecture and daemon versions remain outside this artifact. The one-shot
 SQLite seed helper remains until image-ID inspection and explicit removal after
 execution. Any helper execution/identity/removal failure refuses seed success;
 label-scoped run teardown remains the fallback. Helper/observer images are
-observed, not cross-run digest-pinned.
+observed and now same-run local-ID pinned as described below, not cross-run digest-pinned.
 No arbitrary project files, credential values or model keys are read to create
 this evidence. Declaration fingerprints remain declaration-only.
 
@@ -36,3 +36,29 @@ Automated tests cover strict64-hex local-ID parsing, inspect failures, agent
 selection, immutable app specs, two config/reset recreations using the same ID,
 partial evidence, seed-helper failure paths and private reopen. They use fake Docker plus the existing
 local controller/native-agent gates. This new path has no real-Docker proof here.
+
+## Same-run fixed helper pin
+
+The first actually observed fixed Python helper supplies one immutable local
+image ID for all later fixed config, seed, direct-data-oracle, SQLite-recovery
+and observer containers in that run. They share the fixed Python helper image.
+Later helper runs use that ID, not the mutable tag, and inspect their actual
+image afterward. A missing, malformed or changed helper identity latches an
+unscored evidence failure. The next helper cannot run after that latch; ignoring
+a tool error and submitting a healthy app cannot restore a score. Observed
+identities, including a conflicting ID, remain private runtime-image evidence.
+The first launch still uses the requested reference; it is recorded, not
+retroactively made registry-pinned. A new run resolves its own first helper.
+
+This strengthens same-run oracle consistency, not cross-run reproducibility,
+Dockerfile/source/package pinning, deterministic builds or hostile-code safety.
+Tests cover first ID selection, subsequent immutable helper arguments, malformed,
+missing and changed IDs, plus an actual local Python/LangGraph/HTTP/TCP/SQLite
+repair which deliberately ignores a simulated helper identity error and still
+must end unscored. Docker/provider responses remain simulated, not new actual
+Docker or model-quality evidence.
+
+Rechecked owning SREGym `sregym/service/container_runner.py` at
+`1793a738a9a9113ae7d44f9659970cac5cb2a66f`: its default agent reference still
+includes a source tag and registry digest. This Korix change is a smaller local
+helper consistency rule, not equivalent digest-pinned deployment.
