@@ -8,7 +8,12 @@ import (
 
 func (b *Backend) VerifyRuntimeInvariants(ctx context.Context) (runner.RuntimeInvariants, error) {
 
-	v := runner.RuntimeInvariants{Checked: true, Passed: true, Scope: "all declared app services' selected runtime projection; helpers, volumes' contents and network policy beyond attachment are excluded"}
+	if b.recoveryHash != "" {
+		if _, e := b.recoveryOperation(ctx, "verify"); e != nil {
+			return runner.RuntimeInvariants{}, e
+		}
+	}
+	v := runner.RuntimeInvariants{Checked: true, Passed: true, Scope: "all declared app services' selected runtime projection; declared JSON config and recovery archive identity included; other volume contents/helpers/network policy beyond attachment excluded"}
 	if e := b.verifyConfigProjection(ctx, false); e != nil {
 		if e == errConfigChanged {
 			v.Passed = false
