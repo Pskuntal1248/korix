@@ -20,7 +20,7 @@ KORIX_NATIVE_PYTHON=/absolute/path/to/python bash scripts/mode1-check.sh --docke
 The local route runs formatting/vet/race/build, nine actual Python graph unit tests,
 both actual native-Python CLI/fake-provider/backend flows, joined dependency-config and actual native-port API/SQLite/native-agent success and negative cases, Docker-gate compile
 and seed/process/dependency admission. It never silently skips missing Python.
-Docker route additionally builds synthetic fixtures and runs fourteen native CLI
+Docker route additionally builds synthetic fixtures and runs fifteen native CLI
 gates, including fresh two-repeat graph/seed/process/dependency deployments.
 No `.env` or external model key is read. Docker may download public images and
 Python packages. It touches only generated labeled test resources, although
@@ -81,6 +81,11 @@ ConfigMap key-deletion reproduction or additional runtime/model proof.
 Optional exact authored-label diagnosis is now independent of repair. A repaired
 operation with wrong/missing diagnosis keeps passing repair evidence but fails
 the combined score. This is not an LLM judge or general diagnostic competence.
+
+Declared JSON missing-key drift now has confirmed deletion/absence, scoped
+key restoration and a strict final config projection, joined to accepted
+synthetic writes, diagnosis and restart. It is not arbitrary file deletion
+or a Kubernetes ConfigMap runtime reproduction.
 
 Focused contracts: [diagnosis](diagnosis.md), [acknowledged work](acknowledged-work.md), [JSON file config](json-file-config.md), [service tools](service-tools.md), [network isolation](network-isolation.md), [restart probe](restart-probe.md), [CPU quota](cpu-quota.md),
 [direct data oracle](direct-data-oracle.md),
