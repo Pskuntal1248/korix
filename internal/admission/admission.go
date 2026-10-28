@@ -14,6 +14,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/configfile"
 	"github.com/Pskuntal1248/korix/internal/dataseed"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
+	"github.com/Pskuntal1248/korix/internal/postgresdata"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
@@ -26,6 +27,7 @@ import (
 const Version = "korix/admission-v1alpha1"
 
 type Prepared struct {
+	Postgres          *postgresdata.Plan       `json:"postgres,omitempty"`
 	SourceFaultSHA256 string                   `json:"source_fault_sha256,omitempty"`
 	Source            *sourcerepair.Plan       `json:"source,omitempty"`
 	Recovery          *sqliterecovery.Plan     `json:"recovery,omitempty"`
@@ -103,7 +105,7 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	if e = s.CheckPaths(root); e != nil {
 		return p, e
 	}
-	if s.App.Data != nil && (s.App.Data.Seed == nil || s.App.Compose == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
+	if s.App.Data != nil && ((s.App.Data.Seed == nil && s.App.Data.Postgres == nil) || s.App.Compose == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return p, errors.New("generic app.data schema/fixtures unsupported: explicit data adapter required")
 	}
 	if s.App.Source != nil && s.App.Compose == nil {
@@ -184,7 +186,17 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
-	if s.App.Data != nil {
+	if s.App.Data != nil && s.App.Data.Postgres != nil {
+		if s.App.Data.Seed != nil || s.App.Data.Recovery != nil || s.App.Data.Acknowledged != nil {
+			return p, errors.New("PostgreSQL cannot combine SQLite seed/recovery or acknowledged writes yet")
+		}
+		v, e := postgresdata.Prepare(root, *s.App.Data.Postgres, *p.Graph, s.App.Compose.Service)
+		if e != nil {
+			return p, e
+		}
+		p.Postgres = &v
+	}
+	if s.App.Data != nil && s.App.Data.Seed != nil {
 		d, e := dataseed.Prepare(root, *s.App.Data.Seed, *p.Graph)
 		if e != nil {
 			return p, e
@@ -231,7 +243,7 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, e
 		}
 		p.Config = &config
-		if s.App.Data != nil && s.App.Data.Seed.Volume == s.App.Config.Volume {
+		if s.App.Data != nil && ((s.App.Data.Seed != nil && s.App.Data.Seed.Volume == s.App.Config.Volume) || (s.App.Data.Postgres != nil && s.App.Data.Postgres.Volume == s.App.Config.Volume)) {
 			return p, errors.New("config volume must be separate from data")
 		}
 	}
