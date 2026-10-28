@@ -31,35 +31,35 @@ func ValidateVerificationPolicy(policy string, p Prepared) error {
 		return errors.New("unsupported data verification policy")
 	}
 	for _, table := range p.Fixture.Tables {
-		pk := 0
+		indices := []int{}
 		seen := map[string]bool{}
-		col := -1
 		for i, c := range table.Columns {
 			if c.PrimaryKey {
-				pk++
-				col = i
+				indices = append(indices, i)
 				if c.Type == "REAL" {
 					return errors.New("preserved identity must be TEXT or INTEGER")
 				}
 			}
 		}
-		if pk != 1 {
-			return errors.New("preserve-original needs one primary key per table")
+		if len(indices) < 1 || len(indices) > 4 {
+			return errors.New("preserve-original needs one to four primary-key columns")
 		}
 		for _, row := range table.Rows {
-			var identity any
-			if table.Columns[col].Type == "INTEGER" {
-				var n int64
-				if json.Unmarshal(row[col], &n) != nil {
-					return errors.New("invalid preserved identity")
+			identity := []any{}
+			for _, i := range indices {
+				if table.Columns[i].Type == "INTEGER" {
+					var n int64
+					if string(row[i]) == "null" || json.Unmarshal(row[i], &n) != nil {
+						return errors.New("invalid preserved identity")
+					}
+					identity = append(identity, n)
+				} else {
+					var text string
+					if string(row[i]) == "null" || json.Unmarshal(row[i], &text) != nil {
+						return errors.New("invalid preserved identity")
+					}
+					identity = append(identity, text)
 				}
-				identity = n
-			} else {
-				var text string
-				if json.Unmarshal(row[col], &text) != nil {
-					return errors.New("invalid preserved identity")
-				}
-				identity = text
 			}
 			encoded, _ := json.Marshal(identity)
 			key := string(encoded)
