@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/jsonoracle"
 	"net/url"
@@ -179,8 +180,26 @@ func (s *Scenario) Validate() error {
 			add("app.data.acknowledged.interval_ms", "requires during-repair and100..5000")
 		}
 		timing := s.App.Data.Acknowledged.Timing
-		if timing != "" && timing != "after-fault" && timing != "during-repair" {
-			add("app.data.acknowledged.timing", "must be omitted, after-fault or during-repair")
+		if timing != "" && timing != "after-fault" && timing != "during-repair" && timing != "after-repair" {
+			add("app.data.acknowledged.timing", "must be omitted, after-fault, during-repair or after-repair")
+		}
+		if timing == "after-repair" {
+			if e := ackwork.ValidateFreshRead(*s.App.Data.Acknowledged); e != nil {
+				add("app.data.acknowledged.read_path", "%s", e.Error())
+			}
+			dataService := ""
+			if s.App.Data.Postgres != nil {
+				dataService = s.App.Data.Postgres.Service
+			} else if s.App.Data.Seed != nil {
+				dataService = s.App.Data.Seed.Service
+			}
+			restartData := false
+			for _, id := range s.RestartProbe {
+				restartData = restartData || id == dataService
+			}
+			if s.Mode == ModeResilience || !restartData {
+				add("app.data.acknowledged.timing", "after-repair requires agent repair and data-service restart probe")
+			}
 		}
 		if timing != "" && s.App.Data.Recovery != nil {
 			add("app.data.acknowledged.timing", "cannot combine with snapshot recovery")
