@@ -119,7 +119,11 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 		}
 		return "", nil
 	}
-	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data"} {
+	for repeat, mode := range []string{"repair", "repair", "no-repair", "corrupt-data", "new-record", "missing-original"} {
+		s.App.Data.Seed.VerificationPolicy = ""
+		if mode == "new-record" || mode == "missing-original" {
+			s.App.Data.Seed.VerificationPolicy = "preserve-original"
+		}
 		os.Remove(database)
 		broken.Store(false)
 		dbEnv = ""
@@ -183,8 +187,15 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 			if e != nil {
 				return e
 			}
-			if streamErr == nil && mode == "corrupt-data" {
-				out, e := exec.CommandContext(c, python, "-c", `import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("UPDATE records SET value='changed' WHERE id=1"); c.commit(); c.close()`, database).CombinedOutput()
+			if streamErr == nil && (mode == "corrupt-data" || mode == "new-record" || mode == "missing-original") {
+				sql := "UPDATE records SET value='changed' WHERE id=1"
+				if mode == "new-record" {
+					sql = "INSERT INTO records VALUES(3,'new-work')"
+				}
+				if mode == "missing-original" {
+					sql = "DELETE FROM records WHERE id=1"
+				}
+				out, e := exec.CommandContext(c, python, "-c", `import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);c.execute(sys.argv[2]);c.commit();c.close()`, database, sql).CombinedOutput()
 				if e != nil {
 					return fmt.Errorf("test mutation failed %s: %w", out, e)
 				}
@@ -204,7 +215,7 @@ func TestNativeDependencyConfigGraphWithFakeDocker(t *testing.T) {
 			if e != nil || res.Passed || !res.Scored || res.Reason != "checks_failed" || hits != 5 {
 				t.Fatalf("no-repair false pass result=%+v err=%v", res, e)
 			}
-		} else if mode == "corrupt-data" {
+		} else if mode == "corrupt-data" || mode == "missing-original" {
 			if e == nil || res.Passed || !res.Scored || res.Reason != "seeded_data_changed" || hits != 5 {
 				t.Fatalf("corrupt data false pass result=%+v err=%v", res, e)
 			}
