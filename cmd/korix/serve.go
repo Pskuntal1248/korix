@@ -29,6 +29,7 @@ import (
 
 // Operator config selects trusted local projects, never a browser request path.
 type serverConfig struct {
+	Projects    []serverProject    `json:"projects,omitempty"`
 	Experiments []serverExperiment `json:"experiments"`
 }
 type serverExperiment struct {
@@ -93,6 +94,28 @@ func loadServerConfig(path string) (serverConfig, error) {
 			return c, errors.New("graph experiment needs runtime policy")
 		}
 	}
+
+	for i := range c.Projects {
+		x := &c.Projects[i]
+		if x.ID == "" || seen[x.ID] || strings.ContainsAny(x.ID, "/\\\n\r") {
+			return c, errors.New("unique project IDs required")
+		}
+		seen[x.ID] = true
+		for _, p := range []*string{&x.Project, &x.Policy} {
+			if *p != "" && !filepath.IsAbs(*p) {
+				*p = filepath.Join(base, *p)
+			}
+		}
+		st, e := os.Lstat(x.Project)
+		if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			return c, errors.New("project must be real directory")
+		}
+		if x.Policy != "" {
+			if _, e = admission.LoadPolicy(x.Policy); e != nil {
+				return c, e
+			}
+		}
+	}
 	return c, nil
 }
 func serveCmd(args []string, out, errw io.Writer) int {
@@ -136,6 +159,15 @@ func serveCmd(args []string, out, errw io.Writer) int {
 				return 3
 			}
 			if e = checkOutputIsolation(s, x.Project, dest); e != nil {
+				fmt.Fprintln(errw, e)
+				return 3
+			}
+		}
+	}
+	for _, x := range c.Projects {
+		for _, dest := range []string{*history, *tokenFile} {
+			whole := &scenario.Scenario{App: scenario.App{Build: &scenario.Build{Context: "."}}}
+			if e = checkOutputIsolation(whole, x.Project, dest); e != nil {
 				fmt.Fprintln(errw, e)
 				return 3
 			}
@@ -219,6 +251,10 @@ func serveCmd(args []string, out, errw io.Writer) int {
 			}
 			return b, nil
 		}
+	}
+	if e = configureOnboarding(api, c.Projects, *history); e != nil {
+		fmt.Fprintln(errw, e)
+		return 3
 	}
 	server := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
