@@ -3,6 +3,11 @@
   "routes": [
     {
       "method": "GET",
+      "path": "/v1/runs/{id}/actions",
+      "implemented": true
+    },
+    {
+      "method": "GET",
       "path": "/v1/runs/{id}/runtime-reconciliation",
       "implemented": true
     },
@@ -103,6 +108,88 @@
     }
   ],
   "schemas": {
+    "action_timeline": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "calls": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "ended_at": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "output_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sequence": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "status": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tool": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sequence",
+              "tool",
+              "started_at",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "completed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "correlated": {
+          "type": "boolean"
+        },
+        "limitations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recorded_rows": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uncertain": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "api_version",
+        "available",
+        "correlated",
+        "recorded_rows",
+        "completed",
+        "uncertain",
+        "calls",
+        "limitations"
+      ],
+      "type": "object"
+    },
     "credential_reference": {
       "additionalProperties": false,
       "properties": {
@@ -206,6 +293,7 @@
     "history_export": {
       "additionalProperties": false,
       "properties": {
+        "actions": {},
         "api_version": {
           "type": "string"
         },
