@@ -58,6 +58,7 @@ type Agent interface {
 
 // Result is the outcome of a run.
 type Result struct {
+	Stability        *StabilityReport         `json:"stability,omitempty"`
 	SourceRepair     *sourcerepair.Summary    `json:"source_repair,omitempty"`
 	DuringWorkload   *workload.SpanningReport `json:"during_workload,omitempty"`
 	ServiceReadiness *ServiceReadiness        `json:"service_readiness,omitempty"`
@@ -678,6 +679,16 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 		if !probe.Passed {
 			return fail(failure.App, "repair_not_restart_resistant", errors.New("declared restart probe did not preserve repair and constraints"))
+		}
+	}
+	if res.Passed && s.Stability != nil {
+		report := &StabilityReport{Planned: s.Stability.Samples}
+		res.Stability = report
+		if e := phase(ctx, l, "repair-stability", s.Limits.Grade.Duration, func(c context.Context) error { return observeStability(c, s, b, l, report) }); e != nil {
+			return fail(failure.Environment, "repair_stability_unverifiable", e)
+		}
+		if !report.Passed {
+			return fail(failure.App, "repair_not_stable", errors.New("independent repair constraints regressed during bounded stability window"))
 		}
 	}
 	repairPassed = res.Passed
