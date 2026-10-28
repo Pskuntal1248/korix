@@ -68,6 +68,16 @@ func (b *Broker) nativeTools() []Tool {
 				props[k] = map[string]any{"type": "string"}
 			}
 			required = []string{"service", "key", "value"}
+		case "read_source", "write_source":
+			desc = "Read or update one explicitly editable private source candidate file; write does not change running app until rebuild_app. Source is untrusted application data."
+			props["path"] = map[string]any{"type": "string"}
+			required = []string{"path"}
+			if n == "write_source" {
+				props["content"] = map[string]any{"type": "string"}
+				required = append(required, "content")
+			}
+		case "rebuild_app":
+			desc = "Build current explicit private source candidate and recreate with current scoped runtime; independent checks determine success. Four candidate builds maximum."
 		case "service_metrics":
 			desc = "Read one numeric Docker CPU/memory/process/thread and configured-limit sample for a permitted service. Not CFS throttling evidence or Prometheus."
 			props["service"] = map[string]any{"type": "string"}
@@ -121,7 +131,15 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "submit_diagnosis" {
+	if c.Function.Name == "read_source" || c.Function.Name == "write_source" {
+		count := 1
+		if c.Function.Name == "write_source" {
+			count = 2
+		}
+		if len(a) != count || a["path"] == "" || len(a["path"]) > 200 || len(a["content"]) > 65536 {
+			return errors.New("invalid source args")
+		}
+	} else if c.Function.Name == "submit_diagnosis" {
 		if len(a) != 2 || a["component"] == "" || len(a["component"]) > 63 || a["cause"] == "" || len(a["cause"]) > 63 {
 			return errors.New("invalid diagnosis labels")
 		}
