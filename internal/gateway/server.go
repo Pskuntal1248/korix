@@ -212,7 +212,7 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if r.Tool == ToolSetServiceEnv && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "service config outside write scope"}
 	}
-	if (r.Tool == ToolReplayAcknowledged || r.Tool == ToolRestoreSQLite || r.Tool == ToolRestoreServiceCPU || r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceMetrics || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
+	if (r.Tool == ToolPostgresLockStatus || r.Tool == ToolReleasePostgresLock || r.Tool == ToolReplayAcknowledged || r.Tool == ToolRestoreSQLite || r.Tool == ToolRestoreServiceCPU || r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceMetrics || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
 		return http.StatusForbidden, Response{Error: "service outside this agent scope"}
 	}
 	s.mu.Lock()
@@ -324,6 +324,18 @@ var errNotBuilt = errors.New("this tool is allowed by the scenario but not imple
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 	switch r.Tool {
+	case ToolPostgresLockStatus, ToolReleasePostgresLock:
+		adapter, ok := s.Exec.(interface {
+			PostgresLockStatus(context.Context, string) (string, error)
+			ReleasePostgresLock(context.Context, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		if r.Tool == ToolPostgresLockStatus {
+			return adapter.PostgresLockStatus(ctx, r.Args["service"])
+		}
+		return adapter.ReleasePostgresLock(ctx, r.Args["service"])
 	case ToolReplayAcknowledged:
 		replayer, ok := s.Exec.(interface {
 			ReplayAcknowledgedWork(context.Context, string) (string, error)
@@ -530,7 +542,7 @@ func (s *Server) renderEnv(env map[string]string) string {
 
 func mutatingTool(tool string) bool {
 	switch tool {
-	case ToolWriteSource, ToolRebuildApp, ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
+	case ToolReleasePostgresLock, ToolWriteSource, ToolRebuildApp, ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
 		return true
 	}
 	return false
