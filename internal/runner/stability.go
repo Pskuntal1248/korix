@@ -77,6 +77,15 @@ func observeStability(c context.Context, s *scenario.Scenario, b Backend, l *led
 				failed++
 			}
 		}
+		if s.App.Data != nil && s.App.Data.Acknowledged != nil && s.App.Data.Acknowledged.Timing == "after-repair" {
+			v, ok := b.(interface{ VerifyFreshWork(context.Context) error })
+			if !ok {
+				return errors.New("fresh stability adapter unavailable")
+			}
+			if e := v.VerifyFreshWork(c); e != nil {
+				return e
+			}
+		}
 		data, e := verifySeededData(c, b)
 		if e != nil {
 			return e
