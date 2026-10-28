@@ -14,7 +14,9 @@ most64KiB. Editable files are selected Python/JS/TS/Go source, at most8. Dockerf
 must be included and cannot be editable. Only these selected inputs are copied
 to a new private per-run candidate. A Dockerfile needing omitted files fails;
 there is no fallback to the original repository. Selected input digests are
-checked before materialization. Original source and registration are not edited.
+checked before materialization. Replacement-fixture bytes are pinned separately
+in admission and checked again immediately before injection. Registration reload
+and run start reject changed selected inputs or replacement bytes. Original source and registration are not edited.
 This is an explicit trusted-input list, not a credential scanner.
 
 Use authored incident `source-behavior-regression` version1, target `app`, key
@@ -40,8 +42,11 @@ compatibility and preservation decide repair success, not tool return text.
 source digests and candidate image IDs. `inspect-run --out DIR` reopens it,
 including incomplete failed attempts without inventing a result. Candidate files
 and raw source/tool content remain private local artifacts. Safe API export does
-not export candidate files or raw source; complete source-specific API history
-projection and crash/restart candidate recovery remain future work.
+not export candidate files or raw source; safe result/export includes bounded source snapshot/build/deployment counts
+and last-deployment/evidence-failure flags, including failed/cancelled attempts.
+These are process evidence, not a source-repair correctness verdict. Digests,
+image IDs, source names and contents stay private. Full raw source history and
+crash/restart candidate recovery remain future work.
 
 Validation includes input drift/symlink/build-metadata refusal, immutable-input
 change, failed build, wrong deployed image, runtime drift and evidence-sink
@@ -51,3 +56,13 @@ calls, manifests a business regression and repairs it. Wrong repair and edit
 without rebuild fail independently. Docker/image replies and provider decisions
 are simulated. No actual Docker build/deployment, external model competence,
 paid call or production hostile-build isolation is proven.
+
+The authenticated own-app API registration/start/result/export/reopen test covers
+passed, failed and cancelled attempts through the shared runner, including
+independent HTTP business/unrelated checks, original source preservation and
+reopened source summary. The agent peer is an actual scripted Python process
+when native tests are enabled, not an external model. Source backend/build
+operations in this API plumbing test are simulated; the separate actual
+Python/LangGraph production-backend source test owns candidate/image semantics
+with simulated Docker replies. These evidence layers are not a real Docker API
+end-to-end proof. API model execution remains disabled.
