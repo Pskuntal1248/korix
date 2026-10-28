@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"io"
 	"os"
 	"os/signal"
@@ -119,6 +120,12 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		ab := newAgentBackend(runID, *project)
 		if s.App.Compose != nil {
 			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
+			if admitted.Acknowledged != nil {
+				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
+			}
+			graph.AckSink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
+			}
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
 			if admitted.Data != nil {
 				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
@@ -136,6 +143,12 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		be = newBackend(runID, *project)
 		if s.App.Compose != nil {
 			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
+			if admitted.Acknowledged != nil {
+				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
+			}
+			graph.AckSink = func(event ackwork.Event) error {
+				return appendAckEvidence(filepath.Join(dir, "acknowledged-work.jsonl"), event)
+			}
 			graph.ExpectedInputDigest = preparedGraph.InputDigest
 			if admitted.Data != nil {
 				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
@@ -239,4 +252,27 @@ func summarize(w io.Writer, r *runner.Result, path string, runErr error) {
 		fmt.Fprintf(w, "error: %v\n", runErr)
 	}
 	fmt.Fprintf(w, "result: %s\n", path)
+}
+
+func appendAckEvidence(path string, event ackwork.Event) error {
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	if e != nil {
+		return e
+	}
+	b, e := json.Marshal(event)
+	if e == nil {
+		_, e = f.Write(append(b, '\n'))
+	}
+	if e == nil {
+		e = f.Sync()
+	}
+	e = errors.Join(e, f.Close())
+	if e != nil {
+		return e
+	}
+	directory, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	return errors.Join(directory.Sync(), directory.Close())
 }
