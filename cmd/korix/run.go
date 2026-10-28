@@ -185,7 +185,7 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			Recipe  *scenario.IncidentRecipe `json:"recipe"`
 			Binding *scenario.Incident       `json:"binding"`
 		}{recipe, s.Incident}, "", "  ")
-		if err := os.WriteFile(filepath.Join(dir, "incident-manifest.json"), append(manifest, '\n'), 0600); err != nil {
+		if err := durableEvidence(filepath.Join(dir, "incident-manifest.json"), append(manifest, '\n')); err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
 			return 3
 		}
@@ -196,7 +196,7 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			fmt.Fprintln(errw, e)
 			return 3
 		}
-		if e = os.WriteFile(filepath.Join(dir, "application-plan.json"), append(data, '\n'), 0600); e != nil {
+		if e = durableEvidence(filepath.Join(dir, "application-plan.json"), append(data, '\n')); e != nil {
 			fmt.Fprintln(errw, e)
 			return 3
 		}
@@ -255,7 +255,7 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 	}
 	b, _ := json.MarshalIndent(res, "", "  ")
 	resultPath := filepath.Join(dir, "result.json")
-	if err := os.WriteFile(resultPath, append(b, '\n'), 0o644); err != nil {
+	if err := durableEvidence(resultPath, append(b, '\n')); err != nil {
 		fmt.Fprintf(errw, "error: %v\n", err)
 		return 3
 	}
