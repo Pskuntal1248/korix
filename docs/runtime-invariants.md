@@ -42,3 +42,16 @@ Automated tests show healthy HTTP repair rejected on changed topology,
 unreadable state unscored, config-env repair accepted, ordering normalization,
 strict malformed/oversize refusal and teardown on all paths. Tests use fake
 Docker and actual local HTTP; new real-Docker invariant checks are unverified.
+
+
+A separate `fault-preservation` lifecycle checkpoint now runs after the intended
+symptom is confirmed and before agent handoff (or no-agent observation). A fault
+that already changed preserved seed data or the selected runtime projection is
+invalid/unscored, not a failed repair. Unavailable evidence is also unscored and
+the agent is not started. The result stores `fault_data_verification` and
+`fault_runtime_invariants` separately from final-grade evidence. Optional absent
+oracles remain absent, never implicit checks. This is a stage boundary, not
+continuous monitoring, and does not establish who caused a change. Final-grade
+changes remain app failures without attribution to an actor. Local fake-backend
+tests cover changed, unavailable and partial replies, skipped agent and cleanup;
+new real-Docker execution of the extra checkpoint remains unverified.
