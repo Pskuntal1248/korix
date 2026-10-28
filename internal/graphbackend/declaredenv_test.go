@@ -31,6 +31,9 @@ func trackDeclaredEnvironmentFake(b *Backend) {
 			}
 			envs[name] = values
 		}
+		if len(a) > 4 && a[0] == "container" && a[1] == "inspect" && a[3] == dockerbackend.RunningStateFormat {
+			return `{"running":true}`, nil
+		}
 		if len(a) > 4 && a[0] == "container" && a[1] == "inspect" && strings.HasPrefix(a[3], "{{range .Config.Env}}") {
 			out := ""
 			for _, entry := range envs[a[len(a)-1]] {
