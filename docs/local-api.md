@@ -117,3 +117,17 @@ Authenticated public model discovery is now available at /v1/providers,
 Only OpenRouter public catalog implemented; key input/storage and other provider
 adapters remain pending, all selectable_for_run flags false. This does not
 change current model-run approval gates or enable model parameters in POST runs.
+
+## Fault-time accepted-work checkpoint projection
+
+Run detail and result include `fault_work_checkpoint` when the private result
+contains it. This is independent pre-agent evidence, not repair success:
+`verified`, `passed`, `symptom_present`; optional `functional` and `preservation`
+with `passed`, `checks_count`, `infrastructure_errors`; optional `data` with
+`verified`, `passed`, `tables_checked`; optional `runtime` with `checked`,
+`passed`. Missing subresults stay absent, including failures before collection.
+No check names, values, bodies, fixture digests, infra error text, runtime scope
+or violation details are exposed by this projection. Failed checkpoint results
+remain unscored. The history-list route stays summary-only; select a run for
+the detail/result projection. Tests close and reopen the store before reading
+history/detail/result. This is backend behavior, not a completed frontend.
