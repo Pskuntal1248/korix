@@ -40,7 +40,13 @@ func nativePostgresGraphACK(t *testing.T, source, ack bool) {
 func TestNativePostgresLockGraphWithFakeDocker(t *testing.T) {
 	nativePostgresGraphAll(t, false, false, true)
 }
+func TestNativePostgresFreshWorkGraphWithFakeDocker(t *testing.T) {
+	nativePostgresGraphProfile(t, true, true, false, true)
+}
 func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
+	nativePostgresGraphProfile(t, source, ack, lock, false)
+}
+func nativePostgresGraphProfile(t *testing.T, source, ack, lock, fresh bool) {
 	python := os.Getenv("KORIX_NATIVE_PYTHON")
 	if python == "" {
 		t.Skip("explicit pinned Python required")
@@ -64,6 +70,9 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 	os.WriteFile(filepath.Join(root, "broken.py"), []byte(bad), 0600)
 	ackReceipt := filepath.Join(t.TempDir(), "receipts.jsonl")
 	falseAck := false
+	writeBroken := false
+	wrongWrite := false
+	restartLoss := false
 	candidate := ""
 	images := map[string]string{}
 	apiImage := "sha256:" + strings.Repeat("b", 64)
@@ -133,6 +142,12 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 		}
 		apiProcess = exec.Command(python, script)
 		apiProcess.Env = []string{"PATH=" + os.Getenv("PATH"), "TEST_BIND=127.0.0.1", "TEST_PORT=" + apiPort, "TEST_PSQL=" + filepath.Join(bin, "psql"), "DB_HOST=" + sock, "RECORDS_MODE=" + apiEnv, "PYTHONDONTWRITEBYTECODE=1", "ACK_WRITES=enabled"}
+		if writeBroken {
+			apiProcess.Env = append(apiProcess.Env, "TEST_WRITE_BROKEN=enabled")
+		}
+		if wrongWrite {
+			apiProcess.Env = append(apiProcess.Env, "TEST_WRONG_WRITE=enabled")
+		}
 		if falseAck {
 			apiProcess.Env = append(apiProcess.Env, "TEST_FALSE_ACK=enabled")
 		}
@@ -259,6 +274,11 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 			}
 			return "", nil
 		case "restart":
+			if restartLoss && b.AckReport != nil {
+				if _, e := sqlExec(c, "DELETE FROM records WHERE id=11"); e != nil {
+					return "", e
+				}
+			}
 			if strings.HasSuffix(a[len(a)-1], "-db") {
 				pgStop()
 				pgStart()
@@ -296,6 +316,9 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 	}
 	if lock {
 		modes = []string{"repair", "no-repair", "wrong-target", "corrupt-data", "wrong-mount", "lost-receipt", "reacquired", "late-lock"}
+	}
+	if fresh {
+		modes = []string{"repair", "write-broken", "false-ack", "wrong-write", "lost-receipt", "lost-fresh-confirmation", "restart-loss"}
 	}
 	for repeat, mode := range modes {
 		pgStop()
@@ -339,12 +362,21 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 			text, _ := os.ReadFile(filepath.Join(repo, "test/multiservice/postgres-compose.yaml"))
 			text = []byte(strings.Replace(string(text), "DB_HOST: db, RECORDS_MODE: ok", "DB_HOST: db, RECORDS_MODE: ok, ACK_WRITES: enabled", 1))
 			os.WriteFile(cpath, text, 0600)
+			b.FreshSink = func(ackwork.Event) error {
+				if fresh && mode == "lost-fresh-confirmation" {
+					return fmt.Errorf("fresh confirmation lost")
+				}
+				return nil
+			}
 			b.AckSink = func(ev ackwork.Event) error {
 				f, e := os.OpenFile(ackReceipt, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 				if e != nil {
 					return e
 				}
 				defer f.Close()
+				if fresh && mode == "lost-receipt" && ev.State == "acknowledged" {
+					return fmt.Errorf("receipt lost")
+				}
 				if e = json.NewEncoder(f).Encode(ev); e != nil {
 					return e
 				}
@@ -366,6 +398,13 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 				}
 			}
 			falseAck = mode == "false-ack"
+			writeBroken = fresh && mode == "write-broken"
+			wrongWrite = fresh && mode == "wrong-write"
+			restartLoss = fresh && mode == "restart-loss"
+			if fresh {
+				s.App.Data.Acknowledged.Timing = "after-repair"
+				s.App.Data.Acknowledged.ReadPath = "/records"
+			}
 		}
 		if lock {
 			s.App.Source = nil
@@ -568,6 +607,20 @@ func nativePostgresGraphAll(t *testing.T, source, ack, lock bool) {
 		cancel()
 		l.Close()
 		provider.Close()
+		if fresh {
+			if mode == "repair" {
+				if e != nil || !res.Passed || !res.Scored || res.FreshWork == nil || !res.FreshWork.Passed || res.RestartProbe == nil || !res.RestartProbe.Passed {
+					t.Fatalf("fresh pass %+v %v", res, e)
+				}
+			} else if mode == "wrong-write" || mode == "restart-loss" || mode == "false-ack" || mode == "write-broken" {
+				if e == nil || res.Passed || !res.Scored {
+					t.Fatalf("fresh data negative %s %+v %v", mode, res, e)
+				}
+			} else if e == nil || res.Passed || res.Scored {
+				t.Fatalf("fresh uncertain %s %+v %v", mode, res, e)
+			}
+			continue
+		}
 		if lock {
 			if mode == "repair" || mode == "stable" {
 				if e != nil || !res.Passed || !res.Scored || res.FaultDataVerification == nil || res.FaultDataVerification.Passed || res.FaultDataVerification.Verified || res.FaultDataVerification.FaultScope == nil || !res.FaultDataVerification.FaultScope.Passed || res.DataVerification == nil || !res.DataVerification.Passed || res.Stability == nil || !res.Stability.Passed {
