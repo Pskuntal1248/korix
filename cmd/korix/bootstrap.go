@@ -366,6 +366,12 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 	// requiring a fault does not apply here by design).
 	var runOut strings.Builder
 	rc := runPreparedScenario(ctx, &s, *project, "", "", *outDir, &runOut, errw, runID, tracker.observe, "")
+	if rc != 0 && runOut.Len() > 0 {
+		// The engine reports the underlying failure cause in its summary
+		// output; never swallow it - stderr and the evidence files are the
+		// only places an operator can learn why a run was not scored.
+		fmt.Fprint(errw, runOut.String())
+	}
 	stopSample()
 	swg.Wait()
 
