@@ -286,20 +286,6 @@ func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, 
 				fmt.Fprintln(errw, "source fault identity pin unavailable")
 				return 3
 			}
-			configure, ok := ab.(interface {
-				ConfigureSource(sourcerepair.Plan, string, func(sourcerepair.Event) error) error
-			})
-			if !ok {
-				fmt.Fprintln(errw, "source repair backend unavailable")
-				return 3
-			}
-			e := configure.ConfigureSource(*admitted.Source, filepath.Join(dir, "source-candidate"), func(ev sourcerepair.Event) error {
-				return appendSourceEvidence(filepath.Join(dir, "source-repair.jsonl"), ev)
-			})
-			if e != nil {
-				fmt.Fprintln(errw, e)
-				return 3
-			}
 		}
 		var scoredEnf *admission.ScoredEnforcement
 		if s.App.Compose == nil {
@@ -358,6 +344,32 @@ func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, 
 				graph.ExpectedDataSHA256 = admitted.Data.FixtureSHA256
 			}
 			be = graph
+		}
+	}
+	if admitted.Source != nil {
+		// Baselines bind declared inputs through the prepared pristine
+		// snapshot plan exactly like scored repairs; the wiring is not
+		// agent-only (an agentless backend still builds from the snapshot).
+		// The snapshot dir must be absolute: the backend resolves relative
+		// build contexts against the project dir, which is NOT necessarily
+		// the process cwd (bootstrap --project), while the run dir is.
+		configure, ok := be.(interface {
+			ConfigureSource(sourcerepair.Plan, string, func(sourcerepair.Event) error) error
+		})
+		if !ok {
+			fmt.Fprintln(errw, "source repair backend unavailable")
+			return 3
+		}
+		candDir, e := filepath.Abs(filepath.Join(dir, "source-candidate"))
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		if e := configure.ConfigureSource(*admitted.Source, candDir, func(ev sourcerepair.Event) error {
+			return appendSourceEvidence(filepath.Join(dir, "source-repair.jsonl"), ev)
+		}); e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
 		}
 	}
 	if _, recipe, err := s.ResolveIncident(); err == nil && recipe != nil {
