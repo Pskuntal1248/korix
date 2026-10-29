@@ -285,6 +285,36 @@ func (b *Backend) startApp(ctx context.Context, spec dockercli.RunSpec) error {
 	return err
 }
 
+// healthDiagnostics captures the app container state and last log lines so a
+// failed health window stays diagnosable after teardown removes the
+// container. A bare "connection refused" cannot distinguish an app that never
+// listened from one that died after the port check; the logs can.
+func (b *Backend) healthDiagnostics(ctx context.Context) string {
+	state := "container state unavailable"
+	if b.Exec != nil {
+		if st, err := b.state(ctx); err == nil {
+			state = fmt.Sprintf("container status %q exit %d running %v", st.Status, st.ExitCode, st.Running)
+		}
+	}
+	le := b.LogsExec
+	if le == nil {
+		le = b.Exec
+	}
+	logs := ""
+	if le != nil {
+		if out, err := le(ctx, "logs", "--tail", "20", b.name); err == nil || out != "" {
+			logs = redactLog(strings.TrimSpace(out))
+			if len(logs) > 800 {
+				logs = logs[len(logs)-800:]
+			}
+		}
+	}
+	if logs == "" {
+		logs = "no log output"
+	}
+	return "; " + state + "; last log lines (best-effort redacted, may still hold secrets; local output only): " + logs
+}
+
 // startupFailure explains a failed port lookup. A container that exited right
 // after start has no published port, so the bare docker error ("No public
 // port") hides the real cause. When the app is stopped, report its exit code
@@ -351,7 +381,7 @@ func (b *Backend) WaitHealthy(ctx context.Context, s *scenario.Scenario) error {
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("not healthy within %s (last: %s)", within, last)
+			return fmt.Errorf("not healthy within %s (last: %s)%s", within, last, b.healthDiagnostics(ctx))
 		case <-time.After(b.poll()):
 		}
 	}
