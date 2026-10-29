@@ -275,3 +275,69 @@ func (p Proposal) ExperimentProfile(c Candidates, a ExperimentAnswers) (onboardi
 	}
 	return prof, nil
 }
+
+// AnswersFromProfile maps a reviewed onboarding profile's authored
+// experiment fields back into ExperimentAnswers so the combined
+// emit-and-measure path needs no hand-copied oracle strings: the authored
+// values come from the reviewed profile artifact, and ExperimentProfile
+// still refuses any answer the derived evidence does not support. Setup
+// answers (context/port/readiness/editable) come from the profile's single
+// app section; incident, checks, agent and limits map one-to-one.
+func AnswersFromProfile(prof onboarding.Profile) (ExperimentAnswers, error) {
+	var a ExperimentAnswers
+	if prof.Single == nil || prof.Single.Build == nil {
+		return a, errors.New("profile-driven measurement needs a single-build profile")
+	}
+	a.Context = prof.Single.Build.Context
+	a.Name = prof.Name
+	a.Port = prof.Single.Build.Port
+	if prof.Single.Health.Path != "" {
+		a.ReadinessPath = prof.Single.Health.Path
+	}
+	if prof.Single.Source != nil {
+		a.Editable = append([]string(nil), prof.Single.Source.Editable...)
+	}
+	a.IncidentID = prof.Incident.ID
+	a.IncidentKey = prof.Incident.Key
+	a.IncidentValue = prof.Incident.Value
+	preserveIDs := map[string]bool{}
+	for _, id := range prof.Preserve {
+		preserveIDs[id] = true
+	}
+	for _, ch := range prof.Checks {
+		switch {
+		case preserveIDs[ch.ID]:
+			a.PreservePaths = append(a.PreservePaths, ch.Path)
+			a.PreserveCheckIDs = append(a.PreserveCheckIDs, ch.ID)
+			a.PreserveBodies = append(a.PreserveBodies, ch.Body)
+		case ch.ID == prof.Incident.ExpectedCheck:
+			a.BusinessCheckID = ch.ID
+			if ch.Type == scenario.CheckCommand {
+				a.BusinessCommand = ch.Run
+				// The business route still must be confirmed from derived
+				// candidates; the command oracle itself names no route.
+				a.BusinessPath = ""
+			} else {
+				a.BusinessPath = ch.Path
+			}
+		}
+	}
+	if a.BusinessCheckID == "" {
+		return a, errors.New("profile has no business check matching the incident expectedCheck")
+	}
+	if prof.Agent != nil {
+		a.AgentRuntime = prof.Agent.Runtime
+		a.Entrypoint = prof.Agent.Entrypoint
+		a.AgentTask = prof.Agent.Task
+		a.AgentMaxSteps = prof.Agent.MaxSteps
+		if prof.Agent.Build != nil {
+			a.AgentBuild = prof.Agent.Build.Context
+		}
+	}
+	a.LimitSetup = prof.Limits.Setup.Duration.String()
+	a.LimitAgent = prof.Limits.Agent.Duration.String()
+	a.LimitManifest = prof.Limits.Manifest.Duration.String()
+	a.LimitGrade = prof.Limits.Grade.Duration.String()
+	a.LimitTeardown = prof.Limits.Teardown.Duration.String()
+	return a, nil
+}
