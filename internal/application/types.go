@@ -53,10 +53,33 @@ type Capabilities map[string]bool
 // Policy comes from the operator, not imported project content. Zero is invalid,
 // not unlimited. Admission never guesses available Docker VM or disk capacity.
 type Policy struct {
-	PerService        Resources `json:"per_service_max"`
-	Total             Resources `json:"application_total_max"`
-	Defaults          Resources `json:"default_service"`
-	TrustedLocalBuild bool      `json:"trusted_local_build"`
+	PerService        Resources     `json:"per_service_max"`
+	Total             Resources     `json:"application_total_max"`
+	Defaults          Resources     `json:"default_service"`
+	TrustedLocalBuild bool          `json:"trusted_local_build"`
+	Scored            *ScoredPolicy `json:"scored_admission,omitempty"`
+}
+
+// ScoredPolicy is the operator's explicit scored-run admission declaration.
+// When present, admission refuses any run whose scenario is not bound to a
+// measured profile: exact app-setup and workload digest match, a fresh
+// measurement timestamp, a matching probed host, and a PreflightScored fit.
+// Absent means the run is unmeasured and stays on the existing admission
+// path; nothing is inferred on its behalf.
+type ScoredPolicy struct {
+	CapacityEvidence string `json:"capacity_evidence,omitempty"`
+
+	// MeasuredProfile is the operator-owned capacity.Profile JSON path,
+	// resolved relative to this policy file's directory.
+	MeasuredProfile string `json:"measured_profile"`
+	// Headroom multiplies the measured requirement (1.0..4.0).
+	Headroom float64 `json:"headroom"`
+	// ExclusiveExperiment declares the machine dedicated to this one
+	// experiment; see capacity.PreflightScored.
+	ExclusiveExperiment bool `json:"exclusive_experiment"`
+	// MaxProfileAgeHours is the operator's freshness budget: admission
+	// refuses a profile whose measurement is older. Required, > 0.
+	MaxProfileAgeHours int `json:"max_profile_age_hours"`
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -73,6 +96,11 @@ func (p Policy) Validate() error {
 	}
 	if !fits(p.Defaults, p.PerService) || !fits(p.Defaults, p.Total) {
 		return errors.New("resource defaults exceed policy")
+	}
+	if p.Scored != nil {
+		if p.Scored.MeasuredProfile == "" || p.Scored.Headroom < 1.0 || p.Scored.Headroom > 4.0 || p.Scored.MaxProfileAgeHours <= 0 {
+			return errors.New("scored admission needs a measured profile path, headroom 1.0..4.0 and a positive freshness budget")
+		}
 	}
 	return nil
 }
