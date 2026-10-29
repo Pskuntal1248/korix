@@ -2,13 +2,16 @@ package onboarding
 
 import (
 	"bytes"
-	"github.com/Pskuntal1248/korix/internal/scenario"
-	"go.yaml.in/yaml/v3"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Pskuntal1248/korix/internal/application"
+	"github.com/Pskuntal1248/korix/internal/scenario"
+	"go.yaml.in/yaml/v3"
 )
 
 func owned(t *testing.T) (Profile, string, string) {
@@ -216,5 +219,28 @@ func TestOwnAppDiagnosisIsIndependentAndRequiresSubmissionTool(t *testing.T) {
 	p.Agent.Tools = tools
 	if _, e = Compile(p, "../..", "../../test/multiservice/runtime-policy.json"); e == nil {
 		t.Fatal("missing diagnostic submission contract accepted")
+	}
+}
+
+// Regression: the single adapter must refuse a runtime policy that carries
+// no scored-admission declaration (a policy file must never silently imply
+// resource admission on the unguarded single path), while passing through
+// when an explicit scored block is present (covered end-to-end by
+// cmd/korix TestExperimentChainJoinsInferenceThroughRunner).
+func TestSingleOnboardingRejectsNonScoredPolicy(t *testing.T) {
+	p, root := singleOwned(t, false)
+	dir := t.TempDir()
+	pol := application.Policy{
+		PerService: application.Resources{MemoryMiB: 1024, CPU: 2, PIDs: 256, TmpfsMiB: 128},
+		Total:      application.Resources{MemoryMiB: 2048, CPU: 4, PIDs: 512, TmpfsMiB: 256},
+		Defaults:   application.Resources{MemoryMiB: 256, CPU: 1, PIDs: 128, TmpfsMiB: 64},
+	}
+	pb, _ := json.Marshal(pol)
+	pp := filepath.Join(dir, "policy.json")
+	if e := os.WriteFile(pp, pb, 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Compile(p, root, pp); e == nil || !strings.Contains(e.Error(), "only scored-admission policy") {
+		t.Fatalf("non-scored policy must refuse on the single path: %v", e)
 	}
 }
