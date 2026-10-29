@@ -85,6 +85,8 @@ func (p osDockerProbe) Leftovers(ctx context.Context, runID string) ([]string, e
 // daemon state leaks into unit decisions.
 var admitMeasurement = capacity.AdmitMeasurement
 
+var probeBootstrapHost = capacity.ProbeLive
+
 // newBaselineScenario builds the measurement scenario; tests stub it to
 // shrink the bounded phase windows.
 var newBaselineScenario = func(p repoinfer.Proposal, a repoinfer.BaselineAnswers) (scenario.Scenario, error) {
@@ -156,6 +158,9 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 	expProfile := fs.String("experiment-profile", "", "emitted experiment profile YAML the measurement must bind; the measured app setup, source inputs and declared load window come from this exact profile")
 	profileSHA := fs.String("confirmed-profile-digest", "", "SHA-256 of the emitted experiment profile file the owner reviewed (required with --experiment-profile)")
 	bstatus := fs.Int("business-status", 200, "expected HTTP status on the business path")
+	diskEvidence := fs.String("capacity-evidence", "", "fresh explicit disk capability artifact (within60seconds)")
+	exclusive := fs.Bool("exclusive-experiment", false, "declare no other workloads; app runtime RAM cap enforced")
+	acceptBuild := fs.Bool("accept-build-resource-limits", false, "acknowledge build/pulls are duration-bounded but not aggregate RAM/disk-capped; disk is observed, not reserved")
 	envMem := fs.Int64("envelope-memory-mib", 0, "operator provisional envelope memory for this measurement run (required)")
 	envDisk := fs.Int64("envelope-disk-mib", 0, "operator provisional envelope disk (required)")
 	outDir := fs.String("out", "", "directory for result.json, ledger.jsonl and bootstrap.json (default korix-results/<run id>)")
@@ -174,13 +179,13 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "bootstrap executes a confirmed proposal or experiment profile on Docker to produce a measured profile candidate; it never infers the digest, the business route or the envelope")
 		return 2
 	}
-	if *envMem <= 0 || *envDisk <= 0 {
+	if *envMem < 6 || *envMem > 1<<20 || *envDisk <= 0 {
 		fmt.Fprintln(errw, "an operator provisional envelope is required for the measurement run (--envelope-memory-mib, --envelope-disk-mib)")
 		return 2
 	}
 
 	rep := map[string]any{"api_version": "korix/bootstrap-v1alpha1"}
-	ctx := context.Background()
+	ctx := context.WithValue(context.Background(), measurementMemoryKey{}, *envMem)
 	var s scenario.Scenario
 	var appSHA, wSHA, inSHA string
 	if *expProfile != "" {
@@ -275,15 +280,31 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 	rep["workload_sha256"] = wSHA
 	rep["inputs_sha256"] = inSHA
 
-	decision, err := admitMeasurement(capacity.ProbeHost(), capacity.Envelope{MemoryMiB: *envMem, DiskMiB: *envDisk})
+	host := probeBootstrapHost()
+	if *diskEvidence != "" {
+		var bindErr error
+		host, bindErr = capacity.ReadDiskEvidence(host, *diskEvidence)
+		if bindErr != nil {
+			fmt.Fprintln(errw, bindErr)
+			return 3
+		}
+	}
+	var decision capacity.Decision
+	var err error
+	if *exclusive && *acceptBuild {
+		decision, err = capacity.AdmitExclusiveMeasurement(host, capacity.Envelope{MemoryMiB: *envMem, DiskMiB: *envDisk}, true)
+	} else {
+		decision, err = admitMeasurement(host, capacity.Envelope{MemoryMiB: *envMem, DiskMiB: *envDisk})
+	}
 	if err != nil {
 		fmt.Fprintln(errw, err)
 		return 3
 	}
 	rep["envelope"] = decision
-	if len(decision.Shortfalls) > 0 {
+	rep["enforcement_limits"] = []string{"envelope memory hard-caps only the app runtime container; builder/image pulls and daemon overhead are not capped", "disk envelope is a free-space requirement, not a reservation or quota; image/cache growth is not capped"}
+	if len(decision.Shortfalls) > 0 || len(decision.Inconclusive) > 0 {
 		rep["executed"] = false
-		rep["refused"] = "host does not fit the operator envelope: " + strings.Join(decision.Shortfalls, "; ")
+		rep["refused"] = "host fit not established: shortfalls [" + strings.Join(decision.Shortfalls, "; ") + "] inconclusive [" + strings.Join(decision.Inconclusive, "; ") + "]"
 		writeJSON(out, rep)
 		return 3
 	}
@@ -390,15 +411,21 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 	rep["baseline_checks"] = map[string]any{"passed_at_grading": rc == 0, "note": "exit 0 means the configured checks passed at grading; exit 1 is an app result; exit 3 means the run was not scored"}
 	rep["measured_profile_candidate"] = map[string]any{
 		"services":            measures,
-		"build_peak_bytes":    capacity.AggregateBuildPeak(all),
+		"build_peak_mib":      capacity.AggregateBuildPeak(all),
 		"sample_count":        len(samples),
 		"measurement_quality": "single bootstrap run; load window carries bounded spanning business-check traffic, not an operator-stated workload; working sets are docker stats values, not RSS; unknowns stay -1 and are never substituted",
+	}
+	rep["cleanup_verified"] = lerr == nil && len(leftovers) == 0
+	if lerr != nil || len(leftovers) > 0 {
+		rc = 3
+		rep["run_exit_code"] = rc
 	}
 	rep["leftovers"] = leftovers
 	if lerr != nil {
 		rep["leftovers_error"] = lerr.Error()
 	}
 	rep["measured_at"] = time.Now().UTC().Format(time.RFC3339)
+	rep["measurement_host"] = capacity.Fingerprint(host)
 	rep["limits"] = []string{
 		"a measured profile candidate is not a scored profile; scored runs additionally need capacity.AdmitScored under an operator policy",
 		"credential exclusion: bootstrap never reads .env or secret-looking repository files; the model key mechanism of korix run is untouched and no agent ran",
