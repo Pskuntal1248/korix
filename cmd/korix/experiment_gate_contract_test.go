@@ -59,6 +59,7 @@ func emittedFlaskrProfile(t *testing.T, root string) onboarding.Profile {
 		BusinessPath: "/", BusinessCheckID: "ordering-data", BusinessCommand: oracle,
 		PreservePaths: []string{"/hello", "/auth/login"}, PreserveCheckIDs: []string{"hello", "login"},
 		PreserveBodies: []string{"Hello, World!", "Log In"},
+		WritablePaths:  append([]string(nil), hand.Single.WritablePaths...),
 		IncidentID:     "source-behavior-regression", IncidentKey: "flaskr/blog.py", IncidentValue: "fixtures/broken-blog.py",
 		AgentRuntime: "command", Entrypoint: "python /agent/agent.py", AgentBuild: "agent",
 		AgentTask: task, AgentMaxSteps: 40,
