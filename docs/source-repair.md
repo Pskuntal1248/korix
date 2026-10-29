@@ -66,7 +66,7 @@ when native tests are enabled, not an external model. Source backend/build
 operations in this API plumbing test are simulated; the separate actual
 Python/LangGraph production-backend source test owns candidate/image semantics
 with simulated Docker replies. These evidence layers are not a real Docker API
-end-to-end proof. API model execution remains disabled.
+end-to-end proof. Browser-selected API model execution remains disabled. An opt-in operator-owned single-profile allowance is described in [Flaskr model API gate](flaskr-real-model-api.md); its actual Docker/paid-model join remains unverified.
 
 
 ## Restart and traffic validation
