@@ -154,7 +154,7 @@ func (s *Scenario) Validate() error {
 			add("restartProbe", "single runtime only supports app")
 		}
 	}
-	if len(s.RestartProbe) > 0 && s.Mode == ModeResilience {
+	if len(s.RestartProbe) > 0 && s.Mode.WithoutAgent() {
 		add("restartProbe", "requires an agent repair mode")
 	}
 	if s.Diagnosis != nil {
@@ -167,7 +167,7 @@ func (s *Scenario) Validate() error {
 				found = found || tool == "submit_diagnosis"
 			}
 		}
-		if s.Mode == ModeResilience || !found {
+		if s.Mode.WithoutAgent() || !found {
 			add("diagnosis", "requires agent submit_diagnosis tool")
 		}
 	}
@@ -176,7 +176,7 @@ func (s *Scenario) Validate() error {
 	}
 	if s.App.Data != nil && s.App.Data.Fresh != nil {
 		f := s.App.Data.Fresh
-		if s.App.Data.Postgres == nil || s.App.Compose == nil || s.App.Data.Acknowledged == nil || s.App.Data.Acknowledged.Timing == "after-repair" || s.App.Data.Recovery != nil || f.Timing != "after-repair" || f.IntervalMS != 0 || s.Mode == ModeResilience {
+		if s.App.Data.Postgres == nil || s.App.Compose == nil || s.App.Data.Acknowledged == nil || s.App.Data.Acknowledged.Timing == "after-repair" || s.App.Data.Recovery != nil || f.Timing != "after-repair" || f.IntervalMS != 0 || s.Mode.WithoutAgent() {
 			add("app.data.fresh", "requires PG graph, original ACK timing, after-repair fresh timing and no recovery")
 		}
 		if e := ackwork.ValidateFreshRead(*f); e != nil {
@@ -252,9 +252,9 @@ func (s *Scenario) Validate() error {
 	}
 
 	switch s.Mode {
-	case ModeIncidentLibrary, ModeCustomFault, ModeBenchmark, ModeResilience:
+	case ModeIncidentLibrary, ModeCustomFault, ModeBenchmark, ModeResilience, ModeBaseline:
 	case "":
-		add("mode", "is required (incident_library, custom_fault, benchmark or resilience)")
+		add("mode", "is required (incident_library, custom_fault, benchmark, resilience or baseline)")
 	default:
 		add("mode", "unknown mode %q", s.Mode)
 	}
@@ -266,7 +266,7 @@ func (s *Scenario) Validate() error {
 	s.validateAgent(add)
 	s.validateChecks(add)
 	if v := s.Stability; v != nil {
-		if s.Mode == ModeResilience {
+		if s.Mode.WithoutAgent() {
 			add("stability", "requires repair mode")
 		}
 		if v.Samples < 2 || v.Samples > 10 {
@@ -354,7 +354,7 @@ func (s *Scenario) Validate() error {
 	if s.Limits.Manifest.Duration < 0 {
 		add("limits.manifest", "must not be negative")
 	}
-	if s.Mode != ModeResilience && s.Limits.Agent.Duration <= 0 && s.Mode != "" {
+	if !s.Mode.WithoutAgent() && s.Limits.Agent.Duration <= 0 && s.Mode != "" {
 		add("limits.agent", "is required when an agent runs")
 	}
 
@@ -484,6 +484,14 @@ func (s *Scenario) validateFaults(add func(string, string, ...any), services map
 		if len(s.Faults) == 0 {
 			add("faults", "at least one fault is required in %s mode", s.Mode)
 		}
+	case ModeBaseline:
+		if s.Incident != nil {
+			add("incident", "only valid in incident_library mode")
+		}
+		if len(s.Faults) > 0 {
+			add("faults", "not allowed in baseline mode; use resilience mode to measure under a fault")
+		}
+		return
 	}
 	if e := RuntimeFaultCombinations(s.Faults); e != nil {
 		add("faults", "%v", e)
