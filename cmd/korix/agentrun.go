@@ -56,11 +56,32 @@ func newAgent(s *scenario.Scenario, be agentBackend, runID, outDir string) (runn
 }
 
 func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFile string) (runner.Agent, io.Closer, error) {
+	return newAgentWithResolvedKey(s, be, runID, outDir, envFile, "")
+}
+
+// applyScoredCaps enforces the scored-admission hard caps on the app and
+// agent containers. Fail-closed: a backend that cannot take caps refuses the
+// run rather than silently running uncapped under an exclusive declaration.
+func applyScoredCaps(be runner.Backend, spec *dockercli.AgentSpec, enf *admission.ScoredEnforcement) error {
+	if enf == nil {
+		return nil
+	}
+	b, ok := be.(*dockerbackend.Backend)
+	if !ok {
+		return errors.New("scored admission: app backend cannot enforce the measured hard cap")
+	}
+	b.MemoryMB = int(enf.AppMiB)
+	if spec != nil {
+		spec.MemoryMB = int(enf.AgentMiB)
+	}
+	return nil
+}
+func newAgentWithResolvedKey(s *scenario.Scenario, be agentBackend, runID, outDir, envFile, resolvedKey string, scoredEnforcement ...*admission.ScoredEnforcement) (runner.Agent, io.Closer, error) {
 	lim := gateway.Limits{MaxCalls: s.Agent.MaxSteps}
 	var broker gateway.Broker
 	if l := s.Agent.LLM; l != nil {
 		lim.MaxLLMCalls = l.MaxCalls
-		b, err := newBroker(llmbroker.Config{Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens,
+		b, err := newBroker(llmbroker.Config{ResolvedKey: resolvedKey, Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens,
 			InPerM: l.InPricePerM, OutPerM: l.OutPricePerM, MaxRunUSD: l.MaxCostUSD, Provider: l.Provider, ToolNames: s.Agent.Tools})
 		if err != nil {
 			return nil, nil, err
@@ -167,6 +188,15 @@ func newAgentWithEnv(s *scenario.Scenario, be agentBackend, runID, outDir, envFi
 			Env:     map[string]string{"KORIX_TASK": s.Agent.AgentTask()},
 			Command: strings.Fields(s.Agent.Entrypoint),
 		},
+	}
+	var scoredEnf *admission.ScoredEnforcement
+	if len(scoredEnforcement) > 0 {
+		scoredEnf = scoredEnforcement[0]
+	}
+	if e := applyScoredCaps(be, &host.Spec, scoredEnf); e != nil {
+		actions.Close()
+		audit.Close()
+		return nil, nil, e
 	}
 	return agentFunc(func(ctx context.Context) error {
 		host.Spec.Image = be.AgentImage() // built during setup
