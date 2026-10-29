@@ -6,7 +6,7 @@ import (
 )
 
 func policy() Policy {
-	return Policy{Resources{4096, 4, 1024, 512}, Resources{8192, 8, 2048, 1024}, Resources{256, 1, 128, 64}, true}
+	return Policy{Resources{4096, 4, 1024, 512}, Resources{8192, 8, 2048, 1024}, Resources{256, 1, 128, 64}, true, nil}
 }
 func services() []Service {
 	return []Service{{ID: "api", Image: "api:test", DependsOn: []string{"db"}, State: "ephemeral"}, {ID: "db", Image: "db:test", State: "run-volume"}}
