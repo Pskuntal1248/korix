@@ -142,7 +142,17 @@ func Compile(p Profile, root, policy string) (Compiled, error) {
 			return result, errors.New("single adapter does not support declared config/data volumes")
 		}
 		if policy != "" {
-			return result, errors.New("single adapter does not apply graph runtime policy; omit runtime-policy")
+			// A single run honors a policy file only when it carries an
+			// explicit scored-admission declaration; otherwise a policy
+			// must not silently imply resource admission on an unguarded
+			// path.
+			rp, e := admission.LoadPolicy(policy)
+			if e != nil {
+				return result, e
+			}
+			if rp.Scored == nil {
+				return result, errors.New("single adapter applies only scored-admission policy; omit runtime-policy")
+			}
 		}
 		app.Source = v.Source
 		app.Image = v.Image
