@@ -45,6 +45,9 @@ func shortBaseline(t *testing.T) {
 func stubAdmit(t *testing.T) {
 	t.Helper()
 	old := admitMeasurement
+	oldProbe := probeBootstrapHost
+	probeBootstrapHost = func() capacity.Host { return capacity.Host{} }
+	t.Cleanup(func() { probeBootstrapHost = oldProbe })
 	admitMeasurement = func(h capacity.Host, e capacity.Envelope) (capacity.Decision, error) {
 		return capacity.Decision{Fit: true, Evidence: []string{"stubbed admission in unit test"}}, nil
 	}
@@ -228,8 +231,8 @@ func TestBootstrapReportsLeftovers(t *testing.T) {
 	probe := &fakeProbe{leftovers: []string{"container: stray"}}
 	useFakeProbe(t, probe)
 	rc, rep := bootstrapOut(t, append(bootstrapArgs(d), "--out", t.TempDir()))
-	if rc != 0 {
-		t.Fatalf("got %d (%v)", rc, rep["refused"])
+	if rc != 3 {
+		t.Fatalf("leftovers must refuse, got %d (%v)", rc, rep["refused"])
 	}
 	left, ok := rep["leftovers"].([]any)
 	if !ok || len(left) != 1 {
@@ -280,3 +283,5 @@ func TestAssessDigestJoinsBootstrap(t *testing.T) {
 		t.Fatal("executed bootstrap must surface exercised-traffic evidence")
 	}
 }
+
+func (f *fakeBackend) SetMeasurementMemory(mib int64) error { return nil }
