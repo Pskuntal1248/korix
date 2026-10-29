@@ -78,7 +78,9 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		}
 	}
 
-	if s.Mode == scenario.ModeResilience {
+	if s.Mode == scenario.ModeBaseline {
+		add(PhaseManifest, "no fault declared: record one baseline observation of the declared checks", ManifestLimit(s))
+	} else if s.Mode == scenario.ModeResilience {
 		add(PhaseManifest, "record whether any check fails after the confirmed injection (no effect is a valid finding)", ManifestLimit(s))
 	} else {
 		action := "confirm the fault had an effect: at least one check must fail before the agent starts"
@@ -104,6 +106,9 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 	case scenario.ModeResilience:
 		p.Runs = 0
 		add(PhaseObserve, "no agent: watch the app and record failures and recovery", s.Limits.Grade.Duration)
+	case scenario.ModeBaseline:
+		p.Runs = 0
+		add(PhaseObserve, "no fault, no agent: watch the app through the baseline window", s.Limits.Grade.Duration)
 	case scenario.ModeBenchmark:
 		b := s.Benchmark
 		reps := b.Repeats
@@ -127,7 +132,11 @@ func Build(s *scenario.Scenario) (*Plan, error) {
 		add(PhaseGrade, fmt.Sprintf("require preserved behavior [%s] in the same fault and repair verdicts; stage boundaries only", strings.Join(s.Preserve, ", ")), 0)
 	}
 	if w := s.Workload; w != nil {
-		add(PhaseGrade, fmt.Sprintf("repeat hidden workload after repair: %d samples, all must pass", w.Samples), 0)
+		if s.Mode == scenario.ModeBaseline {
+			add(PhaseGrade, fmt.Sprintf("repeat declared business traffic after the baseline window: %d samples, all must pass", w.Samples), 0)
+		} else {
+			add(PhaseGrade, fmt.Sprintf("repeat hidden workload after repair: %d samples, all must pass", w.Samples), 0)
+		}
 	}
 	if len(s.RestartProbe) > 0 {
 		add("restart-probe", "restart explicit services with current config/volumes, then repeat hidden functional/data/runtime/workload grading", s.Limits.Grade.Duration)
