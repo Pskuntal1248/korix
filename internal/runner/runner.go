@@ -132,11 +132,11 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		return nil, failure.New(failure.Environment, "evidence_write_failed", err)
 	}
 	res = &Result{Scenario: s.Metadata.Name, Mode: string(requestedMode), Scored: true}
-	if s.Mode != scenario.ModeResilience && a == nil {
+	if !s.Mode.WithoutAgent() && a == nil {
 		return nil, errors.New("this mode needs an agent")
 	}
-	if s.Mode == scenario.ModeResilience && a != nil {
-		return nil, errors.New("resilience mode must not have an agent")
+	if s.Mode.WithoutAgent() && a != nil {
+		return nil, errors.New("resilience and baseline modes must not have an agent")
 	}
 
 	// Teardown runs on every normal return from Run, including timeout and
@@ -351,35 +351,53 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 	// in Result.FaultManifested rather than treated as an error.
 	manifested := false
 	expected := s.ExpectedFailures()
-	mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
-		for {
-			// One attempt per check: a sustain window on a broken app would
-			// retry until this phase's own deadline and look like a timeout.
+	if s.Mode == scenario.ModeBaseline {
+		// No fault is declared: one observation populates the verdict that
+		// preservation and grading rely on; a failing declared check
+		// surfaces at grading as an app result, not a manifested fault.
+		mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
 			v := checks.EvaluateOnce(c, b.CheckEnv(), s.Checks)
 			res.FaultVerdict = &v
 			if ie := infraErr(v); ie != nil {
 				return ie
 			}
-			// A check that failed only because our own deadline expired is
-			// not evidence that the fault had an effect.
-			if c.Err() == nil && symptomShown(v, expected) {
-				manifested = true
-				return nil
-			}
-			select {
-			case <-c.Done():
-				if s.Mode == scenario.ModeResilience && errors.Is(c.Err(), context.DeadlineExceeded) {
-					return errWindowComplete
-				}
-				return failure.New(failure.Environment, "fault_not_manifested", errors.New(missingSymptom(v, expected)))
-			case <-time.After(manifestPoll):
-			}
+			return nil
+		})
+		if mErr != nil {
+			return fail(failure.Environment, reasonOf(mErr, "baseline_observation_failed"), mErr)
 		}
-	})
-	if mErr != nil {
-		return fail(failure.Environment, reasonOf(mErr, "fault_not_manifested"), mErr)
+		res.FaultManifested = &manifested
+	} else {
+		mErr := phase(ctx, l, plan.PhaseManifest, plan.ManifestLimit(s), func(c context.Context) error {
+			for {
+				// One attempt per check: a sustain window on a broken app would
+				// retry until this phase's own deadline and look like a timeout.
+				v := checks.EvaluateOnce(c, b.CheckEnv(), s.Checks)
+				res.FaultVerdict = &v
+				if ie := infraErr(v); ie != nil {
+					return ie
+				}
+				// A check that failed only because our own deadline expired is
+				// not evidence that the fault had an effect.
+				if c.Err() == nil && symptomShown(v, expected) {
+					manifested = true
+					return nil
+				}
+				select {
+				case <-c.Done():
+					if s.Mode == scenario.ModeResilience && errors.Is(c.Err(), context.DeadlineExceeded) {
+						return errWindowComplete
+					}
+					return failure.New(failure.Environment, "fault_not_manifested", errors.New(missingSymptom(v, expected)))
+				case <-time.After(manifestPoll):
+				}
+			}
+		})
+		if mErr != nil {
+			return fail(failure.Environment, reasonOf(mErr, "fault_not_manifested"), mErr)
+		}
+		res.FaultManifested = &manifested
 	}
-	res.FaultManifested = &manifested
 
 	// A preservation failure before any agent action is an invalid scenario,
 	// never evidence of agent failure. Preserve checks are disjoint from the
@@ -505,8 +523,8 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}()
 	}
 	// agent (or observe)
-	if s.Mode == scenario.ModeResilience {
-		// Wait out the grade window with the fault active, then grade.
+	if s.Mode.WithoutAgent() {
+		// Wait out the grade window with the fault active (baseline: as-is), then grade.
 		if e := phase(ctx, l, plan.PhaseObserve, s.Limits.Grade.Duration, func(c context.Context) error {
 			<-c.Done()
 			return c.Err()
