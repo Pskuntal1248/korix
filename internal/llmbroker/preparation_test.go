@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +65,18 @@ func TestReasoningNoneRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv.Close()
+	}
+}
+
+func TestPreflightedKeyCannotBeReplacedByEnvOrFile(t *testing.T) {
+	t.Setenv("KORIX_BOUND_KEY", "unverified-replacement")
+	c := Config{Endpoint: "https://example.invalid", Model: "synthetic", KeyEnv: "KORIX_BOUND_KEY", KeyFile: "missing", ResolvedKey: "preflighted-synthetic", InPerM: 1, OutPerM: 1, MaxRunUSD: .05}
+	b, e := New(c)
+	if e != nil || b.key != "preflighted-synthetic" {
+		t.Fatal("preflighted identity replaced", e)
+	}
+	raw, e := json.Marshal(c)
+	if e != nil || strings.Contains(string(raw), "preflighted-synthetic") {
+		t.Fatal("credential serialized", e)
 	}
 }
