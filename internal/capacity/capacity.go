@@ -50,6 +50,7 @@ type Host struct {
 // daemon's data root: the host filesystem on native Linux, an in-VM probe
 // result on Docker Desktop; -1 unknown. Host disk is never substituted.
 type Docker struct {
+	DaemonID        string `json:"daemon_id"`
 	ServerVersion   string `json:"server_version"`
 	OSType          string `json:"os_type"`
 	MemoryMiB       int64  `json:"memory_mib"` // ceiling, not available
@@ -79,6 +80,7 @@ type ServiceMeasure struct {
 // different host refuses: a footprint measured elsewhere is not evidence
 // here.
 type HostFingerprint struct {
+	DaemonID      string `json:"daemon_id,omitempty"`
 	GOOS          string `json:"goos"`
 	GOARCH        string `json:"goarch"`
 	MemTotalMiB   int64  `json:"mem_total_mib"`
