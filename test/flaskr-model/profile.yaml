@@ -9,6 +9,9 @@
     "health": {
       "path": "/"
     },
+    "writable_paths": [
+      "/tmp"
+    ],
     "source": {
       "inputs": [
         "Dockerfile",
