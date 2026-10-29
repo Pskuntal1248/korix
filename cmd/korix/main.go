@@ -82,6 +82,8 @@ func run(args []string, out, errw io.Writer) int {
 		return dataLoadCmd(args[1:], out, errw)
 	case "data-generate":
 		return dataGenerateCmd(args[1:], out, errw)
+	case "capacity-probe":
+		return capacityProbeCmd(args[1:], out, errw)
 	case "bootstrap":
 		return bootstrapCmd(args[1:], out, errw)
 	case "profile-promote":
