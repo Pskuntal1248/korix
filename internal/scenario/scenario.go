@@ -38,7 +38,15 @@ const (
 	ModeBenchmark Mode = "benchmark"
 	// ModeResilience injects faults with no agent, to measure the app itself.
 	ModeResilience Mode = "resilience"
+	// ModeBaseline measures the app as-is: no fault, no agent. korix
+	// bootstrap constructs these in-process to capture a measured resource
+	// and behavior baseline under its bounded envelope.
+	ModeBaseline Mode = "baseline"
 )
+
+// WithoutAgent reports whether the mode runs with no agent: resilience
+// measures the app under faults, baseline measures it as-is.
+func (m Mode) WithoutAgent() bool { return m == ModeResilience || m == ModeBaseline }
 
 // Scenario is the root document.
 type Scenario struct {
