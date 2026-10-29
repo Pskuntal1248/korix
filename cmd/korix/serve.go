@@ -106,6 +106,17 @@ func loadServerConfig(path string) (serverConfig, error) {
 				*p = filepath.Join(base, *p)
 			}
 		}
+		if grant := x.ModelApproval; grant != nil {
+			if !filepath.IsAbs(grant.EnvFile) {
+				grant.EnvFile = filepath.Join(base, grant.EnvFile)
+			}
+			if grant.ProjectID != x.ID {
+				return c, errors.New("model approval project mismatch")
+			}
+			if e := grant.validate(time.Now()); e != nil {
+				return c, e
+			}
+		}
 		st, e := os.Lstat(x.Project)
 		if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 			return c, errors.New("project must be real directory")
@@ -113,6 +124,33 @@ func loadServerConfig(path string) (serverConfig, error) {
 		if x.Policy != "" {
 			if _, e = admission.LoadPolicy(x.Policy); e != nil {
 				return c, e
+			}
+		}
+	}
+	grantIDs := map[string]bool{}
+	for _, x := range c.Projects {
+		if x.ModelApproval != nil {
+			if grantIDs[x.ModelApproval.ID] {
+				return c, errors.New("duplicate model approval ID")
+			}
+			grantIDs[x.ModelApproval.ID] = true
+			for _, target := range c.Experiments {
+				s, e := scenario.Load(target.Scenario)
+				if e != nil {
+					return c, e
+				}
+				if s.App.Compose != nil {
+					return c, errors.New("first-run model approval cannot mix with graph experiments; use a separate private server config")
+				}
+				if e = checkOutputIsolation(s, target.Project, x.ModelApproval.EnvFile); e != nil {
+					return c, errors.New("model credential file must be outside all experiment build contexts")
+				}
+			}
+			for _, target := range c.Projects {
+				whole := &scenario.Scenario{App: scenario.App{Build: &scenario.Build{Context: "."}}}
+				if e := checkOutputIsolation(whole, target.Project, x.ModelApproval.EnvFile); e != nil {
+					return c, errors.New("model credential file must be outside all app project trees")
+				}
 			}
 		}
 	}
