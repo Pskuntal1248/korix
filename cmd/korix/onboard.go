@@ -15,6 +15,7 @@ func onboardCmd(args []string, out, errw io.Writer) int {
 	fs.SetOutput(errw)
 	root := fs.String("project", ".", "trusted local owned app")
 	policy := fs.String("runtime-policy", "", "operator-selected resource/build policy")
+	digest := fs.Bool("profile-digest", false, "print canonical non-model profile SHA256 after effect-free admission")
 	emit := fs.Bool("scenario", false, "emit private admitted Scenario YAML instead of summary; never executes it")
 	if e := fs.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
@@ -35,6 +36,19 @@ func onboardCmd(args []string, out, errw io.Writer) int {
 	if e != nil {
 		fmt.Fprintln(errw, e)
 		return 3
+	}
+	if *digest {
+		if *emit {
+			fmt.Fprintln(errw, "choose profile-digest or scenario")
+			return 2
+		}
+		hash, e := modelProfileSHA(p)
+		if e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		fmt.Fprintln(out, hash)
+		return 0
 	}
 	if *emit {
 		b, e := yaml.Marshal(c.Scenario)
