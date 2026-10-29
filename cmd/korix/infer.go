@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Pskuntal1248/korix/internal/onboarding"
 	"github.com/Pskuntal1248/korix/internal/repoinfer"
 	"go.yaml.in/yaml/v3"
 )
@@ -22,6 +23,7 @@ func inferCmd(args []string, out, errw io.Writer) int {
 	emit := fs.Bool("emit-profile", false, "emit the onboarding profile YAML translated from the confirmed proposal instead of the proposal JSON; never executes anything")
 	emitCand := fs.Bool("emit-candidates", false, "emit repo-derived experiment candidates (routes, check/workload/fault/agent) as JSON; candidates are unverified and never feed admission directly")
 	emitExp := fs.Bool("emit-experiment", false, "emit a full onboarding profile from confirmed candidates (requires --name --context --business-path --preserve-paths --incident-id --agent-runtime --agent-entrypoint); executes nothing")
+	answersProfile := fs.String("answers-profile", "", "reviewed authored profile supplying experiment answers without comma/command copying; requires --emit-experiment and explicit --business-path for command oracles")
 	bizPath := fs.String("business-path", "", "operator-confirmed business check route; must be a derived check candidate")
 	preservePaths := fs.String("preserve-paths", "", "comma-separated operator-confirmed unrelated preservation check routes; each must be a different derived check candidate")
 	preserveIDs := fs.String("preserve-check-ids", "", "optional comma-separated names for the preservation checks, pairing 1:1 with --preserve-paths")
@@ -56,6 +58,10 @@ func inferCmd(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "usage: korix infer [--emit-profile --name NAME --context DIR [--port N] [--readiness-path PATH] [--editable a,b]] [--emit-candidates] [--emit-experiment --business-path P --preserve-paths P [--incident-id ID --agent-runtime R --agent-entrypoint E]] <project directory>")
 		return 2
 	}
+	if *answersProfile != "" && !*emitExp {
+		fmt.Fprintln(errw, "--answers-profile requires --emit-experiment")
+		return 2
+	}
 	if *emitExp {
 		p, c, err := repoinfer.DeriveCandidates(context.Background(), fs.Arg(0))
 		if err != nil {
@@ -76,7 +82,7 @@ func inferCmd(args []string, out, errw io.Writer) int {
 		if *preserveBodies != "" {
 			preserveBodyList = strings.Split(*preserveBodies, ",")
 		}
-		prof, err := p.ExperimentProfile(c, repoinfer.ExperimentAnswers{
+		answers := repoinfer.ExperimentAnswers{
 			Context: *contextDir, Name: *name, Port: *port, ReadinessPath: *readiness,
 			Editable: edit, BusinessPath: *bizPath, BusinessCheckID: *bizCheckID, BusinessCommand: *bizCommand,
 			PreservePaths: preserves, PreserveCheckIDs: preserveIDsList, PreserveBodies: preserveBodyList,
@@ -85,7 +91,23 @@ func inferCmd(args []string, out, errw io.Writer) int {
 			AgentTask: *agentTask, AgentMaxSteps: *agentMaxSteps,
 			LimitSetup: *limitSetup, LimitAgent: *limitAgent, LimitManifest: *limitManifest,
 			LimitGrade: *limitGrade, LimitTeardown: *limitTeardown,
-		})
+		}
+		if *answersProfile != "" {
+			reviewed, loadErr := onboarding.Load(*answersProfile)
+			if loadErr != nil {
+				fmt.Fprintln(errw, loadErr)
+				return 3
+			}
+			answers, err = repoinfer.AnswersFromProfile(reviewed)
+			if err != nil {
+				fmt.Fprintln(errw, err)
+				return 3
+			}
+			if answers.BusinessCommand != "" {
+				answers.BusinessPath = *bizPath
+			}
+		}
+		prof, err := p.ExperimentProfile(c, answers)
 		if err != nil {
 			fmt.Fprintln(errw, err)
 			return 3
