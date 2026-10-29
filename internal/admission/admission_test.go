@@ -250,3 +250,51 @@ func TestMissingConfigKeyDoesNotGrantArbitraryDeletion(t *testing.T) {
 		}
 	}
 }
+
+func sourceBindingScenario(t *testing.T, mode string) (*scenario.Scenario, string) {
+	t.Helper()
+	root := t.TempDir()
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"Dockerfile", "app.py"} {
+		if err := os.WriteFile(filepath.Join(appDir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	faults := ""
+	if mode != "baseline" {
+		faults = "faults: [{id: stop, type: process_kill, target: app}]\n"
+	}
+	s := parse(t, `apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: baseline-source-binding}
+mode: `+mode+`
+app:
+  build: {context: app, port: 8080}
+  health: {path: /}
+  source: {inputs: [Dockerfile, app.py], editable: [app.py]}
+`+faults+`checks: [{id: health, type: http, path: /}]
+limits: {setup: 1m, grade: 1s}
+`)
+	return s, root
+}
+
+func TestBaselineWithDeclaredSourceInputsAdmitted(t *testing.T) {
+	s, root := sourceBindingScenario(t, "baseline")
+	p, err := Compile(s, root, "")
+	if err != nil {
+		t.Fatalf("baseline carrying declared source inputs for digest binding must be admitted: %v", err)
+	}
+	if p.Source != nil {
+		t.Fatal("baseline runs no agent: admission must not configure a source-repair plan")
+	}
+}
+
+func TestNonAgentlessModesWithDeclaredSourceStillRejected(t *testing.T) {
+	s, root := sourceBindingScenario(t, "resilience")
+	if _, err := Compile(s, root, ""); err == nil || !strings.Contains(err.Error(), "source repair requires explicit single build") {
+		t.Fatalf("resilience with declared source inputs must stay rejected, got %v", err)
+	}
+}
