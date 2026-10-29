@@ -22,6 +22,9 @@ type ExperimentAnswers struct {
 	// BusinessPath is the confirmed business check route; must equal a
 	// derived check candidate.
 	BusinessPath string
+	// WritablePaths carries the reviewed profile's declared writable paths so
+	// emit does not silently drop them.
+	WritablePaths []string
 	// BusinessCheckID names the hidden business check the incident expects
 	// to fail (default "business").
 	BusinessCheckID string
@@ -93,6 +96,7 @@ func (p Proposal) ExperimentProfile(c Candidates, a ExperimentAnswers) (onboardi
 	prof, err := p.OnboardingProfile(OnboardingAnswers{
 		Context: a.Context, Name: a.Name, Port: a.Port,
 		ReadinessPath: a.ReadinessPath, Editable: a.Editable,
+		WritablePaths: a.WritablePaths,
 	})
 	if err != nil {
 		return prof, err
@@ -297,6 +301,7 @@ func AnswersFromProfile(prof onboarding.Profile) (ExperimentAnswers, error) {
 	if prof.Single.Source != nil {
 		a.Editable = append([]string(nil), prof.Single.Source.Editable...)
 	}
+	a.WritablePaths = append([]string(nil), prof.Single.WritablePaths...)
 	a.IncidentID = prof.Incident.ID
 	a.IncidentKey = prof.Incident.Key
 	a.IncidentValue = prof.Incident.Value
