@@ -3,6 +3,7 @@ package dockerbackend
 import (
 	"context"
 	"errors"
+	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
@@ -204,5 +206,31 @@ func TestPrepareSourceSnapshotIsTheBuildContext(t *testing.T) {
 		if _, e := os.Stat(filepath.Join(candDir, f)); e != nil {
 			t.Fatalf("snapshot must contain declared input %q: %v", f, e)
 		}
+	}
+}
+
+func TestWaitHealthyReportsContainerStateAndLogsOnTimeout(t *testing.T) {
+	b := NewOS("run-test-hlth", t.TempDir())
+	b.name = "korix-app-run-test-hlth"
+	b.setEnv(&checks.Env{BaseURL: "http://127.0.0.1:1", Poll: time.Millisecond})
+	exec := func(_ context.Context, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "logs" {
+			return "sqlite3.OperationalError: unable to open database file", nil
+		}
+		if len(args) > 0 && args[0] == "inspect" {
+			return `[{"State":{"Running":false,"ExitCode":1,"Status":"exited"}}]`, nil
+		}
+		return "", nil
+	}
+	b.Exec = exec
+	b.LogsExec = exec
+	s := &scenario.Scenario{App: scenario.App{Health: scenario.Health{Path: "/", Within: scenario.Duration{Duration: 50 * time.Millisecond}}}}
+	err := b.WaitHealthy(context.Background(), s)
+	if err == nil {
+		t.Fatal("an unreachable health endpoint must fail")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, `status "exited" exit 1`) || !strings.Contains(msg, "sqlite3.OperationalError") {
+		t.Fatalf("health failure must carry container state and captured logs, got %v", err)
 	}
 }
