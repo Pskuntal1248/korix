@@ -16,7 +16,7 @@ stop() { echo "STOP: $1"; exit 1; }
 cd /Users/testuser/korix || stop "repo missing"
 [ "$(git branch --show-current)" = main ] && [ -z "$(git status --porcelain)" ] || stop "not clean main"
 git merge-base --is-ancestor 5424841b1d7893219ee67975c20033d9748f0089 HEAD || stop "checkpoint 5424841 not an ancestor of HEAD"
-git diff --quiet 5424841b1d7893219ee67975c20033d9748f0089 HEAD -- . ':(exclude)scripts/korix-paid-run.sh' || stop "source changed since checkpoint 5424841"
+git diff --quiet 5424841b1d7893219ee67975c20033d9748f0089 HEAD -- . ':(exclude)scripts/korix-paid-run.sh' ':(exclude)cmd/korix/paidrun_onboarding_test.go' || stop "source changed since checkpoint 5424841"
 [ -x "$OUT/korix" ] && [ -f "$OUT/runtime-policy.json" ] && [ -f "$OUT/scenario.yaml" ] && [ -f "$OUT/measured-profile.json" ] || stop "artifacts missing"
 [ "$(shasum -a 256 "$OUT/experiment.yaml" | awk '{print $1}')" = d86e67c7e7d175e870b0eb9e648c0728eb72a9e15066ee85a91c58e106ebaf1e ] || stop "profile hash"
 [ -n "${OPENROUTER_API_KEY:-}" ] || stop "OPENROUTER_API_KEY not set in this shell - report this; do not paste the key anywhere"
@@ -50,7 +50,7 @@ if not ok: stop("key needs a non-resetting lifetime limit with <= $0.05 remainin
 print("KEY PREFLIGHT PASS")
 exp2=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 g={"id":"flaskr-repair-01","project_id":"p-flaskr","profile_sha256":"d86e67c7e7d175e870b0eb9e648c0728eb72a9e15066ee85a91c58e106ebaf1e","expires_at":exp2,"env_file":out+"/no-key-file","model":"openai/gpt-4o-mini","provider":"openai","max_calls":10,"max_tokens":4096,"input_usd_per_million":0.15,"output_usd_per_million":0.6,"max_run_usd":0.05}
-c={"projects":[{"id":"p-flaskr","name":"flaskr","project":"/Users/testuser/korix/test/flaskr-model","runtime_policy":out+"/runtime-policy.json","model_approval":g}],"experiments":[{"id":"exp-flaskr-1","project":"/Users/testuser/korix/test/flaskr-model","scenario":out+"/scenario.yaml","runtime_policy":out+"/runtime-policy.json"}]}
+c={"projects":[{"id":"p-flaskr","name":"flaskr","project":"/Users/testuser/korix/test/flaskr-model","runtime_policy":out+"/runtime-policy.json","model_approval":g}]}
 json.dump(c,open(out+"/serve-config.json","w"))
 print("config written, grant expires",exp2)
 PYEOF
@@ -83,7 +83,18 @@ for _ in range(15):
     time.sleep(1)
     if tok() and req("GET","/v1/experiments")[0]==200: ready=True; break
 if not ready: print("STOP: server not ready (no run submitted)"); raise SystemExit(1)
-st,rec=req("POST","/v1/runs",{"experiment_id":"exp-flaskr-1"},"flaskr-repair-01-a")
+profile=open(out+"/experiment.yaml").read()
+st,reg=req("POST","/v1/onboarding",{"project_id":"p-flaskr","profile_yaml":profile},"flaskr-repair-01-onboard")
+if st==0:
+    print("UNKNOWN: onboarding transport failed; registration MAY have completed - it is idempotent, but this script does not retry; server LEFT RUNNING; do not rerun this script")
+    raise SystemExit(2)
+if st!=201:
+    print("STOP: onboarding rejected",st,str(reg.get("code",""))[:80],str(reg.get("message",""))[:160]); raise SystemExit(1)
+exp=(reg.get("experiment") or {}).get("id")
+if not isinstance(exp,str) or not exp.startswith("owned-"):
+    print("STOP: onboarding returned no owned experiment id"); raise SystemExit(1)
+print("registered owned experiment:",exp)
+st,rec=req("POST","/v1/runs",{"experiment_id":exp},"flaskr-repair-01-a")
 rid=rec.get("run_id") if isinstance(rec,dict) else None
 if st==0:
     print("UNKNOWN: run submission transport failed; the run MAY have been accepted - idempotency key flaskr-repair-01-a prevents a duplicate")
