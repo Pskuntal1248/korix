@@ -15,6 +15,7 @@ import (
 // bounded in-VM probe supplies it.
 func ParseDockerInfo(b []byte, dataRootFreeMiB int64, desktopVM bool) (*Docker, error) {
 	var raw struct {
+		ID            string `json:"ID"`
 		ServerVersion string `json:"ServerVersion"`
 		OSType        string `json:"OSType"`
 		MemTotal      int64  `json:"MemTotal"`
@@ -28,6 +29,7 @@ func ParseDockerInfo(b []byte, dataRootFreeMiB int64, desktopVM bool) (*Docker, 
 		return nil, errors.New("docker info missing version, memory or CPU; capacity unknown")
 	}
 	return &Docker{
+		DaemonID:        raw.ID,
 		ServerVersion:   raw.ServerVersion,
 		OSType:          raw.OSType,
 		MemoryMiB:       raw.MemTotal / (1 << 20),
