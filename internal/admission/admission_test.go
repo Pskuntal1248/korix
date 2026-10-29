@@ -287,8 +287,8 @@ func TestBaselineWithDeclaredSourceInputsAdmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("baseline carrying declared source inputs for digest binding must be admitted: %v", err)
 	}
-	if p.Source != nil {
-		t.Fatal("baseline runs no agent: admission must not configure a source-repair plan")
+	if p.Source == nil || p.Source.SHA256 == "" {
+		t.Fatal("baseline binds declared inputs through a prepared pristine snapshot plan (the agentless backend builds from it)")
 	}
 }
 
