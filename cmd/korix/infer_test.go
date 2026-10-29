@@ -75,6 +75,9 @@ func TestInferEmitProfileCLI(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// The flag-only emit path cannot declare writable paths; those come from
+	// the answers profile. Compare the remaining app setup.
+	hand.Single.WritablePaths = nil
 	if !reflect.DeepEqual(prof.Single, hand.Single) {
 		t.Fatalf("emitted app setup differs from reviewed fixture:\ngot  %+v\nwant %+v", prof.Single, hand.Single)
 	}
