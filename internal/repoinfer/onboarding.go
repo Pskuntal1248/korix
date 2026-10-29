@@ -27,6 +27,9 @@ type OnboardingAnswers struct {
 	// Editable declares which inferred source inputs the agent may modify.
 	// Every entry must be one of the inferred inputs.
 	Editable []string
+	// WritablePaths declares the paths the app may write under a
+	// read-only root; operator-authored, overrides detection when set.
+	WritablePaths []string
 }
 
 // RemainingOperatorFields lists the experiment sections a translated profile
@@ -70,11 +73,17 @@ func (p Proposal) OnboardingProfile(a OnboardingAnswers) (onboarding.Profile, er
 		// "Dockerfile"; only record an inspected non-default name.
 		build.Dockerfile = p.ExistingDockerfile
 	}
+	writable := append([]string(nil), p.WritablePaths...)
+	if len(a.WritablePaths) > 0 {
+		// Operator-declared writable paths win over detection: only the
+		// operator can confirm the app's real write set.
+		writable = append([]string(nil), a.WritablePaths...)
+	}
 	prof.Single = &onboarding.Single{
 		Build:         build,
 		Health:        scenario.Health{Path: readiness},
 		Source:        &sourcerepair.Config{Inputs: inputs, Editable: editable},
-		WritablePaths: append([]string(nil), p.WritablePaths...),
+		WritablePaths: writable,
 	}
 	return prof, nil
 }
