@@ -3,6 +3,7 @@ package dockerbackend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -213,7 +214,12 @@ func TestWaitHealthyReportsContainerStateAndLogsOnTimeout(t *testing.T) {
 	b := NewOS("run-test-hlth", t.TempDir())
 	b.name = "korix-app-run-test-hlth"
 	b.setEnv(&checks.Env{BaseURL: "http://127.0.0.1:1", Poll: time.Millisecond})
-	exec := func(_ context.Context, args ...string) (string, error) {
+	exec := func(ctx context.Context, args ...string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			// The diagnostics must not reuse the expired health-window
+			// context; a real docker client fails instantly with one.
+			return "", fmt.Errorf("diagnostic exec ran with an expired context: %w", err)
+		}
 		if len(args) > 0 && args[0] == "logs" {
 			return "sqlite3.OperationalError: unable to open database file", nil
 		}
