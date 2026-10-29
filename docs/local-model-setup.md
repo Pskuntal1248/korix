@@ -11,3 +11,5 @@ The file parser accepts KEY=literal, optional `export `, and matching single or 
 Before paid testing: approve the model and allowance, verify the independent key-level spend limit, current prices and privacy-compatible route. The application cap is not a billing guarantee. Reasoning, caching, long-context pricing and provider fees require separate checks. No live-model compatibility is claimed.
 
 OpenRouter reasoning controls: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
+
+The separately bounded operator-approved API path is described in [Flaskr model API gate](flaskr-real-model-api.md). Browser-selected models remain forbidden. Its real-Docker/paid execution is not yet validated.
