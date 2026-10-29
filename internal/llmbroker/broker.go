@@ -26,6 +26,8 @@ import (
 
 // Config is fixed by the operator before the run.
 type Config struct {
+	// ResolvedKey is a preflighted in-memory credential, never serialized or logged.
+	ResolvedKey     string `json:"-"`
 	Endpoint        string // full https URL of the chat-completions route
 	Model           string
 	KeyFile         string   // optional literal env file; process environment takes precedence
@@ -104,7 +106,10 @@ func New(c Config) (*Broker, error) {
 	if c.ReasoningEffort != "" && c.ReasoningEffort != "none" {
 		return nil, errors.New("llmbroker: reasoning effort must be empty or none")
 	}
-	key := os.Getenv(c.KeyEnv)
+	key := c.ResolvedKey
+	if key == "" {
+		key = os.Getenv(c.KeyEnv)
+	}
 	if key == "" && c.KeyFile != "" {
 		var err error
 		key, err = ReadKeyFile(c.KeyFile, c.KeyEnv)
