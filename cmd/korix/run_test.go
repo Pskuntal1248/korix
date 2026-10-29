@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 )
@@ -21,12 +23,18 @@ import (
 // fakeBackend stands in for Docker: it proves the CLI wiring, exit codes and
 // result files, not Docker behavior.
 type fakeBackend struct {
-	srv       *httptest.Server
-	healthy   atomic.Bool
-	breaks    bool
-	setupErr  error
-	tornDown  atomic.Bool
-	teardownE error
+	srv        *httptest.Server
+	healthy    atomic.Bool
+	breaks     bool
+	setupErr   error
+	tornDown   atomic.Bool
+	teardownE  error
+	sourcePlan *sourcerepair.Plan
+}
+
+func (f *fakeBackend) ConfigureSource(p sourcerepair.Plan, _ string, _ func(sourcerepair.Event) error) error {
+	f.sourcePlan = &p
+	return nil
 }
 
 func (f *fakeBackend) Setup(context.Context, *scenario.Scenario) error { return f.setupErr }
@@ -153,5 +161,42 @@ func TestDurableAckJournal(t *testing.T) {
 	info, _ := os.Stat(path)
 	if info.Mode().Perm() != 0600 {
 		t.Fatal(info.Mode())
+	}
+}
+
+func TestRunBaselineWithDeclaredSourceConfiguresSnapshotPlan(t *testing.T) {
+	root := t.TempDir()
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"Dockerfile", "app.py"} {
+		if err := os.WriteFile(filepath.Join(appDir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fakeBackend{}
+	useFake(t, f)
+	sc, err := scenario.Parse(strings.NewReader(`apiVersion: korix/v1alpha1
+kind: Scenario
+metadata: {name: baseline-src}
+mode: baseline
+app:
+  build: {context: app, port: 8080}
+  health: {path: /}
+  source: {inputs: [Dockerfile, app.py], editable: [app.py]}
+checks: [{id: health, type: http, path: /}]
+limits: {setup: 1m, grade: 1s}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	rc := runPreparedScenario(context.Background(), sc, root, "", "", filepath.Join(root, "out"), &out, &out, "", func(ledger.Record) error { return nil }, "")
+	if rc != 0 {
+		t.Fatalf("agentless baseline with declared inputs must run through the shared engine, got %d (%s)", rc, out.String())
+	}
+	if f.sourcePlan == nil {
+		t.Fatal("run must configure the prepared snapshot plan on an agentless backend")
 	}
 }
