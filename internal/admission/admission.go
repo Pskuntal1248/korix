@@ -42,6 +42,19 @@ type Prepared struct {
 	Policy            application.Policy       `json:"-"`
 	Graph             *application.ComposePlan `json:"graph,omitempty"`
 	MissingEvidence   []string                 `json:"missing_evidence"`
+	// Scored is the scored-admission enforcement the run path must apply:
+	// container hard caps equal to the measured requirement under the
+	// operator headroom. json:"-" keeps admitted plan digests stable.
+	Scored *ScoredEnforcement `json:"-"`
+}
+
+// ScoredEnforcement carries the hard caps a scored run must enforce for the
+// exclusive-experiment declaration to be true. Caps are per container: the
+// app services together and the agent, each at the measured peak times the
+// operator headroom.
+type ScoredEnforcement struct {
+	AppMiB   int64
+	AgentMiB int64
 }
 
 func LoadPolicy(path string) (application.Policy, error) {
@@ -96,10 +109,10 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	if e != nil {
 		return p, e
 	}
-	if s.Mode != scenario.ModeResilience && s.Mode != scenario.ModeCustomFault && s.Mode != scenario.ModeIncidentLibrary {
-		return p, errors.New("single-run admission supports resilience/custom_fault/incident_library; compare expands cases")
+	if s.Mode != scenario.ModeResilience && s.Mode != scenario.ModeCustomFault && s.Mode != scenario.ModeIncidentLibrary && s.Mode != scenario.ModeBaseline {
+		return p, errors.New("single-run admission supports resilience/custom_fault/incident_library/baseline; compare expands cases")
 	}
-	if s.Mode != scenario.ModeResilience {
+	if !s.Mode.WithoutAgent() {
 		if e = AgentSupport(s); e != nil {
 			return p, e
 		}
@@ -121,6 +134,19 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		p.Source = &plan
 	}
 	ids := map[string]bool{"app": true}
+	if s.App.Compose == nil && policy != "" {
+		// Single runs previously ignored the policy file; it is loaded only
+		// to honor an explicit scored-admission declaration, and left unset
+		// otherwise so a policy file never silently implies resource
+		// admission on an unguarded path.
+		rp, e := LoadPolicy(policy)
+		if e != nil {
+			return p, e
+		}
+		if rp.Scored != nil {
+			p.Policy = rp
+		}
+	}
 	if s.App.Compose != nil {
 		p.Runtime = "docker-graph"
 		if policy == "" {
@@ -229,6 +255,13 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 			return p, e
 		}
 		p.Fresh = &v
+	}
+	if p.Policy.Scored != nil {
+		enf, e := gateScored(s, *p.Policy.Scored, filepath.Dir(policy), root)
+		if e != nil {
+			return p, e
+		}
+		p.Scored = enf
 	}
 	dataService := ""
 	if p.Postgres != nil {
