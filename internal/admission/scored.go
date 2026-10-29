@@ -19,7 +19,7 @@ import (
 // ProbeHost is the live host probe used by scored admission. It is a test
 // seam: package tests and joined integration tests override it; production
 // code paths always get the live probe.
-var ProbeHost = capacity.ProbeHost
+var ProbeHost = capacity.ProbeLive
 
 // gateScored enforces the operator's scored-admission declaration before any
 // run effect. Fail-closed: an unbound, stale, mismatched, incomplete or
@@ -88,8 +88,20 @@ func gateScored(s *scenario.Scenario, sp application.ScoredPolicy, policyDir, sc
 		return nil, fmt.Errorf("scored admission: measured profile is stale (measured %s, budget %dh)", prof.MeasuredAt, sp.MaxProfileAgeHours)
 	}
 	h := ProbeHost()
+	if sp.CapacityEvidence != "" {
+		evidencePath := sp.CapacityEvidence
+		if !filepath.IsAbs(evidencePath) {
+			evidencePath = filepath.Join(policyDir, evidencePath)
+		}
+		var e error
+		h, e = capacity.ReadDiskEvidence(h, evidencePath)
+		if e != nil {
+			return nil, fmt.Errorf("scored admission: %v", e)
+		}
+	}
 	host := capacity.HostFingerprint{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, DockerDaemon: h.Docker != nil}
 	if h.Docker != nil {
+		host.DaemonID = h.Docker.DaemonID
 		host.MemTotalMiB = h.Docker.MemoryMiB
 		host.DesktopVM = h.Docker.DesktopVM
 		host.ServerVersion = h.Docker.ServerVersion
