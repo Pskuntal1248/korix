@@ -28,7 +28,7 @@ Usage:
   korix plan [--json] <scenario.yaml>   show the steps a run would take
   korix admit --project DIR [--runtime-policy FILE] scenario.yaml
                                         shared effect-free runtime admission
-  korix onboard --project DIR [--runtime-policy FILE] [--scenario] profile.yaml
+  korix onboard --project DIR [--runtime-policy FILE] [--scenario|--profile-digest] profile.yaml
                                         compile explicit own-app inputs, no execution
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix compare --plan|--out DIR comparison.json
@@ -43,6 +43,8 @@ Usage:
                                         inspect/apply explicit abandoned runtime cleanup
   korix version
 
+  korix data-load --plan plan.json --rows rows.json --db app.db --confirm-surrogate-keys
+                                        apply a reviewed datagen plan+rows to a fresh local sqlite db
   korix run [--project DIR] [--out DIR] <scenario.yaml>
                                         run a scenario against Docker. resilience, custom_fault or incident_library
                                         with an explicitly configured container agent
@@ -74,6 +76,20 @@ func run(args []string, out, errw io.Writer) int {
 			return 3
 		}
 		return 0
+	case "data-plan":
+		return dataPlanCmd(os.Args[2:], os.Stdout, os.Stderr)
+	case "data-load":
+		return dataLoadCmd(args[1:], out, errw)
+	case "data-generate":
+		return dataGenerateCmd(args[1:], out, errw)
+	case "bootstrap":
+		return bootstrapCmd(args[1:], out, errw)
+	case "profile-promote":
+		return profilePromoteCmd(args[1:], out, errw)
+	case "assess":
+		return assessCmd(args[1:], out, errw)
+	case "infer":
+		return inferCmd(args[1:], out, errw)
 	case "prepare":
 		return prepareCmd(args[1:], out, errw)
 	case "incidents":
