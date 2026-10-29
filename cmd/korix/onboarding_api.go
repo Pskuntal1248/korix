@@ -12,6 +12,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/execution"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
+	"github.com/Pskuntal1248/korix/internal/llmbroker"
 	"github.com/Pskuntal1248/korix/internal/localapi"
 	"github.com/Pskuntal1248/korix/internal/onboarding"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -22,13 +23,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 type serverProject struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Project string `json:"project"`
-	Policy  string `json:"runtime_policy,omitempty"`
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Project       string         `json:"project"`
+	Policy        string         `json:"runtime_policy,omitempty"`
+	ModelApproval *modelApproval `json:"model_approval,omitempty"`
 }
 type ownedBinding struct {
 	ProjectSnapshot *sourceprep.ProjectPlan `json:"project_snapshot,omitempty"`
@@ -58,6 +61,9 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 	known := map[string]serverProject{}
 	public := []localapi.Project{}
 	for _, p := range projects {
+		if p.ModelApproval != nil {
+			api.OperatorModelApproval = true
+		}
 		known[p.ID] = p
 		public = append(public, localapi.Project{ID: p.ID, Name: p.Name})
 	}
@@ -109,7 +115,13 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			return localapi.Experiment{}, nil, e
 		}
 		if profile.Agent == nil || profile.Agent.LLM != nil {
-			return localapi.Experiment{}, nil, errors.New("API models disabled")
+			return localapi.Experiment{}, nil, errors.New("browser model configuration forbidden")
+		}
+		if p.ModelApproval != nil {
+			if e = p.ModelApproval.match(binding.ProjectID, profile, time.Now()); e != nil {
+				return localapi.Experiment{}, nil, e
+			}
+			p.ModelApproval.apply(&profile)
 		}
 		c, e := onboarding.Compile(profile, p.Project, p.Policy)
 		if e != nil {
@@ -169,13 +181,29 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 				return nil, e
 			}
 			args := []string{"--project", p.Project, "--out", dir}
+			var resolvedKey string
+			if grant := original.ModelApproval; grant != nil {
+				originalProfile, e := onboarding.Parse(strings.NewReader(binding.Profile))
+				if e != nil {
+					return nil, e
+				}
+				if e = grant.match(binding.ProjectID, originalProfile, time.Now()); e != nil {
+					return nil, e
+				}
+				if e = claimModelAttempt(history, *grant, runID, time.Now()); e != nil {
+					return nil, e
+				}
+				if resolvedKey, e = llmbroker.PrepareOpenRouterKey(ctx, grant.EnvFile, "OPENROUTER_API_KEY", grant.MaxRunUSD); e != nil {
+					return nil, e
+				}
+			}
 			if p.Policy != "" {
 				args = append(args, "--runtime-policy", p.Policy)
 			}
 			args = append(args, path)
-			code := runCommand(ctx, args, io.Discard, io.Discard, runID, func(r ledger.Record) error {
+			code := runCommandWithResolvedKey(ctx, args, io.Discard, io.Discard, runID, func(r ledger.Record) error {
 				return emit("phase."+map[string]string{"start": "started", "end": "ended", "sample": "sample"}[r.Event], r)
-			})
+			}, resolvedKey)
 			result, e := execution.ResultFile(dir)
 			if e != nil {
 				return nil, e
@@ -326,6 +354,19 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 		} else if in.ConfirmSource != "" {
 			return localapi.Registration{}, nil, errors.New("source spec missing")
 		}
+		canonical, e := yaml.Marshal(profile)
+		if e != nil {
+			return localapi.Registration{}, nil, e
+		}
+		if profile.Agent == nil || profile.Agent.LLM != nil {
+			return localapi.Registration{}, nil, errors.New("browser model configuration forbidden")
+		}
+		if grant := known[in.ProjectID].ModelApproval; grant != nil {
+			if e = grant.match(in.ProjectID, profile, time.Now()); e != nil {
+				return localapi.Registration{}, nil, e
+			}
+			grant.apply(&profile)
+		}
 		admitted, e := onboarding.Compile(profile, p.Project, p.Policy)
 		if e != nil {
 			return localapi.Registration{}, nil, e
@@ -335,10 +376,6 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			return localapi.Registration{}, nil, e
 		}
 		sum := sha256.Sum256(plan)
-		canonical, e := yaml.Marshal(profile)
-		if e != nil {
-			return localapi.Registration{}, nil, e
-		}
 		binding := ownedBinding{ProjectSnapshot: projectSnapshot, Source: source, ProjectID: in.ProjectID, Profile: string(canonical), ConfigSHA: digest, PlanSHA: hex.EncodeToString(sum[:])}
 		exp, fn, e := compile(binding)
 		if e != nil {
