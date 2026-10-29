@@ -123,7 +123,10 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	if s.App.Data != nil && ((s.App.Data.Seed == nil && s.App.Data.Postgres == nil) || s.App.Compose == nil || s.App.Data.Schema != "" || s.App.Data.Fixtures != "") {
 		return p, errors.New("generic app.data schema/fixtures unsupported: explicit data adapter required")
 	}
-	if s.App.Source != nil && s.App.Compose == nil {
+	if s.App.Source != nil && s.App.Compose == nil && s.Mode != scenario.ModeBaseline {
+		// A baseline measures the app as-is: it runs no agent and configures
+		// no source repair, so declared source inputs only bind the measured
+		// input digests and must not trip the repair admission gate.
 		if s.Mode == scenario.ModeResilience || s.Agent == nil || s.App.Build == nil || s.App.Source.Service != "" || s.App.Data != nil || s.App.Build.Dockerfile != "" {
 			return p, errors.New("source repair requires explicit single build with default Dockerfile and no data/graph")
 		}
