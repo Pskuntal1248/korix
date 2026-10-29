@@ -133,3 +133,76 @@ func TestSourceCandidatesPreserveRuntimeAndDoNotEditOriginal(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareSourceSnapshotIsTheBuildContext(t *testing.T) {
+	// Regression: the measured baseline builds from the materialized
+	// pristine snapshot, and the snapshot path ConfigureSource receives is
+	// absolute (the CLI resolves it against the run dir, NOT the project
+	// dir), so the build context can never point inside a non-existent
+	// project-relative location.
+	root := t.TempDir()
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"Dockerfile", "app.py"} {
+		if err := os.WriteFile(filepath.Join(appDir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan, err := sourcerepair.Prepare(appDir, sourcerepair.Config{Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewOS("run-test-src", root)
+	if err := os.MkdirAll(filepath.Join(root, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	candDir := filepath.Join(root, "out", "source-candidate")
+	var builds [][]string
+	b.Exec = func(_ context.Context, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "build" {
+			builds = append(builds, args)
+			return "", nil
+		}
+		if len(args) > 0 && args[0] == "port" {
+			return "127.0.0.1:8080", nil
+		}
+		if len(args) > 0 && (args[0] == "image" || args[0] == "container") {
+			return "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil
+		}
+		return "", nil
+	}
+	b.LogsExec = b.Exec
+	if e := b.ConfigureSource(plan, candDir, func(sourcerepair.Event) error { return nil }); e != nil {
+		t.Fatal(e)
+	}
+	s := &scenario.Scenario{
+		Mode: scenario.ModeBaseline,
+		App: scenario.App{
+			Build:  &scenario.Build{Context: "app", Port: 8080},
+			Health: scenario.Health{Path: "/"},
+			Source: &sourcerepair.Config{Inputs: []string{"Dockerfile", "app.py"}, Editable: []string{"app.py"}},
+		},
+	}
+	// The deterministic contract under test ends at the build call: later
+	// stages need a real docker daemon (container inspect/invariants) and are
+	// covered by the native live tests. A prepareSource wiring failure
+	// surfaces before any build, so it is caught by the assertions below.
+	e := b.Setup(context.Background(), s)
+	if e != nil && strings.Contains(e.Error(), "source") {
+		t.Fatalf("prepareSource chain must stay wired for agentless runs: %v", e)
+	}
+	if len(builds) != 1 {
+		t.Fatalf("expected exactly one image build, got %d", len(builds))
+	}
+	gotCtx := builds[0][len(builds[0])-1]
+	if gotCtx != candDir {
+		t.Fatalf("build context must be the absolute materialized snapshot %q, got %q", candDir, gotCtx)
+	}
+	for _, f := range []string{"Dockerfile", "app.py"} {
+		if _, e := os.Stat(filepath.Join(candDir, f)); e != nil {
+			t.Fatalf("snapshot must contain declared input %q: %v", f, e)
+		}
+	}
+}
