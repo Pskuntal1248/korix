@@ -44,6 +44,9 @@ func runCmd(args []string, out, errw io.Writer) int {
 	return runCommand(context.Background(), args, out, errw, "", nil)
 }
 func runCommand(parent context.Context, args []string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error) int {
+	return runCommandWithResolvedKey(parent, args, out, errw, fixedID, observe, "")
+}
+func runCommandWithResolvedKey(parent context.Context, args []string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	policyFile := fs.String("runtime-policy", "", "operator JSON resource/trust policy; required for restricted multi-service adapter")
@@ -65,12 +68,121 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		return 1
 	}
 
-	admitted, e := admission.Compile(s, *project, *policyFile)
+	return runPreparedScenario(parent, s, *project, *policyFile, *envFile, *outDir, out, errw, fixedID, observe, resolvedKey)
+}
+
+func summarize(w io.Writer, r *runner.Result, path string, runErr error) {
+	switch {
+	case !r.Scored:
+		fmt.Fprintf(w, "NOT SCORED: %s/%s. This says nothing about the app.\n", r.Class, r.Reason)
+	case r.Passed:
+		fmt.Fprintln(w, "PASSED: the configured checks passed at grading (this does not show the app stayed healthy throughout)")
+	default:
+		fmt.Fprintf(w, "FAILED: %s/%s\n", r.Class, r.Reason)
+	}
+	if r.FaultManifested != nil {
+		fmt.Fprintf(w, "fault manifested: %v\n", *r.FaultManifested)
+	}
+	for _, in := range r.Injections {
+		fmt.Fprintf(w, "injection %s applied=%v: %s\n", in.FaultID, in.Applied, in.Evidence)
+	}
+	if r.CleanupError != "" {
+		fmt.Fprintf(w, "cleanup error: %s\n", r.CleanupError)
+	}
+	if runErr != nil && !r.Scored {
+		fmt.Fprintf(w, "error: %v\n", runErr)
+	}
+	fmt.Fprintf(w, "result: %s\n", path)
+}
+
+func appendAckEvidence(path string, event ackwork.Event) error {
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	if e != nil {
+		return e
+	}
+	b, e := json.Marshal(event)
+	if e == nil {
+		_, e = f.Write(append(b, '\n'))
+	}
+	if e == nil {
+		e = f.Sync()
+	}
+	e = errors.Join(e, f.Close())
+	if e != nil {
+		return e
+	}
+	directory, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	return errors.Join(directory.Sync(), directory.Close())
+}
+
+func appendRecoveryEvidence(path string, event sqliterecovery.Event) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(f).Encode(event); e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	return ce
+}
+
+func appendSourceEvidence(path string, ev sourcerepair.Event) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(f).Encode(ev); e == nil {
+		e = f.Sync()
+	}
+	e = errors.Join(e, f.Close())
+	if e != nil {
+		return e
+	}
+	d, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+func appendLockEvidence(path string, ev pglock.Event) error {
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(f).Encode(ev); e == nil {
+		e = f.Sync()
+	}
+	e = errors.Join(e, f.Close())
+	if e != nil {
+		return e
+	}
+	d, e := os.Open(filepath.Dir(path))
+	if e != nil {
+		return e
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// runPreparedScenario is the execution core shared by korix run (which loads
+// and validates scenario YAML first) and korix bootstrap (which constructs
+// its bounded baseline scenario in-process; see bootstrap.go). Everything
+// from admission through the runner, evidence files, and exit-code mapping
+// is identical for both entry points.
+func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, policyFile, envFile, outDir string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string) int {
+	admitted, e := admission.Compile(s, project, policyFile)
 	if e != nil {
 		fmt.Fprintln(errw, e)
 		return 3
 	}
-	withAgent := s.Mode != scenario.ModeResilience
+	withAgent := !s.Mode.WithoutAgent()
 	runtimePolicy := admitted.Policy
 	preparedGraph := admitted.Graph
 	if preparedGraph != nil {
@@ -80,11 +192,11 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 			if svc.Build != nil {
 				tmp := *s
 				tmp.App = scenario.App{Build: &scenario.Build{Context: svc.Build.Context}}
-				dest := *outDir
+				dest := outDir
 				if dest == "" {
 					dest = "korix-results"
 				}
-				if e = checkOutputIsolation(&tmp, *project, dest); e != nil {
+				if e = checkOutputIsolation(&tmp, project, dest); e != nil {
 					fmt.Fprintln(errw, e)
 					return 3
 				}
@@ -95,11 +207,11 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 	if runID == "" {
 		runID = newRunID()
 	}
-	dir := *outDir
+	dir := outDir
 	if dir == "" {
 		dir = filepath.Join("korix-results", runID)
 	}
-	if err := checkOutputIsolation(s, *project, dir); err != nil {
+	if err := checkOutputIsolation(s, project, dir); err != nil {
 		fmt.Fprintf(errw, "error: %v\n", err)
 		return 3
 	}
@@ -131,9 +243,9 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 	var be runner.Backend
 	var ag runner.Agent
 	if withAgent {
-		ab := newAgentBackend(runID, *project)
+		ab := newAgentBackend(runID, project)
 		if s.App.Compose != nil {
-			graph := newGraphAgentBackend(runID, *project, runtimePolicy)
+			graph := newGraphAgentBackend(runID, project, runtimePolicy)
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
 			}
@@ -189,7 +301,11 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 				return 3
 			}
 		}
-		a, closer, err := newAgentWithEnv(s, ab, runID, dir, *envFile)
+		var scoredEnf *admission.ScoredEnforcement
+		if s.App.Compose == nil {
+			scoredEnf = admitted.Scored
+		}
+		a, closer, err := newAgentWithResolvedKey(s, ab, runID, dir, envFile, resolvedKey, scoredEnf)
 		if err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
 			return 3
@@ -197,9 +313,19 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		defer closer.Close()
 		be, ag = ab, a
 	} else {
-		be = newBackend(runID, *project)
+		be = newBackend(runID, project)
+		if e := applyMeasurementMemory(parent, be); e != nil {
+			fmt.Fprintln(errw, e)
+			return 3
+		}
+		if s.App.Compose == nil {
+			if e := applyScoredCaps(be, nil, admitted.Scored); e != nil {
+				fmt.Fprintln(errw, e)
+				return 3
+			}
+		}
 		if s.App.Compose != nil {
-			graph := graphbackend.NewOS(runID, *project, runtimePolicy)
+			graph := graphbackend.NewOS(runID, project, runtimePolicy)
 			if admitted.Acknowledged != nil {
 				graph.ExpectedAckSHA256 = admitted.Acknowledged.SHA256
 			}
@@ -323,104 +449,4 @@ func runCommand(parent context.Context, args []string, out, errw io.Writer, fixe
 		return 0
 	}
 	return 1
-}
-
-func summarize(w io.Writer, r *runner.Result, path string, runErr error) {
-	switch {
-	case !r.Scored:
-		fmt.Fprintf(w, "NOT SCORED: %s/%s. This says nothing about the app.\n", r.Class, r.Reason)
-	case r.Passed:
-		fmt.Fprintln(w, "PASSED: the configured checks passed at grading (this does not show the app stayed healthy throughout)")
-	default:
-		fmt.Fprintf(w, "FAILED: %s/%s\n", r.Class, r.Reason)
-	}
-	if r.FaultManifested != nil {
-		fmt.Fprintf(w, "fault manifested: %v\n", *r.FaultManifested)
-	}
-	for _, in := range r.Injections {
-		fmt.Fprintf(w, "injection %s applied=%v: %s\n", in.FaultID, in.Applied, in.Evidence)
-	}
-	if r.CleanupError != "" {
-		fmt.Fprintf(w, "cleanup error: %s\n", r.CleanupError)
-	}
-	if runErr != nil && !r.Scored {
-		fmt.Fprintf(w, "error: %v\n", runErr)
-	}
-	fmt.Fprintf(w, "result: %s\n", path)
-}
-
-func appendAckEvidence(path string, event ackwork.Event) error {
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
-	if e != nil {
-		return e
-	}
-	b, e := json.Marshal(event)
-	if e == nil {
-		_, e = f.Write(append(b, '\n'))
-	}
-	if e == nil {
-		e = f.Sync()
-	}
-	e = errors.Join(e, f.Close())
-	if e != nil {
-		return e
-	}
-	directory, e := os.Open(filepath.Dir(path))
-	if e != nil {
-		return e
-	}
-	return errors.Join(directory.Sync(), directory.Close())
-}
-
-func appendRecoveryEvidence(path string, event sqliterecovery.Event) error {
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return e
-	}
-	if e = json.NewEncoder(f).Encode(event); e == nil {
-		e = f.Sync()
-	}
-	ce := f.Close()
-	if e != nil {
-		return e
-	}
-	return ce
-}
-
-func appendSourceEvidence(path string, ev sourcerepair.Event) error {
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return e
-	}
-	if e = json.NewEncoder(f).Encode(ev); e == nil {
-		e = f.Sync()
-	}
-	e = errors.Join(e, f.Close())
-	if e != nil {
-		return e
-	}
-	d, e := os.Open(filepath.Dir(path))
-	if e != nil {
-		return e
-	}
-	return errors.Join(d.Sync(), d.Close())
-}
-
-func appendLockEvidence(path string, ev pglock.Event) error {
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return e
-	}
-	if e = json.NewEncoder(f).Encode(ev); e == nil {
-		e = f.Sync()
-	}
-	e = errors.Join(e, f.Close())
-	if e != nil {
-		return e
-	}
-	d, e := os.Open(filepath.Dir(path))
-	if e != nil {
-		return e
-	}
-	return errors.Join(d.Sync(), d.Close())
 }
