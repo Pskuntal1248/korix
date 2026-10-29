@@ -1550,7 +1550,7 @@
   "caveats": [
     "owner-local allowlisted projects and experiments only; owned-project discover/explicit-profile/register supported; no project upload/automatic runnable import",
     "history/result/phase event replay and owner-local point-in-time JSON export implemented; full tool outputs/logs not exposed",
-    "API model execution disabled until explicit per-experiment approval contract exists",
+    "API caller-selected models forbidden; operator may bind a single-use expiring approval to an exact owned-project profile, with key-limit preflight; capability reports configuration, not remaining approval or spend authority",
     "benchmark unsupported; source/image/dataset fingerprints incomplete",
     "Authorization: Bearer required; exact Host and configured Origin checks; token never in URL",
     "SSE uses fetch streaming with Authorization, reconnect Last-Event-ID or after_seq",
