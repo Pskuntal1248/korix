@@ -43,15 +43,16 @@ type Experiment struct {
 	Reason    string `json:"reason,omitempty"`
 }
 type Server struct {
-	registryMu  sync.RWMutex
-	Onboarding  *Onboarding
-	Catalog     *modelcatalog.Cache
-	Service     *execution.Service
-	Token       string
-	Host        string
-	Origin      string
-	Experiments []Experiment
-	Execute     map[string]execution.Execute
+	registryMu            sync.RWMutex
+	OperatorModelApproval bool
+	Onboarding            *Onboarding
+	Catalog               *modelcatalog.Cache
+	Service               *execution.Service
+	Token                 string
+	Host                  string
+	Origin                string
+	Experiments           []Experiment
+	Execute               map[string]execution.Execute
 }
 
 func write(w http.ResponseWriter, status int, v any) {
@@ -138,7 +139,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Path == "/v1/capabilities" && r.Method == "GET" {
-		write(w, 200, map[string]any{"api_version": "korix/local-api-v1alpha1", "routes": Routes, "public_hosting": false, "project_upload": false, "owned_project_onboarding": s.Onboarding != nil, "automatic_import": false, "benchmark": false, "provider_model_catalog": true, "credential_input": false, "paid_model_execution": false, "complete_tool_output_history": false})
+		write(w, 200, map[string]any{"api_version": "korix/local-api-v1alpha1", "routes": Routes, "public_hosting": false, "project_upload": false, "owned_project_onboarding": s.Onboarding != nil, "automatic_import": false, "benchmark": false, "provider_model_catalog": true, "credential_input": false, "paid_model_execution": s.OperatorModelApproval, "browser_model_configuration": false, "complete_tool_output_history": false})
 		return
 	}
 	if r.URL.Path == "/v1/experiments" && r.Method == "GET" {
