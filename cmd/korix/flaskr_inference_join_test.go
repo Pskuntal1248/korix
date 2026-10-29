@@ -39,6 +39,7 @@ func TestFlaskrOnboardingJoinsThroughInference(t *testing.T) {
 		Port:          8080,
 		ReadinessPath: "/",
 		Editable:      []string{"flaskr/blog.py"},
+		WritablePaths: append([]string(nil), hand.Single.WritablePaths...),
 	})
 	if e != nil {
 		t.Fatal(e)
