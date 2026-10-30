@@ -351,7 +351,7 @@ func (b *Broker) completeWithPreflight(ctx context.Context, messages []Message, 
 			_ = b.expLedger.SettleUnknown(resID)
 		}
 		// No retry: a 429 or error stops this call. The body is not echoed.
-		return Message{}, fmt.Errorf("llmbroker: provider returned status %d", resp.StatusCode)
+		return Message{}, fmt.Errorf("llmbroker: provider returned status %d (class=%s; billing=unknown)", resp.StatusCode, safeProviderFailure(raw))
 	}
 	var cr chatResp
 	if strictJSON(string(raw)) != nil || json.Unmarshal(raw, &cr) != nil || len(cr.Choices) != 1 {
