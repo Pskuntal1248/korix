@@ -12,10 +12,10 @@ func TestSafeProviderFailureClassification(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{`{"error":{"metadata":{"error_type":"not_found"},"message":"private prompt key-secret"}}`, "not_found"},
 		{`{"error":{"metadata":{"error_type":"key-secret"}}}`, "unclassified"},
-		{`{"error":{"message":"No endpoints found private prompt"}}`, "reported_no_endpoints"},
-		{`{"error":{"message":"No endpoints found matching your data policy secret-value"}}`, "reported_no_endpoints_data_policy"},
-		{`{"error":{"message":"No endpoints found that support parameters secret-value"}}`, "reported_no_endpoints_parameters"},
-		{`{"error":{"message":"No endpoints found matching provider secret-value"}}`, "reported_no_endpoints_provider"},
+		{`{"error":{"message":"No endpoints found private prompt"}}`, "no_endpoints"},
+		{`{"error":{"message":"No endpoints found matching your data policy secret-value"}}`, "no_endpoints_data_policy"},
+		{`{"error":{"message":"No endpoints found that support parameters secret-value"}}`, "no_endpoints_parameters"},
+		{`{"error":{"message":"No endpoints found matching provider secret-value"}}`, "no_endpoints_provider"},
 		{`not json key-secret`, "unclassified"},
 		{strings.Repeat("x", 65537), "unclassified"},
 	} {
