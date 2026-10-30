@@ -15,7 +15,35 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from .channel import Channel, MAX_LINE
+
+def require_wait_identity():
+    # WNOWAIT retains the direct child identity until group cleanup is done.
+    for name in ('waitid','P_PID','WEXITED','WNOHANG','WNOWAIT'):
+        if not hasattr(os,name) or (name=='waitid' and not callable(os.waitid)):raise ValueError('non-reaping child observation unavailable')
+    if signal.getsignal(signal.SIGCHLD)==signal.SIG_IGN:
+        raise ValueError('child status must not be automatically reaped')
+    try:os.waitid(os.P_PID,os.getpid(),os.WEXITED|os.WNOHANG|os.WNOWAIT)
+    except ChildProcessError:pass
+    else:raise ValueError('unexpected child identity probe')
+
+def observe_child(child,timeout):
+    deadline=time.monotonic()+timeout
+    while True:
+        status=os.waitid(os.P_PID,child.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+        if status is not None:
+            return status.si_status if status.si_code==os.CLD_EXITED else -status.si_status
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise subprocess.TimeoutExpired(child.args,timeout)
+        time.sleep(min(.01,remaining))
+
+def stop_child_group(child):
+    # No poll()/wait()/communicate() precedes this signal. Even an exited
+    # leader remains our unreaped child, so its numeric identity cannot reuse.
+    try:os.killpg(child.pid,signal.SIGKILL)
+    except ProcessLookupError:pass
+    finally:child.wait(timeout=5)
 
 class Supervisor:
     def __init__(self, channel, directory,defer_native_submit=False):
@@ -144,8 +172,10 @@ def main():
     if bool(args.opencode_catalog or args.gemini_catalog or args.codex_catalog or args.claude_catalog) != (args.opencode_max_tokens is not None):
         raise ValueError('OpenCode catalog and exact controller reply cap required')
     if args.anthropic_native and not args.claude_catalog:raise ValueError('nativeMessages requires fixed Claude catalog')
+    require_wait_identity()
+    closing = False
     def stop(signum, frame):
-        raise SystemExit(128 + signum)
+        if not closing:raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     with tempfile.TemporaryDirectory(prefix='korix-client-') as directory:
@@ -203,7 +233,7 @@ def main():
                 if args.gemini_catalog:env['KORIX_GEMINI_BASE_URL']='http://127.0.0.1:'+str(chat_server.server_port) 
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr, env=env, start_new_session=True)
             try:
-                code=child.wait(timeout=args.timeout)
+                code=observe_child(child,args.timeout)
                 if args.anthropic_native:
                     if code!=0 or not supervisor.native_submit_requested or supervisor.native_route_failed or supervisor.native_inflight:return code or 3
                     result=supervisor.channel.call('submit',{})
@@ -212,13 +242,10 @@ def main():
             except subprocess.TimeoutExpired:
                 return 124
         finally:
+            closing = True
             if child is not None:
                 # Also end orphaned MCP subprocesses after the client exits.
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                child.wait(timeout=5)
+                stop_child_group(child)
             if chat_server is not None:
                 chat_server.shutdown();chat_server.server_close()
                 chat_thread.join(timeout=1)
