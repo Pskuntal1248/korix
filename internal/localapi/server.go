@@ -72,11 +72,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "host_rejected", "invalid local API host")
 		return
 	}
-	if o := r.Header.Get("Origin"); o != "" && (s.Origin == "" || o != s.Origin) {
+	allowedOrigin := s.Origin
+	if allowedOrigin == "" {
+		allowedOrigin = "http://" + s.Host
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != allowedOrigin {
 		fail(w, 403, "origin_rejected", "origin not allowed")
 		return
 	}
-	if o := r.Header.Get("Origin"); o != "" && o == s.Origin {
+	if o := r.Header.Get("Origin"); o != "" && o == allowedOrigin {
 		w.Header().Set("Access-Control-Allow-Origin", o)
 		w.Header().Set("Vary", "Origin")
 		if r.Method == "OPTIONS" {
@@ -85,6 +89,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(204)
 			return
 		}
+	}
+	if serveTestingUI(w, r) {
+		return
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || s.Token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.Token)) != 1 {
