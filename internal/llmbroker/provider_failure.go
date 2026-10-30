@@ -29,15 +29,15 @@ func safeProviderFailure(raw []byte) string {
 		message := strings.ToLower(v.Error.Message)
 		if strings.HasPrefix(message, "no endpoints found") {
 			if strings.Contains(message, "data policy") || strings.Contains(message, "data policies") {
-				return "reported_no_endpoints_data_policy"
+				return "no_endpoints_data_policy"
 			}
 			if strings.Contains(message, "parameter") {
-				return "reported_no_endpoints_parameters"
+				return "no_endpoints_parameters"
 			}
 			if strings.Contains(message, "provider") {
-				return "reported_no_endpoints_provider"
+				return "no_endpoints_provider"
 			}
-			return "reported_no_endpoints"
+			return "no_endpoints"
 		}
 		return "unclassified"
 	}
