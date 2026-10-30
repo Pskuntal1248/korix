@@ -76,7 +76,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"app_metrics": true, "app_status": true, "logs": true, "postgres_lock_status": true, "release_postgres_lock": true, "replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"get_service_config": true, "app_metrics": true, "app_status": true, "logs": true, "postgres_lock_status": true, "release_postgres_lock": true, "replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
