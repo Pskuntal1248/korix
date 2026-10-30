@@ -1,0 +1,16 @@
+{
+  "client": "official unmodified Claude Code",
+  "version": "2.1.314",
+  "platform": "linux-x64",
+  "binary_sha256": "4487042b4c4f5d88d4568f68ae98aae0b1ffae58864cf57fb868641bc5f84594",
+  "npm_package_url": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.314.tgz",
+  "platform_package_url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.314.tgz",
+  "distribution_included": false,
+  "local_scripted_runtime_verified": true,
+  "external_network_blocked": true,
+  "mcp_submit_verified": true,
+  "model_inference_verified": false,
+  "docker_grade_verified": false,
+  "paid_accounting_verified": false,
+  "estimated_client_cost_is_receipt": false
+}

@@ -1,0 +1,1 @@
+Pinned SREGym MIT source subset and hash-locked offline wheels for the Docker-native adapter. Source pin ddc33f5ebc4c89b9ed34aa4eb70ae60e2153e96d. Source LICENSE.txt retained. Wheel distributions retain their own licenses and metadata. These are not a runnable Kubernetes environment. Official Claude binary is not included.

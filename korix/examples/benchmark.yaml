@@ -1,0 +1,39 @@
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata:
+  name: compare-two-models
+mode: benchmark
+app:
+  build:
+    context: .
+    port: 3000
+  health:
+    path: /health
+faults:
+  - id: bad-config
+    type: config_failure
+    target: app
+    params:
+      file: config/app.yaml
+      key: db_host
+      value: nowhere
+agent:
+  runtime: python
+  entrypoint: agent/main.py
+  tools: [shell, read_file, write_file, submit]
+benchmark:
+  repeats: 3
+  control: true
+  variants:
+    - name: model-a
+      model: example-model-a
+    - name: model-b
+      model: example-model-b
+checks:
+  - id: health
+    type: http
+    path: /health
+limits:
+  setup: 5m
+  agent: 10m
+  grade: 1m

@@ -1,0 +1,9 @@
+{
+  "api_version": "korix/comparison-v1alpha1",
+  "repeats": 2,
+  "control": true,
+  "variants": [
+    {"id": "scripted-a", "scenario": "../test/agent-e2e/scenario.yaml"},
+    {"id": "scripted-b", "scenario": "../test/agent-e2e/scenario.yaml"}
+  ]
+}

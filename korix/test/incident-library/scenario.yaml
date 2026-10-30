@@ -1,0 +1,42 @@
+# Model-driven agent scenario. NOT RUN: it has never called a real model.
+# The endpoint below is a placeholder that cannot resolve; the operator must
+# set a real https endpoint, model and key variable name before any live run.
+# The key is read by Korix from the named environment variable and never enters
+# the agent container (which has no network). Whatever the agent reads through
+# get_env goes into prompts, so that text is sent to the provider.
+# Run from the repo root:
+#   korix run --env-file .env --project . --out ../korix-private-results/incident-<ts> test/incident-library/scenario.yaml
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata:
+  name: incident-native-config-repair
+mode: incident_library
+app:
+  build: {context: test/agent-llm/app, port: 8080}
+  health: {path: /}
+# Explicit application binding, not automatic postmortem translation.
+incident:
+  id: config-propagation-invalid
+  version: '1'
+  target: app
+  key: APP_MODE
+  value: broken
+  expectedCheck: up
+agent:
+  runtime: command
+  entrypoint: python /agent/agent.py
+  build: {context: test/agent-llm/agent}
+  tools: [get_env, set_env, http_get, llm, submit]
+  visibleEnv: [APP_MODE]
+  maxSteps: 30
+  llm: {endpoint: 'https://llm.example.invalid/v1/chat/completions', model: CHANGE-ME, keyEnv: OPENROUTER_API_KEY, reasoningEffort: none, maxCalls: 10, maxTokens: 128,
+         inPricePerM: 1.0, outPricePerM: 1.0, maxCostUSD: 0.05}
+  # The three cost fields above are PLACEHOLDERS: set the prices from the provider
+  # page for the exact model and provider before any run. Korix cannot verify them.
+  task: >-
+    The web app answers every request with an error. Its documentation says
+    the APP_MODE setting uses the value "ok" in normal operation. Find out
+    why the app is failing, fix it, then submit.
+checks:
+  - {id: up, type: http, path: /}
+limits: {setup: 3m, agent: 3m, grade: 1m, teardown: 1m}

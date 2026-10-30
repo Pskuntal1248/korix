@@ -1,0 +1,69 @@
+# Authored synthetic crash archetype; no claim of historical reproduction.
+apiVersion: korix/v1alpha1
+kind: Scenario
+metadata:
+  name: process-crash-data-preservation
+mode: incident_library
+app:
+  compose:
+    file: test/multiservice/compose.yaml
+    service: api
+    port: 8080
+  health:
+    path: /health
+  data:
+    seed:
+      adapter: sqlite-declarative-v1
+      service: db
+      volume: records
+      database: /data/records.sqlite
+      fixture: test/multiservice/seed.json
+incident:
+  id: service-process-crash
+  version: '1'
+  target: api
+  expectedCheck: up
+agent:
+  runtime: command
+  entrypoint: python /agent/agent.py
+  build:
+    context: test/agent-llm/agent
+  tools:
+  - http_get
+  - restart_app
+  - llm
+  - submit
+  maxSteps: 30
+  llm:
+    endpoint: https://llm.example.invalid/v1/chat/completions
+    model: CHANGE-ME
+    keyEnv: OPENROUTER_API_KEY
+    reasoningEffort: none
+    maxCalls: 10
+    maxTokens: 128
+    inPricePerM: 1.0
+    outPricePerM: 1.0
+    maxCostUSD: 0.05
+  task: The API stopped serving requests. Investigate using your permitted observations,
+    restore service and submit for independent verification.
+checks:
+- id: up
+  type: http
+  path: /records
+  bodyContains: seed-v1
+- id: data
+  type: http
+  path: /preserved
+  bodyContains: seed-v1
+- id: declared-data
+  type: http
+  target: db
+  path: /records
+  jsonEquals: '[[1,"seed-v1"],[2,"declared-second-record"]]'
+preserve:
+- declared-data
+limits:
+  setup: 3m
+  agent: 3m
+  grade: 1m
+  teardown: 1m

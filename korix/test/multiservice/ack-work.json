@@ -1,0 +1,1 @@
+{"api_version":"korix/sqlite-fixture-v1alpha1","tables":[{"name":"records","columns":[{"name":"id","type":"INTEGER","primary_key":true},{"name":"value","type":"TEXT","primary_key":false}],"rows":[[11,"acknowledged-eleven"],[12,"acknowledged-twelve"]]}]}

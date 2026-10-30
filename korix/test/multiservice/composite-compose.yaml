@@ -1,0 +1,17 @@
+services:
+  api:
+    build: {context: tcp-api}
+    command: [python, app.py]
+    environment: {DB_HOST: "db", DB_PORT: "8081"}
+    expose: [8080]
+    x-korix-readiness: /health
+    depends_on: [db]
+  db:
+    build: {context: tcp-db}
+    command: [python, app.py]
+    environment: {RECORDS_MODE: "ok", RECORD_LAYOUT: "tenant"}
+    expose: [8081]
+    x-korix-readiness-tcp: true
+    volumes: [records:/data]
+volumes:
+  records: {}
