@@ -141,3 +141,16 @@ Telemetry and graph scenarios additionally require admitted run-owned compose
 services and public contracts. Do not test production data; use disposable app
 fixtures and preserve-original data policy. A real failed request can still bill.
 No automatic cancellation, paid retry or replenishment is implemented here.
+
+## Supervisor process identity prerequisite
+
+The supervisor requires Python's `os.waitid` with `WNOWAIT`, `WEXITED`,
+`WNOHANG` and `P_PID`. It observes client exit without reaping, stops that
+still-owned process group, then reaps the direct child once. This avoids sending
+signals to a cached group ID after the original group may have disappeared.
+Unsupported runtimes refuse before starting the client; they do not skip cleanup
+or report a successful run. Linux Python 3.12 supports this path. For native Mac
+supervisor checks, use a Python build that exposes these APIs (CPython 3.13 or
+later); check the actual interpreter rather than assuming availability. This
+requirement does not change the Linux/amd64 Python 3.12 agent image or authorize
+any provider call.
