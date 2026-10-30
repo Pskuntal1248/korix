@@ -3,6 +3,7 @@ package llmbroker
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,5 +188,25 @@ func TestHTTPFailureUsageIsUnknownNotZeroComplete(t *testing.T) {
 	}
 	if _, e = b.Complete(context.Background(), "test"); e == nil || b.Usage().Calls != 1 {
 		t.Fatal("retried unknown charge")
+	}
+}
+
+func TestNewRefusesNonFiniteFinancialBounds(t *testing.T) {
+	t.Setenv("KORIX_TEST_KEY", "local-fixture-key")
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		for _, field := range []string{"input", "output", "cap"} {
+			c := cfg("https://provider.invalid/chat")
+			switch field {
+			case "input":
+				c.InPerM = value
+			case "output":
+				c.OutPerM = value
+			case "cap":
+				c.MaxRunUSD = value
+			}
+			if _, err := New(c); err == nil {
+				t.Fatalf("accepted non-finite %s", field)
+			}
+		}
 	}
 }

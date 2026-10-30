@@ -54,3 +54,46 @@ func TestSpanningSinkAndObserverFailureNeverVerify(t *testing.T) {
 		})
 	}
 }
+
+func TestSpanningUnknownObservationSignalsStopButKnownFaultDoesNot(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+		s := &scenario.Scenario{Checks: []scenario.Check{{ID: "operation", Type: scenario.CheckHTTP, Path: "/"}}, Workload: &scenario.Workload{DuringRepair: true, MaxDuringSamples: 2, Checks: []string{"operation"}, Interval: scenario.Duration{Duration: time.Second}}}
+		signal := make(chan error, 1)
+		w, e := StartSpanning(context.Background(), s, func() *checks.Env {
+			if calls.Add(1) > 1 && unknown {
+				return nil
+			}
+			return &checks.Env{BaseURL: server.URL}
+		}, func(Sample) error { return nil }, func(e error) { signal <- e })
+		if e != nil {
+			t.Fatal(e)
+		}
+		<-w.done
+		r, e := w.Stop()
+		server.Close()
+		if unknown {
+			if e == nil || r.Verified {
+				t.Fatal(r, e)
+			}
+			select {
+			case e := <-signal:
+				if e == nil {
+					t.Fatal("missing cause")
+				}
+			default:
+				t.Fatal("missing stop signal")
+			}
+		} else {
+			if e != nil || !r.Verified || r.Failed != 2 {
+				t.Fatal(r, e)
+			}
+			select {
+			case <-signal:
+				t.Fatal("expected fault stopped agent")
+			default:
+			}
+		}
+	}
+}

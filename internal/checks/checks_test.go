@@ -260,3 +260,39 @@ func TestHTTPMaxElapsedIsIndependentOfStatus(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestSustainedInfrastructureUnknownStopsWithoutRetry(t *testing.T) {
+	calls := 0
+	env := &Env{Poll: time.Millisecond, Stopped: func(context.Context) (string, bool, error) {
+		calls++
+		if calls == 1 {
+			return "", false, errors.New("daemon observation lost")
+		}
+		return "", false, nil
+	}, Exec: func(context.Context, string) (int, string, error) {
+		t.Fatal("exec after unknown state")
+		return 0, "", nil
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	v := Evaluate(ctx, env, []scenario.Check{{ID: "sustained", Type: scenario.CheckCommand, Run: "true", Sustain: dur(10 * time.Millisecond)}})
+	if v.Passed || len(v.Infra) != 1 || calls != 1 || v.Results[0].Reason != ReasonInfra {
+		t.Fatalf("unknown evidence erased/retried: %+v calls%d", v, calls)
+	}
+}
+func TestSustainedExecTransportUnknownStopsEvenAfterPassingSample(t *testing.T) {
+	calls := 0
+	env := &Env{Poll: time.Millisecond, Exec: func(context.Context, string) (int, string, error) {
+		calls++
+		if calls == 2 {
+			return 0, "", errors.New("transport lost")
+		}
+		return 0, "", nil
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	r := Run(ctx, env, scenario.Check{ID: "sustained", Type: scenario.CheckCommand, Run: "true", Sustain: dur(20 * time.Millisecond)})
+	if r.Passed || r.Reason != ReasonInfra || calls != 2 {
+		t.Fatalf("transport unknown erased: %+v calls%d", r, calls)
+	}
+}

@@ -5,12 +5,30 @@ import (
 	"errors"
 	"github.com/Pskuntal1248/korix/internal/checks"
 	"github.com/Pskuntal1248/korix/internal/runner"
+	"github.com/Pskuntal1248/korix/internal/workload"
 	"math"
 )
 
 // RecordedGrade projects independent check outcomes, not names, messages, data
 // or evaluator definitions. Missing evidence remains null, never a zero score.
+type workloadSummary struct {
+	Samples  int  `json:"samples"`
+	Requests int  `json:"requests"`
+	Failed   int  `json:"failed"`
+	Passed   bool `json:"passed"`
+}
+type spanningSummary struct {
+	Verified        bool `json:"verified"`
+	Samples         int  `json:"samples"`
+	Requests        int  `json:"requests"`
+	Failed          int  `json:"failed"`
+	Stopped         bool `json:"stopped"`
+	BudgetExhausted bool `json:"budget_exhausted"`
+}
 type recordedGrade struct {
+	BaselineWorkload   *workloadSummary        `json:"baseline_workload"`
+	RepairWorkload     *workloadSummary        `json:"repair_workload"`
+	DuringWorkload     *spanningSummary        `json:"during_workload"`
 	Baseline           *checkSummary           `json:"baseline"`
 	Fault              *checkSummary           `json:"after_injection"`
 	Final              *checkSummary           `json:"final"`
@@ -74,6 +92,58 @@ func projectRecordedGrade(r runner.Result, raw json.RawMessage) (recordedGrade, 
 		cp := *v
 		cp.Elapsed = ""
 		g.Stability = &cp
+	}
+	projectWorkload := func(v *workload.Report) (*workloadSummary, error) {
+		if v == nil {
+			return nil, nil
+		}
+		if v.Samples < 0 || v.Samples > 10 || v.Requests < 0 || v.Requests > 40 || v.Failed < 0 || v.Failed > v.Requests || len(v.Verdicts) != v.Samples {
+			return nil, errors.New("invalid workload counters")
+		}
+		requests, failed := 0, 0
+		for _, verdict := range v.Verdicts {
+			if len(verdict.Results) < 1 || len(verdict.Results) > 4 || len(verdict.Infra) > 0 {
+				return nil, errors.New("invalid completed workload verdict")
+			}
+			bad := false
+			for _, row := range verdict.Results {
+				requests++
+				if !row.Passed {
+					failed++
+					bad = true
+				}
+			}
+			if verdict.Passed == bad {
+				return nil, errors.New("inconsistent workload sample")
+			}
+		}
+		if requests != v.Requests || failed != v.Failed || v.Passed != (failed == 0) {
+			return nil, errors.New("inconsistent workload outcome")
+		}
+		return &workloadSummary{v.Samples, v.Requests, v.Failed, v.Passed}, nil
+	}
+	if g.BaselineWorkload, e = projectWorkload(r.BaselineWorkload); e != nil {
+		return g, e
+	}
+	if g.RepairWorkload, e = projectWorkload(r.RepairWorkload); e != nil {
+		return g, e
+	}
+	if v := r.DuringWorkload; v != nil {
+		if v.Samples < 0 || v.Samples > 120 || len(v.Rows) != v.Samples || v.Requests < 0 || v.Requests > 480 || v.Failed < 0 || v.Failed > v.Requests || v.Verified && !v.Stopped {
+			return g, errors.New("invalid spanning workload counters")
+		}
+		requests, failed := 0, 0
+		for i, row := range v.Rows {
+			if row.Sequence != i+1 || row.Requests < 0 || row.Requests > 4 || row.Requests == 0 && !row.InfrastructureError || row.Failed < 0 || row.Failed > row.Requests || v.Verified && row.InfrastructureError {
+				return g, errors.New("invalid spanning workload row")
+			}
+			requests += row.Requests
+			failed += row.Failed
+		}
+		if requests != v.Requests || failed != v.Failed {
+			return g, errors.New("inconsistent spanning workload totals")
+		}
+		g.DuringWorkload = &spanningSummary{v.Verified, v.Samples, v.Requests, v.Failed, v.Stopped, v.BudgetExhausted}
 	}
 	if g.Baseline, e = summarizeChecks(r.Baseline, score(wire.Baseline)); e != nil {
 		return g, e

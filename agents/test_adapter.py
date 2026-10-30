@@ -106,3 +106,35 @@ class GeminiSequencingTests(unittest.TestCase):
             self.assertIn('error',response);self.assertEqual(sent.getvalue(),'')
         collision=[{'name':'submit','inputSchema':{'properties':{'wait_for_previous':{'type':'string'}}}}]
         with self.assertRaises(ValueError):MCPServer(None,collision,gemini_wait_argument=True)
+
+class StrictWireTests(unittest.TestCase):
+ def test_duplicate_or_nonfinite_controller_receipts_close_transport(self):
+  for raw in ['{"ok":false,"ok":true,"output":"accepted"}','{"ok":true,"output":"first","output":"second"}','{"ok":true,"unknown":1e999}']:
+   sent=io.StringIO();c=Channel(io.StringIO(raw+'\n{"ok":true}\n'),sent)
+   for _ in range(2):
+    with self.assertRaises(RuntimeError):c.call('submit',{})
+   self.assertEqual(len(sent.getvalue().splitlines()),1)
+ def test_duplicate_mcp_arguments_or_nonfinite_values_never_dispatch(self):
+  for raw in ['{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"service_status","arguments":{"service":"db","service":"api"}}}', '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"service_status","arguments":{"service":1e999}}}']:
+   sent=io.StringIO();s=MCPServer(Channel(io.StringIO(),sent),TOOLS);s.initialized=True;out=io.StringIO();s.serve(io.StringIO(raw+'\n'),out)
+   self.assertEqual(json.loads(out.getvalue())['error']['code'],-32700);self.assertEqual(sent.getvalue(),'')
+
+class TerminalControllerTests(unittest.TestCase):
+ def test_refusal_and_terminal_submit_close_raw_channel(self):
+  for tool,raw in [('app_status','{"ok":false,"error":"refused"}\n'),('submit','{"ok":true,"output":"accepted"}\n')]:
+   sent=io.StringIO();c=Channel(io.StringIO(raw+'{"ok":true}\n'),sent)
+   c.call(tool,{})
+   with self.assertRaises(RuntimeError):c.call('set_env',{'key':'MODE','value':'ok'})
+   self.assertEqual(len(sent.getvalue().splitlines()),1);self.assertTrue(c.closed)
+ def test_diagnosis_submission_keeps_repair_channel_open(self):
+  sent=io.StringIO();c=Channel(io.StringIO('{"ok":true,"output":"recorded"}\n{"ok":true,"output":"accepted"}\n'),sent)
+  c.call('submit_diagnosis',{'component':'app','cause':'config'});self.assertFalse(c.closed)
+  c.call('submit',{});self.assertTrue(c.closed);self.assertEqual(len(sent.getvalue().splitlines()),2)
+ def test_unexpected_write_exception_latches_unknown(self):
+  class Writer:
+   def __init__(self):self.calls=0
+   def write(self,raw):self.calls+=1;raise TypeError('unexpected writer failure')
+  w=Writer();c=Channel(io.StringIO('{"ok":true}\n'),w)
+  for _ in range(2):
+   with self.assertRaises(RuntimeError):c.call('set_env',{'key':'MODE','value':'ok'})
+  self.assertTrue(c.closed);self.assertEqual(w.calls,1)

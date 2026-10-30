@@ -38,13 +38,22 @@ func Measure(ctx context.Context, s *scenario.Scenario, getEnv func() *checks.En
 	out := &Report{Passed: true}
 	ids := map[string]bool{}
 	for _, id := range w.Checks {
+		if id == "" || ids[id] {
+			return out, errors.New("workload: unique explicit checks required")
+		}
 		ids[id] = true
 	}
 	var selected []scenario.Check
 	for _, c := range s.Checks {
 		if ids[c.ID] {
+			if c.Type != scenario.CheckHTTP {
+				return out, errors.New("workload: only explicit HTTP checks supported")
+			}
 			selected = append(selected, c)
 		}
+	}
+	if len(selected) != len(ids) {
+		return out, errors.New("workload: selected checks missing or duplicated")
 	}
 	for n := 0; n < w.Samples; n++ {
 		if n > 0 {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/agenthost"
+	"github.com/Pskuntal1248/korix/internal/anthropicgateway"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
@@ -95,10 +96,21 @@ func newAgentWithSharedLedger(s *scenario.Scenario, be agentBackend, runID, outD
 	}
 	if l := s.Agent.LLM; l != nil {
 		lim.MaxLLMCalls = l.MaxCalls
+		modelTimeout := time.Duration(0)
+		if l.ProductProfile == "sregym-mini-sre" {
+			modelTimeout = 660 * time.Second
+			lim.ModelTimeout = modelTimeout
+		}
 		if l.NativeEnvelope == "full-client" {
 			lim.MaxPrompt = 128 << 10
 		}
-		b, err := newBroker(llmbroker.Config{ExtendedNative: l.NativeEnvelope == "full-client", ResolvedKey: resolvedKey, Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens,
+		var nativePrice *anthropicgateway.PricePolicy
+		var nativeHTTP *anthropicgateway.HTTPPolicy
+		if n := l.NativeMessages; n != nil {
+			nativePrice = &anthropicgateway.PricePolicy{Model: l.Model, ContextTokens: n.ContextTokens, MaxOutputTokens: n.MaxOutputTokens, InputUSDPerMillion: l.InPricePerM, CacheWriteUSDPerMillion: n.CacheWritePricePerM, OutputUSDPerMillion: l.OutPricePerM}
+			nativeHTTP = &anthropicgateway.HTTPPolicy{RawQuery: n.RawQuery, Beta: n.Beta, Version: n.Version}
+		}
+		b, err := newBroker(llmbroker.Config{NativeMessagesPolicy: nativePrice, NativeMessagesHTTPPolicy: nativeHTTP, ExtendedNative: l.NativeEnvelope == "full-client", ResolvedKey: resolvedKey, Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens, Timeout: modelTimeout,
 			InPerM: l.InPricePerM, OutPerM: l.OutPricePerM, MaxRunUSD: l.MaxCostUSD, Provider: l.Provider, ToolNames: s.Agent.Tools})
 		if err != nil {
 			return nil, nil, err
@@ -213,7 +225,12 @@ func newAgentWithSharedLedger(s *scenario.Scenario, be agentBackend, runID, outD
 		phases.Diagnosis = gateway.PhaseBound{MaxCalls: configured.Diagnosis.MaxCalls, MaxLLMCalls: configured.Diagnosis.MaxLLMCalls, Timeout: configured.Diagnosis.Timeout.Duration}
 		phases.Repair = gateway.PhaseBound{MaxCalls: configured.Repair.MaxCalls, MaxLLMCalls: configured.Repair.MaxLLMCalls, Timeout: configured.Repair.Timeout.Duration}
 	}
-	srv := &gateway.Server{Phases: phases, ServiceConfigKeys: configKeys, ServiceEnvKeys: writeKeys, RequireDiagnosisBeforeMutation: s.Diagnosis != nil, Ledger: gwLedger, Trace: func(row gateway.TraceEvent) error {
+	telemetry := gateway.TelemetryRoutes{}
+	if t := s.Agent.Telemetry; t != nil {
+		telemetry.PrometheusService = t.PrometheusService
+		telemetry.JaegerService = t.JaegerService
+	}
+	srv := &gateway.Server{Telemetry: telemetry, Phases: phases, ServiceConfigKeys: configKeys, ServiceEnvKeys: writeKeys, RequireDiagnosisBeforeMutation: s.Diagnosis != nil, Ledger: gwLedger, Trace: func(row gateway.TraceEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if evidenceErr != nil {
@@ -262,10 +279,16 @@ func newAgentWithSharedLedger(s *scenario.Scenario, be agentBackend, runID, outD
 	}
 	if s.Agent.LLM != nil {
 		host.Spec.Env["KORIX_MODEL_MAX_TOKENS"] = fmt.Sprint(s.Agent.LLM.MaxTokens)
-		if s.Agent.LLM.ProductProfile == "sregym-mini-sre" || s.Agent.LLM.ProductProfile == "sregym-stratus" {
+		if s.Agent.LLM.ProductProfile != "" {
 			host.Spec.Env["KORIX_PRODUCT_PROFILE"] = s.Agent.LLM.ProductProfile
 			host.Spec.Env["KORIX_AGENT_SECONDS"] = fmt.Sprint(s.Limits.Agent.Duration.Seconds())
 			host.Spec.Env["KORIX_AGENT_MAX_STEPS"] = fmt.Sprint(s.Agent.MaxSteps)
+		}
+		if n := s.Agent.LLM.NativeMessages; n != nil {
+			host.Spec.Env["KORIX_ANTHROPIC_MODEL"] = s.Agent.LLM.Model
+			host.Spec.Env["KORIX_ANTHROPIC_BETA"] = n.Beta
+			host.Spec.Env["KORIX_ANTHROPIC_QUERY"] = n.RawQuery
+			host.Spec.Env["KORIX_ANTHROPIC_VERSION"] = n.Version
 		}
 		if s.Agent.LLM.NativeEnvelope == "full-client" {
 			host.Spec.Env["KORIX_NATIVE_ENVELOPE"] = "full-client"

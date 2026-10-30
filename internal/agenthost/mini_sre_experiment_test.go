@@ -26,7 +26,10 @@ import (
 
 // Real exact upstream loop with explicit scoped-command port, broker and runner.
 // Fake provider/app/reset verifier, no upstream shell/conductor/Docker parity.
-func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T) {
+func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T)  { miniExperiment(t, false, false) }
+func TestPinnedMiniSREScopedHTTPServiceExperiment(t *testing.T) { miniExperiment(t, true, false) }
+func TestPinnedMiniSREServiceScopeRefusalStops(t *testing.T)    { miniExperiment(t, true, true) }
+func miniExperiment(t *testing.T, service bool, denied bool) {
 	if os.Getenv("KORIX_MINI_SRE_SOURCE") == "" {
 		t.Skip("optional exact reviewed upstream source required")
 	}
@@ -39,8 +42,24 @@ func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Limits.Agent.Duration = 5 * time.Second
+	if service {
+		s.App.Build = nil
+		s.App.Compose = &scenario.Compose{File: "compose.yaml", Service: "api", Port: 8080}
+		s.Agent.Tools = []string{"http_get", "service_status", "set_service_env", "submit"}
+		s.Agent.AllowedServices = []string{"db"}
+		s.Agent.ServiceEnvKeys = map[string][]string{"db": {"APP_MODE"}}
+	}
 	root := t.TempDir()
-	budget, err := experiment.OpenPersistedLedger("native-exp", experiment.Budget{MaxUSD: .05, MaxCalls: 3, MaxTokens: 10000, MaxSteps: 100, MaxSeconds: 30}, time.Now(), filepath.Join(root, "budget.json"))
+	catalog := filepath.Join(root, "tools.json")
+	tools, err := llmbroker.MCPTools(s.Agent.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(tools)
+	if err = os.WriteFile(catalog, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	budget, err := experiment.OpenPersistedLedger("native-exp", experiment.Budget{MaxUSD: .05, MaxCalls: 5, MaxTokens: 10000, MaxSteps: 100, MaxSeconds: 30}, time.Now(), filepath.Join(root, "budget.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +77,29 @@ func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T) {
 			tool = "set_env"
 			args = `{"key":"APP_MODE","value":"ok"}`
 		}
+		if service {
+			switch number {
+			case 1:
+				tool, args = "http_get", `{"path":"/"}`
+			case 2:
+				tool, args = "submit", "{}"
+			case 3:
+				tool, args = "service_status", `{"service":"db"}`
+				if denied {
+					args = `{"service":"outside"}`
+				}
+			case 4:
+				tool, args = "set_service_env", `{"service":"db","key":"APP_MODE","value":"ok"}`
+			default:
+				tool, args = "submit", "{}"
+			}
+		}
+
 		raw, _ := io.ReadAll(r.Body)
-		if number == 2 && strings.Contains(string(raw), "returncode") {
+		if !service && number == 2 && strings.Contains(string(raw), "returncode") {
 			t.Error("previous upstream session carried into fresh attempt")
 		}
-		if number == 3 && !strings.Contains(string(raw), "returncode") {
+		if !service && number == 3 && !strings.Contains(string(raw), "returncode") {
 			t.Error("current complete session observation missing")
 		}
 		payload := map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": llmbroker.Message{Role: "assistant", Content: "```bash\nkorix-tool " + tool + " " + args + "\n```"}}}, "usage": map[string]any{"cost": .0001, "prompt_tokens": 10, "completion_tokens": 5}}
@@ -86,12 +123,16 @@ func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T) {
 			return runner.AttemptResources{}, e
 		}
 		broker.SetExperimentLedger(shared, id)
-		srv := &gateway.Server{Broker: broker, Policy: pol, Exec: app, VisibleEnv: map[string]bool{"APP_MODE": true}, Ledger: shared}
+		srv := &gateway.Server{Broker: broker, Policy: pol, Exec: &miniServiceApp{app}, AllowedServices: map[string]bool{"db": true}, ServiceEnvKeys: map[string]map[string]bool{"db": {"APP_MODE": true}}, VisibleEnv: map[string]bool{"APP_MODE": true}, Ledger: shared}
 		var process *localClientProc
 		host := &agenthost.StreamHost{Server: srv, StopTimeout: time.Second, Spec: dockercli.AgentSpec{Name: "korix-agent-" + id, Image: "fake-image", RunID: id, Command: []string{"fake-client"}}}
 		host.Start = func(c context.Context, _ ...string) (dockercli.Proc, error) {
 			arguments := []string{"-m", "korix_adapter.supervisor", "--timeout", "7", "--", "python3", "-c", "import runpy,sys;sys.path.insert(0,'.');runpy.run_path('client-probes/mini_sre_scoped_probe.py',run_name='__main__')"}
 
+			arguments = append(arguments, "--catalog", catalog)
+			if service {
+				arguments = append(arguments, "--observe", "--service", "db")
+			}
 			cmd := exec.CommandContext(c, "python3", arguments...)
 			cmd.Env = append(os.Environ(), "KORIX_TASK=Repair with scoped tools then submit.", "KORIX_PRODUCT_PROFILE=sregym-mini-sre", "KORIX_AGENT_MAX_STEPS=80", "KORIX_AGENT_SECONDS=5")
 			cmd.Dir = filepath.Join("..", "..", "agents")
@@ -144,6 +185,12 @@ func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T) {
 		}
 		return os.WriteFile(filepath.Join(root, a.ID+".json"), raw, 0600)
 	})
+	if denied {
+		if err == nil || report.Passed || len(apps) != 2 || providerCalls.Load() != 3 {
+			t.Fatal("scope refusal retried", report, err, providerCalls.Load())
+		}
+		return
+	}
 	if err != nil || !report.Passed || len(report.Attempts) != 2 || records != 2 || verifications != 2 {
 		t.Fatal(report, err, records, verifications)
 	}
@@ -158,10 +205,45 @@ func TestPinnedMiniSREScopedExperimentFreshRetry(t *testing.T) {
 	if report.Attempts[0].Result.Passed || !report.Attempts[1].Result.Passed {
 		t.Fatal("independent grade ignored")
 	}
-	if providerCalls.Load() != 3 || budget.Remaining().MaxCalls != 0 {
+	wantCalls := int32(3)
+	wantRemaining := 2
+	if service {
+		wantCalls = 5
+		wantRemaining = 0
+	}
+	if providerCalls.Load() != wantCalls || budget.Remaining().MaxCalls != wantRemaining {
 		t.Fatal("native model budget mismatch", providerCalls.Load(), budget.Remaining())
 	}
 	if budget.Remaining().MaxSteps >= 95 {
 		t.Fatal("shared tools/phases not charged")
 	}
+}
+
+type miniServiceApp struct{ *simApp }
+
+func (a *miniServiceApp) HTTPGet(ctx context.Context, path string) (string, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", a.srv.URL+path, nil)
+	if e != nil {
+		return "", e
+	}
+	r, e := http.DefaultClient.Do(req)
+	if e != nil {
+		return "", e
+	}
+	defer r.Body.Close()
+	v, _ := json.Marshal(map[string]any{"status": r.StatusCode, "body": "app", "truncated": false})
+	return string(v), nil
+}
+func (a *miniServiceApp) ServiceStatus(context.Context, string) (string, error) {
+	return `{"running":true,"status":"running"}`, nil
+}
+func (a *miniServiceApp) SetServiceEnv(ctx context.Context, service, key, value string) (string, error) {
+	if service != "db" {
+		return "", errors.New("wrong service")
+	}
+	return a.SetEnv(ctx, key, value)
+}
+
+func (a *miniServiceApp) RestartService(context.Context, string) (string, error) {
+	return "", errors.New("not declared")
 }

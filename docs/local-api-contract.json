@@ -614,8 +614,38 @@
                 "model": {
                   "type": "string"
                 },
+                "modelContextTokens": {
+                  "type": "integer"
+                },
+                "modelMaxOutputTokens": {
+                  "type": "integer"
+                },
                 "nativeEnvelope": {
                   "type": "string"
+                },
+                "nativeMessages": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "beta": {
+                      "type": "string"
+                    },
+                    "cacheWritePricePerM": {
+                      "type": "number"
+                    },
+                    "contextTokens": {
+                      "type": "integer"
+                    },
+                    "maxOutputTokens": {
+                      "type": "integer"
+                    },
+                    "rawQuery": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
                 },
                 "outPricePerM": {
                   "type": "number"
@@ -627,6 +657,9 @@
                   "type": "string"
                 },
                 "reasoningEffort": {
+                  "type": "string"
+                },
+                "runScope": {
                   "type": "string"
                 }
               },
@@ -699,6 +732,18 @@
             },
             "task": {
               "type": "string"
+            },
+            "telemetry": {
+              "additionalProperties": false,
+              "properties": {
+                "jaegerService": {
+                  "type": "string"
+                },
+                "prometheusService": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
             },
             "tools": {
               "items": {

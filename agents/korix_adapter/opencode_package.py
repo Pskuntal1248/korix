@@ -51,7 +51,7 @@ def prepare(binary, license_file, catalog_file, base, cap, destination, build_do
                 raise ValueError("adapter source symlink refused")
             shutil.copyfile(source, target / source.name)
         entry = ["python3", "-m", "korix_adapter.supervisor", "--timeout", "300", "--opencode-catalog", "/opt/korix/tools.json", "--opencode-max-tokens", str(cap), "--", "python3", "-m", "korix_adapter.opencode_client", "--binary", "/opt/korix/opencode", "--catalog", "/opt/korix/tools.json", "--timeout", "290"]
-        (root / "launch.py").write_text("import os,sys\nos.execv(sys.executable," + repr(entry) + ")\n", encoding="utf-8")
+        (root / "launch.py").write_text("import os,sys\nfrom korix_adapter.client_profile import launch_args\na=launch_args("+repr(entry)+",os.environ,'opencode')\nos.execv(sys.executable,a)\n",encoding="utf-8")
         dockerfile = "\n".join([
             "# Prepared offline. Build/run/containment acceptance still required.",
             "FROM --platform=linux/amd64 " + base,

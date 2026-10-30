@@ -24,12 +24,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/anthropicgateway"
 	"github.com/Pskuntal1248/korix/internal/experiment"
 )
 
 // Config is fixed by the operator before the run.
 type Config struct {
-	ExtendedNative bool // explicit full-client envelope; all financial caps unchanged
+	NativeMessagesPolicy     *anthropicgateway.PricePolicy
+	NativeMessagesHTTPPolicy *anthropicgateway.HTTPPolicy
+	nativeMessages           *anthropicgateway.Boundary
+	ExtendedNative           bool // explicit full-client envelope; all financial caps unchanged
 
 	// ResolvedKey is a preflighted in-memory credential, never serialized or logged.
 	ResolvedKey     string `json:"-"`
@@ -58,9 +62,11 @@ type Config struct {
 }
 
 type Broker struct {
-	cfg    Config
-	key    string
-	client *http.Client
+	nativeReservedTokens int64
+	nativeTransport      http.RoundTripper
+	cfg                  Config
+	key                  string
+	client               *http.Client
 
 	mu                 sync.Mutex // one call at a time, so there is never more than one in flight
 	spent              float64    // USD the provider reported, summed
@@ -69,6 +75,7 @@ type Broker struct {
 	outputTokens       int64
 	tokenMeasuredCalls int
 	broken             bool // set when a cost could not be read: no further calls
+	halted             bool // confirmed usage exceeded bounds; evidence remains known
 
 	// Optional experiment-level aggregate budget (internal/experiment). When
 	// set, every billable call reserves its worst case against the ledger
@@ -87,25 +94,30 @@ type Broker struct {
 func (b *Broker) SetExperimentLedger(l *experiment.Ledger, attempt string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.expLedger == l && b.expAttempt == attempt {
+		return
+	}
+	b.cfg.nativeMessages = nil
 	b.expLedger = l
 	b.expAttempt = attempt
 }
 
 type Usage struct {
-	Calls              int     `json:"calls"`
-	ReportedUSD        float64 `json:"provider_reported_usd"`
-	CostComplete       bool    `json:"cost_complete"`
-	InputTokens        *int64  `json:"input_tokens"`
-	OutputTokens       *int64  `json:"output_tokens"`
-	TotalTokens        *int64  `json:"total_tokens"`
-	TokenMeasuredCalls int     `json:"token_measured_calls"`
-	TokensComplete     bool    `json:"tokens_complete"`
+	NativeReservedTokens int64   `json:"native_reserved_tokens,omitempty"`
+	Calls                int     `json:"calls"`
+	ReportedUSD          float64 `json:"provider_reported_usd"`
+	CostComplete         bool    `json:"cost_complete"`
+	InputTokens          *int64  `json:"input_tokens"`
+	OutputTokens         *int64  `json:"output_tokens"`
+	TotalTokens          *int64  `json:"total_tokens"`
+	TokenMeasuredCalls   int     `json:"token_measured_calls"`
+	TokensComplete       bool    `json:"tokens_complete"`
 }
 
 func (b *Broker) Usage() Usage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	usage := Usage{Calls: b.calls, ReportedUSD: b.spent, CostComplete: !b.broken, TokenMeasuredCalls: b.tokenMeasuredCalls, TokensComplete: b.tokenMeasuredCalls == b.calls}
+	usage := Usage{NativeReservedTokens: b.nativeReservedTokens, Calls: b.calls, ReportedUSD: b.spent, CostComplete: !b.broken, TokenMeasuredCalls: b.tokenMeasuredCalls, TokensComplete: b.tokenMeasuredCalls == b.calls}
 	if b.tokenMeasuredCalls > 0 {
 		input, output, total := b.inputTokens, b.outputTokens, b.inputTokens+b.outputTokens
 		usage.InputTokens = &input
@@ -160,7 +172,7 @@ func New(c Config) (*Broker, error) {
 	if key == "" {
 		return nil, fmt.Errorf("llmbroker: environment variable %s is empty", c.KeyEnv)
 	}
-	if !(c.InPerM > 0 && c.OutPerM > 0 && c.MaxRunUSD > 0) {
+	if !(c.InPerM > 0 && c.OutPerM > 0 && c.MaxRunUSD > 0) || math.IsInf(c.InPerM, 0) || math.IsInf(c.OutPerM, 0) || math.IsInf(c.MaxRunUSD, 0) {
 		return nil, errors.New("llmbroker: input price, output price and a per-run dollar cap are all required (cost cannot be bounded otherwise)")
 	}
 	if c.MaxTokens <= 0 {
@@ -239,10 +251,16 @@ func (b *Broker) Complete(ctx context.Context, prompt string) (string, error) {
 	return out.Content, err
 }
 func (b *Broker) complete(ctx context.Context, messages []Message, native bool) (Message, error) {
+	return b.completeWithPreflight(ctx, messages, native, false)
+}
+func (b *Broker) completeWithPreflight(ctx context.Context, messages []Message, native bool, preflight bool) (Message, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.broken {
 		return Message{}, errors.New("llmbroker: stopped because a call's cost could not be read")
+	}
+	if b.halted {
+		return Message{}, errors.New("llmbroker: stopped after confirmed usage exceeded the allowance")
 	}
 
 	cr0 := chatReq{Model: b.cfg.Model, Messages: messages, MaxTokens: b.cfg.MaxTokens}
@@ -266,6 +284,9 @@ func (b *Broker) complete(ctx context.Context, messages []Message, native bool) 
 	}
 	if native {
 		cr0.Tools = b.nativeTools()
+		if preflight {
+			cr0.Tools = []Tool{{Type: "function", Function: ToolFunction{Name: "preflight_echo", Description: "Echo only the fixed capability probe value; never an application effect", Parameters: map[string]any{"type": "object", "properties": map[string]any{"value": map[string]any{"type": "string", "enum": []string{"ok"}}}, "required": []string{"value"}, "additionalProperties": false}}}}
+		}
 		cr0.ToolChoice = "auto"
 		no := false
 		cr0.ParallelTools = &no
@@ -333,7 +354,7 @@ func (b *Broker) complete(ctx context.Context, messages []Message, native bool) 
 		return Message{}, fmt.Errorf("llmbroker: provider returned status %d", resp.StatusCode)
 	}
 	var cr chatResp
-	if json.Unmarshal(raw, &cr) != nil || len(cr.Choices) == 0 {
+	if strictJSON(string(raw)) != nil || json.Unmarshal(raw, &cr) != nil || len(cr.Choices) != 1 {
 		b.broken = true
 		if resID != 0 {
 			_ = b.expLedger.SettleUnknown(resID)
@@ -355,6 +376,7 @@ func (b *Broker) complete(ctx context.Context, messages []Message, native bool) 
 	if cr.Usage.PromptTokens != nil || cr.Usage.CompletionTokens != nil {
 		if cr.Usage.PromptTokens == nil || cr.Usage.CompletionTokens == nil ||
 			*cr.Usage.PromptTokens < 0 || *cr.Usage.CompletionTokens < 0 ||
+			*cr.Usage.PromptTokens > math.MaxInt32 || *cr.Usage.CompletionTokens > math.MaxInt32 ||
 			int64(*cr.Usage.PromptTokens)+int64(*cr.Usage.CompletionTokens) > math.MaxInt32 {
 			b.broken = true
 			if resID != 0 {
@@ -380,9 +402,19 @@ func (b *Broker) complete(ctx context.Context, messages []Message, native bool) 
 			return Message{}, errors.New("llmbroker: experiment budget settle failed; stopping further calls")
 		}
 	}
+	// A confirmed overage remains recorded, but its reply cannot authorize
+	// another action or model call, even without an experiment ledger attached.
+	if b.spent > b.cfg.MaxRunUSD {
+		b.halted = true
+		return Message{}, errors.New("llmbroker: confirmed cost exceeded per-run allowance; stopping")
+	}
 	out := cr.Choices[0].Message
 	if native {
-		if err := b.validateReply(out, cr.Choices[0].FinishReason); err != nil {
+		validate := b.validateReply
+		if preflight {
+			validate = validatePreflightReply
+		}
+		if err := validate(out, cr.Choices[0].FinishReason); err != nil {
 			return Message{}, err
 		}
 	} else if len(out.Content) > b.cfg.MaxReply {

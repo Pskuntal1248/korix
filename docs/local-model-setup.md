@@ -13,3 +13,18 @@ Before paid testing: approve the model and allowance, verify the independent key
 OpenRouter reasoning controls: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
 
 The separately bounded operator-approved API path is described in [Flaskr model API gate](flaskr-real-model-api.md). Browser-selected models remain forbidden. Its real-Docker/paid execution is not yet validated.
+
+## Separate credential exposure from one-run spend
+
+The operator-owned model approval can explicitly set `max_key_remaining_usd`.
+It limits the provider key's observed remaining lifetime allowance, independently
+of `max_run_usd`. For example, an explicitly accepted credential exposure ceiling
+of0.50USD does not authorize spending0.50USD: a0.05USD run still retains0.05USD,
+its call/token caps, one-use claims and the shared persisted ledger. The field
+omitted or zero keeps the legacy default: remaining key allowance must not exceed
+the run budget. Unlimited, resettable, nonfinite or unknown keys still refuse.
+This field is not inferred from a complaint, a provider limit or an existing
+credential. Existing approval files are not automatically edited or renewed.
+An uncertain billing result still stops. No consumed run approval is restored.
+The bounded first-run approval remains capped at0.05USD; this is not a general
+production spending policy or a hard guarantee against a provider billing bug.

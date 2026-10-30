@@ -43,10 +43,11 @@ What Korix already has that matches, with the Korix difference:
    mandatory for an admitted incident, which SREGym leaves to each oracle.
 2. Independent named oracles. SREGym's per-problem oracle files with stable
    reason codes map to Korix's named independent checks with an explicit
-   expectedCheck binding and preserve checks. Gap worth a future change (NOT
-   built): check verdicts could carry stable machine-readable reason codes
-   like SREGym's {reason, failure_class}. No new framework; scenario.Check
-   already carries id/type.
+   expectedCheck binding and preserve checks. Korix check results already carry stable machine-readable reason codes;
+   the runner separately attributes infrastructure, application and agent
+   failures. A sustained infrastructure-unknown sample stops evaluation and
+   cannot be erased by later success. No new framework is needed;
+   scenario.Check already carries id/type.
 3. Workload. SREGym has generators/workload; Korix has scenario.Workload
    and internal/workload. Same idea, Korix stays HTTP-level against the
    admitted app.

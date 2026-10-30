@@ -624,3 +624,24 @@ func TestEvidenceFailureAfterAgentCannotPass(t *testing.T) {
 		t.Fatal("teardown omitted")
 	}
 }
+
+func TestTransientInfraAtSustainedGradeCannotRecoverIntoScoredPass(t *testing.T) {
+	f := newFake()
+	agentDone := false
+	gradeCalls := 0
+	f.execFn = func(context.Context, string) (int, string, error) {
+		if agentDone {
+			gradeCalls++
+			if gradeCalls == 2 {
+				return 0, "", errors.New("transient Docker transport lost")
+			}
+		}
+		return 0, "", nil
+	}
+	text := strings.Replace(yCmd, `{id: cmd, type: command, run: "true"}`, `{id: cmd, type: command, run: "true", sustain: 30ms}`, 1)
+	l, _ := led(t)
+	res, err := Run(context.Background(), scen(t, text), f, fnAgent(func(context.Context) error { f.healthy.Store(true); agentDone = true; return nil }), l)
+	if err == nil || res.Passed || res.Scored || res.Class != failure.Environment || res.Reason != "check_infrastructure_error" || gradeCalls != 2 || f.torndown.Load() != 1 {
+		t.Fatalf("infra evidence erased: %+v err%v calls%d", res, err, gradeCalls)
+	}
+}

@@ -14,17 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .channel import Channel
 
-def strict_json(raw):
-    def pairs(items):
-        result={}
-        for key,value in items:
-            if key in result:
-                raise ValueError('duplicate JSON field')
-            result[key]=value
-        return result
-    def invalid(value):
-        raise ValueError('nonfinite JSON number')
-    return json.loads(raw,object_pairs_hook=pairs,parse_constant=invalid)
+from .jsonwire import strict_json
 
 class BoundedHTTPServer(ThreadingHTTPServer):
     daemon_threads=True
@@ -86,7 +76,8 @@ class ChatBridge:
         if not stat.S_ISSOCK(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
             raise RuntimeError('private owned controller socket required')
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
-            connection.settimeout(30)
+            from .mini_profile import model_transport_seconds
+            connection.settimeout(model_transport_seconds(os.environ))
             connection.connect(self.socket_path)
             with connection.makefile('r',encoding='utf-8') as reader,connection.makefile('w',encoding='utf-8') as writer:
                 result=Channel(reader,writer).call('llm',{'messages':raw})

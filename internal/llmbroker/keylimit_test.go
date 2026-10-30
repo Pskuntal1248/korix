@@ -17,6 +17,8 @@ func TestKeyLimitReadOnlyFailClosed(t *testing.T) {
 	}{
 		{"bounded", `{"data":{"limit":0.05,"limit_remaining":0.05,"limit_reset":null,"label":"must-not-return"}}`, 200, true},
 		{"partly-used", `{"data":{"limit":0.05,"limit_remaining":0.01,"limit_reset":null}}`, 200, true},
+		{"case-alias", `{"data":{"Limit":5,"limit":0.05,"limit_remaining":0.05,"limit_reset":null}}`, 200, false},
+		{"deep", `{"data":{"limit":0.05,"limit_remaining":0.05,"limit_reset":null},"extra":` + strings.Repeat("[", 34) + "0" + strings.Repeat("]", 34) + `}`, 200, false},
 		{"duplicate", `{"data":{"limit":5,"limit":0.05,"limit_remaining":0.05,"limit_reset":null}}`, 200, false},
 		{"trailing", `{"data":{"limit":0.05,"limit_remaining":0.05,"limit_reset":null}} {}`, 200, false},
 		{"unlimited", `{"data":{"limit":null,"limit_remaining":null,"limit_reset":null}}`, 200, false},
@@ -47,5 +49,27 @@ func TestKeyLimitReadOnlyFailClosed(t *testing.T) {
 				t.Fatal("private response leaked")
 			}
 		})
+	}
+}
+
+func TestSeparateKeyExposurePolicyDoesNotRaiseRunBudget(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":{"limit":0.50,"limit_remaining":0.50,"limit_reset":null}}`)
+	}))
+	defer server.Close()
+	if verifyKeyLimit(context.Background(), "synthetic", .05, server.Client(), server.URL) == nil {
+		t.Fatal("legacy guard silently raised")
+	}
+	if err := verifyKeyLimit(context.Background(), "synthetic", .50, server.Client(), server.URL); err != nil {
+		t.Fatal(err)
+	}
+	policy := KeyLimitPolicy{MaxRunUSD: .05, MaxKeyRemainingUSD: .50}
+	if policy.MaxRunUSD != .05 {
+		t.Fatal("key exposure became spending approval")
+	}
+	for _, ceiling := range []float64{-.1, .01} {
+		if _, err := PrepareOpenRouterKeyWithPolicy(context.Background(), "", "NEVER_CONFIGURED_TEST_KEY", KeyLimitPolicy{MaxRunUSD: .05, MaxKeyRemainingUSD: ceiling}); err == nil {
+			t.Fatal("invalid exposure policy accepted")
+		}
 	}
 }

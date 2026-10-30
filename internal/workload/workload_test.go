@@ -48,3 +48,23 @@ func TestInfrastructureNotAppFailure(t *testing.T) {
 		t.Fatal("infra accepted")
 	}
 }
+
+func TestInvalidSelectionNeverReturnsAnEmptyPassingWorkload(t *testing.T) {
+	for _, kind := range []string{"missing", "duplicate-selector", "non-http", "duplicate-check"} {
+		s := testInput()
+		switch kind {
+		case "missing":
+			s.Workload.Checks = []string{"missing"}
+		case "duplicate-selector":
+			s.Workload.Checks = []string{"x", "x"}
+		case "non-http":
+			s.Checks[0].Type = scenario.CheckCommand
+		case "duplicate-check":
+			s.Checks = append(s.Checks, s.Checks[0])
+		}
+		calls := 0
+		if r, e := Measure(context.Background(), s, func() *checks.Env { calls++; return nil }); e == nil || calls != 0 || r.Samples != 0 {
+			t.Fatalf("invalid %s admitted: %+v %v calls%d", kind, r, e, calls)
+		}
+	}
+}

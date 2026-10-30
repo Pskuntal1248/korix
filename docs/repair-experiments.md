@@ -25,7 +25,13 @@ The explicit experiment flags now admit one narrow subset locally:
 app image or explicit app build, a command agent built once from at most 256 nonsymlink input files,
 independent HTTP checks, and the basic `get_env`, `set_env`, `restart_app`,
 `http_get`, `llm`, `submit` tools. Graphs, mounts, writable paths,
-source/data/config adapters and workloads are refused. Optional single-app
+source/data/config adapters and stateful workloads are refused. Explicit bounded
+read-only single-app HTTP baseline/repair sampling, including optional
+during-repair observations, is admitted with fresh per-attempt counters and
+durable sinks. It introduces no reset state; the complete workload declaration
+is bound into the same immutable scenario digest. Expected fault-time failures
+are observations, not failed grades; missing infrastructure/evidence stops
+unscored. Optional single-app
 exact authored-label diagnosis is supported with component `app`; this is
 not semantic diagnosis judging. This does not
 reduce the planned broader scope.
@@ -356,3 +362,34 @@ check recovers but a private unrelated preservation check fails, therefore the
 attempt fails. Fresh second repair preserves both and passes. The preservation
 path/name never enters model input; inspection records only its score/counts.
 This is an authored Docker-double example, not arbitrary data-preservation proof.
+
+Sustained independent checks stop immediately on an infrastructure-unknown
+observation. A later healthy sample cannot erase a lost Docker state or exec
+transport observation and turn the attempt into a scored pass. The runner
+retains `check_infrastructure_error`, excludes the attempt and still tears down.
+Known application failures can still restart the declared sustain window;
+this change does not classify ordinary application flaps as infrastructure.
+
+Single-app `set_env` requires exactly an environment key and an explicitly
+present value, including an intentionally empty value. Keys use the same
+bounded identifier syntax as scoped service writes; values are at most4096
+bytes. Missing values, extra selectors and oversized values refuse before
+mutation. This closes a schema mismatch between native/MCP clients and the
+controller rather than relying on a client's argument validation.
+
+
+### Receipt and routing integrity
+
+Provider receipts with duplicate JSON fields, multiple choices or overflowing
+usage counters stop before a reply can become an action. Unknown billing closes
+the shared allowance. Confirmed standalone per-run cost overage is retained as
+known evidence but stops further model calls and withholds its action reply.
+Prices and caps must be finite. HTTP and pipe tool frames reject duplicate
+selectors, null argument values, trailing objects and unknown fields before
+effects; malformed authenticated HTTP requests consume the call allowance too.
+
+Read-only finite workload joins are covered by the actual pinned Stratus graph
+and native reference process tests, each with failed-first/repaired-second
+independent grading. Docker and provider behavior remain local substitutes.
+This is not general workload generation, a Prometheus/Jaeger pipeline, stateful
+reset support or live Docker/model acceptance.

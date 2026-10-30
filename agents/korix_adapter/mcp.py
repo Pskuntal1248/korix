@@ -9,6 +9,7 @@ authoritative even if the client bypasses tools/list.
 import json
 import math
 from .channel import MAX_LINE
+from .jsonwire import strict_json
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 
@@ -96,8 +97,8 @@ class MCPServer:
             if len(raw.encode()) > MAX_LINE or not raw.endswith("\n"):
                 raise ValueError("MCP request too large or incomplete")
             try:
-                request = json.loads(raw)
-            except ValueError:
+                request = strict_json(raw)
+            except (ValueError, RecursionError):
                 response = self.error(None, -32700, "Parse error")
             else:
                 response = self.handle(request)

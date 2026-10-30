@@ -1,7 +1,7 @@
 """Explicit Stratus base-graph controls, not full driver/retry parity."""
 import math
 
-def controls(environment,configured_steps=20,configured_seconds=290):
+def controls(environment,configured_steps=20,configured_seconds=1800):
  if type(configured_steps) is not int or not 1<=configured_steps<=64 or type(configured_seconds) is not int or not 1<=configured_seconds<=1800:raise ValueError('bounded explicit graph configuration required')
  profile=environment.get('KORIX_PRODUCT_PROFILE','')
  if not profile:return {'steps':configured_steps,'seconds':configured_seconds,'profile':'legacy-basegraph'}

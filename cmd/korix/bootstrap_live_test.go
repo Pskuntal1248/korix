@@ -5,13 +5,11 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"go.yaml.in/yaml/v3"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // Real Docker + the production assess -> bootstrap path against the bundled
@@ -26,6 +24,10 @@ func TestLiveBootstrapBaselineCLI(t *testing.T) {
 		t.Fatalf("Docker daemon required: %v %s", err, out)
 	}
 
+	capacityFlags, err := liveBootstrapCapacityOptions(os.Getenv)
+	if err != nil {
+		t.Fatalf("live bootstrap not authorized/prepared: %v; no capacity helper or baseline executed", err)
+	}
 	// The reviewed Flaskr experiment profile (the same one the paid gate uses)
 	// declares the writable /tmp the app needs under the read-only root; the
 	// bare assess proposal does not, and Flaskr then fails at startup with
@@ -43,40 +45,19 @@ func TestLiveBootstrapBaselineCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// On Docker Desktop the VM disk and memory pressure cannot be observed, so
-	// production bootstrap refuses to claim host fit unless the operator supplies
-	// fresh disk evidence and declares the experiment exclusive (see
-	// TestBootstrapRealAdmissionRefusesDesktopUnknownsBeforeBackend). Follow that
-	// same route: one real, bounded, no-pull read-only probe through the
-	// production capacity-probe command. It needs an image that is ALREADY local;
-	// busybox:1.36 is the base of the docker-smoke fixture the earlier live tests
-	// build, so it is present after them.
-	const probeImage = "busybox:1.36"
-	idOut, err := exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", probeImage).Output()
-	imageID := strings.TrimSpace(string(idOut))
-	if err != nil || !strings.HasPrefix(imageID, "sha256:") {
-		t.Fatalf("local %s required for the no-pull disk probe (run the dockerbackend live tests first, or pull it); test not verified", probeImage)
-	}
-	root := t.TempDir()
-	evidence := filepath.Join(root, "disk-observation.json")
-	var po, pe strings.Builder
-	if rc := capacityProbeCmd([]string{"--confirm-readonly-helper", "--local-image-id", imageID, "--out", evidence}, &po, &pe); rc != 0 {
-		t.Fatalf("disk probe failed: %d %s", rc, pe.String())
-	}
-	out := filepath.Join(root, "result")
-	rc, rep := bootstrapOut(t, []string{
+	out := t.TempDir()
+	flags := []string{
 		"--project", project,
 		"--experiment-profile", profilePath,
 		"--confirmed-profile-digest", profileDigest,
 		"--envelope-memory-mib", "1024",
 		"--envelope-disk-mib", "2048",
-		"--capacity-evidence", evidence,
-		"--exclusive-experiment",
-		"--accept-build-resource-limits",
 		"--out", out,
-	})
+	}
+	flags = append(flags, capacityFlags...)
+	rc, rep := bootstrapOut(t, flags)
 	if rc != 0 {
-		t.Fatalf("live baseline must pass with a healthy Flaskr, got %d (refused=%v); result evidence: %s", rc, rep["refused"], out)
+		t.Fatalf("live baseline must pass with a healthy Flaskr, got %d (%v)", rc, rep["refused"])
 	}
 	traffic, ok := rep["baseline_traffic"].(map[string]any)
 	if !ok || traffic["verified"] != true || traffic["samples"].(float64) < 2 {

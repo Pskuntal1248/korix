@@ -46,3 +46,25 @@ Development tests use actual local HTTP servers but fake application backends.
 No new real Docker evidence follows from those tests, and no external model is
 called. The previously verified Docker native incident gate does not enable this
 optional workload, so it must not be cited as workload runtime proof.
+
+A during-repair observation or durable-sink failure now cancels the active
+run context immediately, stopping in-flight agent/model work before further
+repair effects. Expected application failures do not trigger that stop. The
+final result retains `during_workload_unverifiable`, stays unscored and still
+runs bounded teardown. Owner cancellation remains a separate reason.
+
+The finite disposable-app experiment accepts explicit read-only single-app
+HTTP workloads. Every retry starts fresh counters and sinks with the same
+scenario-bound declaration. This does not admit data-writing workloads or
+stateful reset. Actual pinned Stratus and native reference process joins are
+local evidence with Docker/provider substitutes, not live runtime proof.
+
+Recorded experiment inspection exposes baseline, repair and during-repair
+workload counts without paths, check IDs, response details or sample timestamps.
+It verifies row sequences and count totals before displaying them. A workload
+`passed` value describes the recorded samples only, including a partial or empty
+measurement after infrastructure failure. It does not override the experiment's
+`passed`, `scored` or failure reason. During-repair `verified` indicates whether
+its observation/evidence loop completed without an unknown observation, not
+whether every application request succeeded. There is no claim of continuous
+availability between samples.

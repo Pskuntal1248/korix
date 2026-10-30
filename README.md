@@ -89,3 +89,20 @@ blocked pending the whole-comparison approval contract. Declaration equality
 is not pinned source/image/data reproducibility. See [comparison docs](docs/comparison.md).
 
 PostgreSQL: [bounded graph adapter and evidence limits](docs/postgres-compatibility.md).
+
+## Combined native-client continuation
+
+Start with `docs/native-clients-operator-test.md` and
+`docs/stratus-source-map.md`. Stratus is the default offline native package
+selector; official Claude Code is explicit. This is the source-led Docker
+adaptation, not Kubernetes or unrestricted shell support. No financial allowance
+is implicit. Native real-provider and user-host Docker acceptance remain to be
+run by the operator; local validation used scripted providers and an isolated
+actual Claude executable. Do not reuse old paid-run scripts as authorization.
+
+For an existing checkout use `python3 handoff/apply.py --repo /your/korix` to
+preview the preserving update. Add `--apply` only after reviewing. Any local edit
+to a changed path stops before writes, preserving your work; unrelated files are
+not touched. A clean full tree is also included. The earlier delivered Drive
+archive is unchanged. No vendor Claude binary, provider key or generated paid
+grant is included.

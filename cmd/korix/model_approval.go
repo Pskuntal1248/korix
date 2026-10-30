@@ -12,7 +12,9 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/Pskuntal1248/korix/internal/experiment"
 	"github.com/Pskuntal1248/korix/internal/onboarding"
+	"github.com/Pskuntal1248/korix/internal/runpolicy"
 	"github.com/Pskuntal1248/korix/internal/scenario"
 	"go.yaml.in/yaml/v3"
 )
@@ -22,6 +24,18 @@ import (
 // browser profile. The fixed key file is read only by an authorized execution.
 // This slice deliberately does not enable general API caller-selected models.
 type modelApproval struct {
+	NativeMessages *scenario.NativeMessages `json:"native_messages,omitempty"`
+	NativeEnvelope string                   `json:"native_envelope,omitempty"`
+	// Only explicit operator-run changes product bounds. Empty scope remains the
+	// existing developer first-run contract, never an implicit new allowance.
+	Scope                string `json:"scope,omitempty"`
+	Owner                string `json:"owner,omitempty"`
+	ModelContextTokens   int    `json:"model_context_tokens,omitempty"`
+	ModelMaxOutputTokens int    `json:"model_max_output_tokens,omitempty"`
+	MaxSteps             int    `json:"max_steps,omitempty"`
+	MaxSeconds           int    `json:"max_seconds,omitempty"`
+	ProductProfile       string `json:"product_profile,omitempty"`
+
 	ID             string  `json:"id"`
 	ProjectID      string  `json:"project_id"`
 	ProfileSHA256  string  `json:"profile_sha256"`
@@ -35,6 +49,8 @@ type modelApproval struct {
 	InPricePerM    float64 `json:"input_usd_per_million"`
 	OutPricePerM   float64 `json:"output_usd_per_million"`
 	MaxRunUSD      float64 `json:"max_run_usd"`
+	// Operator-approved credential exposure only, never a larger run allowance.
+	MaxKeyRemainingUSD float64 `json:"max_key_remaining_usd,omitempty"`
 }
 
 var approvalID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -57,6 +73,25 @@ func (a modelApproval) validate(now time.Time) error {
 	if !approvalID.MatchString(a.ID) || !approvalID.MatchString(a.ProjectID) || !snapshotDigest(a.ProfileSHA256) || e != nil || !expiry.After(now) || expiry.After(now.Add(24*time.Hour)) {
 		return errors.New("invalid or expired model approval identity")
 	}
+	operatorRun := a.Scope == string(runpolicy.OperatorRun)
+	if a.Scope != "" && a.Scope != string(runpolicy.DeveloperTest) && !operatorRun {
+		return errors.New("explicit known model approval scope required")
+	}
+	if operatorRun {
+		if e := (runpolicy.Policy{Scope: runpolicy.OperatorRun, Identity: a.ID, Owner: a.Owner, Allowance: experiment.Budget{MaxUSD: a.MaxRunUSD, MaxCalls: a.MaxCalls, MaxTokens: a.MaxTotalTokens, MaxSteps: a.MaxSteps, MaxSeconds: a.MaxSeconds}, ModelContextTokens: a.ModelContextTokens, ModelMaxOutputTokens: a.ModelMaxOutputTokens, ReplyTokens: a.MaxTokens}).Validate(); e != nil {
+			return e
+		}
+		if a.MaxKeyRemainingUSD != 0 && (!finitePositive(a.MaxKeyRemainingUSD) || a.MaxKeyRemainingUSD < a.MaxRunUSD) {
+			return errors.New("explicit finite credential exposure must cover operator run")
+		}
+		if a.MaxTotalTokens > 10000000 || a.MaxSeconds > 1800 || !filepath.IsAbs(a.EnvFile) || !approvalModelID.MatchString(a.Model) || !approvalModelID.MatchString(a.Provider) || !finitePositive(a.InPricePerM) || !finitePositive(a.OutPricePerM) {
+			return errors.New("fixed operator model/route/prices and private key path required")
+		}
+		return nil
+	}
+	if a.MaxKeyRemainingUSD != 0 && (!finitePositive(a.MaxKeyRemainingUSD) || a.MaxKeyRemainingUSD < a.MaxRunUSD || a.MaxKeyRemainingUSD > 5) {
+		return errors.New("explicit credential exposure ceiling must cover run and be no greater than5USD")
+	}
 	if a.MaxTotalTokens < 0 || a.MaxTotalTokens > 10000000 {
 		return errors.New("invalid aggregate input+output token allowance")
 	}
@@ -70,6 +105,9 @@ func (a modelApproval) match(project string, p onboarding.Profile, now time.Time
 		return e
 	}
 	digest, e := modelProfileSHA(p)
+	if a.Scope == string(runpolicy.OperatorRun) && (a.Owner != project || p.Agent == nil || p.Agent.MaxSteps != a.MaxSteps || int(p.Limits.Agent.Duration/time.Second) != a.MaxSeconds) {
+		return errors.New("operator owner or exact step/deadline policy does not match project/profile")
+	}
 	if e != nil || a.ProjectID != project || digest != a.ProfileSHA256 {
 		return errors.New("model approval does not match project/profile")
 	}
@@ -79,7 +117,7 @@ func (a modelApproval) apply(p *onboarding.Profile) {
 	agent := *p.Agent
 	p.Agent = &agent
 	p.Agent.Tools = append(append([]string(nil), p.Agent.Tools...), "llm")
-	p.Agent.LLM = &scenario.AgentLLM{Endpoint: "https://openrouter.ai/api/v1/chat/completions", Model: a.Model, Provider: a.Provider, KeyEnv: "OPENROUTER_API_KEY", MaxCalls: a.MaxCalls, MaxTokens: a.MaxTokens, MaxTotalTokens: a.MaxTotalTokens, InPricePerM: a.InPricePerM, OutPricePerM: a.OutPricePerM, MaxCostUSD: a.MaxRunUSD}
+	p.Agent.LLM = &scenario.AgentLLM{NativeMessages: a.NativeMessages, NativeEnvelope: a.NativeEnvelope, RunScope: a.Scope, ModelContextTokens: a.ModelContextTokens, ModelMaxOutputTokens: a.ModelMaxOutputTokens, ProductProfile: a.ProductProfile, Endpoint: "https://openrouter.ai/api/v1/chat/completions", Model: a.Model, Provider: a.Provider, KeyEnv: "OPENROUTER_API_KEY", MaxCalls: a.MaxCalls, MaxTokens: a.MaxTokens, MaxTotalTokens: a.MaxTotalTokens, InPricePerM: a.InPricePerM, OutPricePerM: a.OutPricePerM, MaxCostUSD: a.MaxRunUSD}
 }
 
 // claimModelAttempt consumes before any inference or engine effects. A failed,

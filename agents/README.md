@@ -701,3 +701,176 @@ been tested locally. Docker builds/provider inference are for separate runtime
 acceptance. Codex installs only the main binary, not voice/code-mode helpers.
 Both use explicit controller-generation bounds, not native sampling parity.
 See `docs/sregym-client-adaptation.md` for the exact per-family proof boundary.
+
+### Optional Stratus weak status preflight
+
+The exact-source graph and offline graph packager now accept explicit
+`--status-preflight`. This requires scoped `app_status` in the fixed catalog and
+copies/verifies the pinned `OracleResult` source in packaged contexts. Missing,
+refused or malformed observation stops before inference. Known unhealthy status
+is expected in injected incidents and does not reject startup. This is a weak
+Docker running/status observation only, not workload success, hidden grading,
+full Stratus preflight, rollback or mitigation retry parity. The existing graph
+still consumes the same controller allowance and uses independent submission.
+The finite public-CLI logs case exercises this option with the actual pinned
+graph and copied package; image execution remains separately unverified.
+
+The Stratus graph now honors explicit controller `KORIX_NATIVE_ENVELOPE=full-client`
+with64KiB initial content and128KiB serialized history, matching the controller's
+opt-in byte envelope. Legacy16KiB/32KiB defaults remain. Complete messages/pairs
+are retained or the request stops; no truncation, summarization or hidden calls.
+Model context affordability, exact serialized provider request bounds and shared
+allowance checks remain controller-owned and are not raised by this setting.
+
+### Explicit pinned Stratus diagnosis-to-repair stages
+
+The graph and packager accept `--staged`, requiring both scoped submissions.
+Diagnosis uses a read-only allowlist plus `submit_diagnosis`; a model-requested
+mutation is refused before dispatch. After controller acceptance, a fresh repair
+graph receives the full original task and labelled authored diagnosis/receipt,
+not hidden correctness. Both stages use the same channel and aggregate allowance.
+Step exhaustion/refusal stops; no forced submit or automatic rollback is added.
+The public-CLI diagnosis case exercises staged copied modules, failed-first and
+repaired-second attempts, and shared accounting. This remains a scoped two-stage
+port, not the complete upstream Stratus driver/retry/rollback/telemetry system.
+
+### Numeric weak oracle companion and local CLI product controls
+
+`stratus_oracle_mcp` exposes fixed no-argument `weak_status`/`weak_metrics` only.
+Operator-fixed ceilings cover CPU percentage, memory bytes and process/thread
+counts. Missing/malformed evidence is unknown, never zero/success. Optional
+`companion_config --kind stratus-oracle --thresholds /fixed/ceilings.json` prepares
+private stdio config; no process is launched. This is Docker numeric status, not
+Prometheus/Jaeger, workload grading or rollback permission. A process/shared-step
+fixture proves both weak observations can pass while independent business repair
+fails; fresh retry remains independently graded.
+
+Explicit `sregym-codex`, `sregym-copilot`, `sregym-geminicli`, `sregym-opencode`
+profiles now map the controller's positive deadline up to1800s into both packaged
+supervisor and CLI timeouts, requiring explicit steps/calls/reply/aggregate tokens.
+Legacy300/290s remains. The controller's reply cap is passed exactly; these
+profiles do not raise the default8192 reply ceiling or grant money, account
+access, native sampling parity or hidden helper calls. All retries still use
+the same approved aggregate allowance. Other unmapped families remain refused.
+
+### Scoped visible-environment rollback companion
+
+`rollback_mcp` journals up to20 accepted single-app `set_env` changes only after
+exact readback of existing controller-visible non-secret values. Explicit LIFO
+rollback first checks current value has not drifted, restores only that recorded
+value, then verifies readback. Drift, refusal or unknown effect stops the journal
+without automatic retry. History omits keys/values. `companion_config --kind
+rollback` prepares private fixed stdio config, no process effects. Container
+recreation can discard ephemeral files, as existing tool policy warns. This is
+not source/data/network/image rollback or full Stratus rollback parity. Shared
+step-budget process fixture confirms rollback can restore the incident state
+without claiming repair, then a fresh attempt is independently graded.
+
+`companion_package --source /reviewed/SREGym --destination /new/stack` packages
+all four scoped companion endpoints atomically with exact pinned Jev/OracleResult
+sources and MIT notice, module hashes and no vendor/model/Docker effects. It is
+an offline input to a separately approved launcher, not evidence that a vendor
+accepts those endpoints. Stratus graph results now include bounded value-free
+local controller action durations/statuses; no arguments, outputs, task, keys or
+private correctness is included. This is local action telemetry, not distributed
+tracing, native upstream telemetry or bill reconciliation.
+
+`companion_router` prepares one MCP endpoint combining fixed native tools with
+explicitly selected namespaced Radar/oracle/journal and Jev endpoints. All use
+one controller channel, and any refused/unconfirmed operation stops the combined
+endpoint rather than falling back through another route. Its scripted process
+fixture runs over the shared budget and independent retry grader. This provides
+scoped endpoint wiring, not vendor model-schema/launcher compatibility: a vendor
+bridge must separately review/accept the combined fixed schemas before use.
+
+### Explicit scoped Stratus mode1 workflow
+
+`python3 -m korix_adapter.stratus_package ... --workflow --thresholds
+'{"cpu_percent":100}' --sustained-seconds 2` prepares an offline context with
+fixed operator thresholds, exact pinned graph and weak-oracle source. Thresholds
+are configuration, not hidden incident data or permission to run. The catalog
+must include app_status, submit_diagnosis and submit, plus app_metrics for numeric
+checks. This path takes known status/numeric preflight observations, runs a fresh
+read-only diagnosis graph then a fresh repair graph, and takes bounded weak
+postflight observations before forwarding terminal submit. It does not send tools
+after submit closes the channel. Known injected-unhealthy preflight is expected;
+unknown preflight stops before inference. Postflight never decides repair success.
+
+All observations and model/tool calls share the original controller allowance.
+No extra retry, reset, rollback, grading access or provider helper is enabled.
+The result carries only weak verdicts, stage summaries and bounded value-free
+local action timing. The controller still independently grades the app. Failure
+or unknown is not silently converted to success. This is a scoped workflow port,
+not upstream full-driver compatibility or distributed telemetry. An actual pinned
+graph/copied-package/public-CLI fixture passes with failed-then-repaired fresh
+attempts under a shared budget, fake Docker and scripted provider. Real Docker,
+autonomous models, all client families and full SREGym parity remain unverified.
+
+The scoped workflow also accepts one operator-fixed `--service` for a declared
+application graph. It requires `service_status` and optional `service_metrics`,
+never falls back to the primary app, and passes the same fixed service on every
+observation. The gateway independently enforces allowedServices. This is not
+service discovery or a model-selected scope. Invalid selectors or incomplete
+catalogs fail before any observation or inference.
+
+`TestLiveStratusFiniteExperimentCLI` is a separate opt-in real-Docker fixture:
+`KORIX_RUN_LIVE_STRATUS=1`, exact `KORIX_STRATUS_SOURCE`, and offline
+`KORIX_STRATUS_WHEELS` are required. It builds the workflow package, runs actual
+pinned graph code with a local scripted provider, independently fails the first
+unrepaired attempt and passes a fresh repaired attempt. It compiles here but
+has not been executed on Docker. No real-model quality, paid billing or full
+Stratus driver acceptance follows from its existence.
+
+Jev's scoped evaluator and the combined companion endpoint can also be fixed to
+one declared graph service with `--service`. The same fixed scope is used by
+Jev status snapshots, Radar-style observations and numeric weak checks. No
+primary-app fallback occurs. The environment rollback journal is still
+single-app only; combining graph scope with that journal is refused rather
+than silently rolling back the wrong service.
+
+Unknown companion transport or malformed model receipts latch STOP, including
+unexpected Python transport exceptions after a possible mutation. A later call
+cannot retry through a second companion path. Accepted final submission closes
+the combined endpoint and Jev controller, even for local-only history calls.
+An unchanged environment value is a read-only no-op and creates no rollback
+entry. None of these local safety contracts proves live Docker acceptance or
+general rollback of files, data, topology or external effects.
+
+The workflow's optional `--http-contract /fixed/http-contract.json` adds a
+functional weak GET observation before inference and before final submit. The
+operator supplies an explicitly public path, status, and optional body substring;
+these are not copied from hidden checks. Both observations use the same scoped
+controller allowance, with an optional fixed service for a graph. Truncated,
+malformed, refused or unknown observations stop further sampling. Known HTTP
+failure after injection is expected and does not prevent diagnosis/repair.
+
+Offline preparation accepts `--http-contract '{"path":"/ready","status":200}'`
+and copies that fixed contract into the immutable context. It never infers an
+endpoint, service or expected body. The same actual packaged Stratus CLI
+failed-first/repaired-second diagnosis test now includes this functional HTTP
+observation around both stages. This remains one scoped GET observation, not a
+load generator, Prometheus/Jaeger history, upstream workload oracle or hidden
+repair verdict. No model retry or automatic rollback follows from weak failure.
+
+The weak-oracle MCP companion and combined companion router expose the same
+fixed HTTP observation as `weak_http` / `oracle_weak_http` only when the
+operator supplies a fixed contract file. Calls accept no path/status/service
+arguments. The actual Python MCP process, Go gateway, shared budget and runner
+fixture confirms that running-state and numeric weak checks can pass while
+HTTP fails, then observes the explicit second-attempt repair. Final independent
+grading remains separate. Direct status and numeric oracle instances also
+latch unknown evidence rather than allowing an accidental second sample to
+erase it.
+
+Unknown postflight evidence stops the staged workflow before final submission;
+known unhealthy evidence may still be submitted for independent grading. The
+combined router shares one STOP boundary across native calls and companions:
+an unknown weak observation or companion-issued terminal submission cannot be
+bypassed through another tool route, including local history/topology calls.
+
+The shared Python controller channel now closes after a refused receipt,
+unconfirmed transport exception or accepted terminal `submit`. It returns the
+first refusal/submit receipt to its caller but dispatches no later action on
+that channel. `submit_diagnosis` is nonterminal and leaves the repair stage
+open. Value-free action telemetry observes the same terminal boundary; accepted
+submission still requests independent grading, never implies repair success.

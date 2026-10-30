@@ -91,3 +91,34 @@ func TestSpanningEvidenceFailurePreventsInjectionAndAgent(t *testing.T) {
 		t.Fatal(res, e, called)
 	}
 }
+
+func TestSpanningEvidenceBecomesUnknownDuringAgentStopsBeforeMoreRepair(t *testing.T) {
+	f := newFake()
+	s := scen(t, y)
+	s.Limits.Agent = scenario.Duration{Duration: 5 * time.Second}
+	s.Limits.Grade = scenario.Duration{Duration: 5 * time.Second}
+	s.Workload = &scenario.Workload{DuringRepair: true, MaxDuringSamples: 5, Samples: 2, Interval: scenario.Duration{Duration: time.Second}, Checks: []string{s.Checks[0].ID}}
+	l, _ := led(t)
+	l.Observe(func(r ledger.Record) error {
+		if r.Event == "sample" && r.Sample == 2 {
+			return errors.New("observation sink disappeared")
+		}
+		return nil
+	})
+	stopped := false
+	effect := false
+	res, e := Run(context.Background(), s, f, fnAgent(func(c context.Context) error {
+		select {
+		case <-c.Done():
+			stopped = true
+			return c.Err()
+		case <-time.After(3 * time.Second):
+			effect = true
+			f.healthy.Store(true)
+			return nil
+		}
+	}), l)
+	if e == nil || !stopped || effect || res.Scored || res.Passed || res.Reason != "during_workload_unverifiable" || f.torndown.Load() != 1 {
+		t.Fatal(res, e, stopped, effect)
+	}
+}

@@ -39,7 +39,7 @@ func TestStatelessCLIActualPackagedNativeControls(t *testing.T) {
 	}
 }
 func TestStatelessCLIActualPackagedNativeReference(t *testing.T) {
-	for _, v := range []string{"native-broker", "native-broker-diagnosis", "native-broker-logs", "native-broker-crash", "native-broker-unknown", "native-broker-stability", "native-broker-preserve"} {
+	for _, v := range []string{"native-broker", "native-broker-diagnosis", "native-broker-logs", "native-broker-crash", "native-broker-unknown", "native-broker-stability", "native-broker-preserve", "native-broker-workload"} {
 		t.Run(v, func(t *testing.T) { statelessCLICase(t, v) })
 	}
 }
@@ -53,7 +53,7 @@ func TestStatelessCLIActualStratusGraph(t *testing.T) {
 	if os.Getenv("KORIX_STRATUS_PYTHON") == "" || os.Getenv("KORIX_STRATUS_SOURCE") == "" {
 		t.Skip("optional exact graph source/dependency environment required")
 	}
-	for _, v := range []string{"stratus-broker", "stratus-broker-diagnosis", "stratus-broker-logs", "stratus-broker-crash", "stratus-broker-unknown", "stratus-broker-stability", "stratus-broker-preserve"} {
+	for _, v := range []string{"stratus-broker", "stratus-broker-diagnosis", "stratus-broker-logs", "stratus-broker-crash", "stratus-broker-unknown", "stratus-broker-stability", "stratus-broker-preserve", "stratus-broker-workload", "stratus-broker-validate", "stratus-broker-driver"} {
 		t.Run(v, func(t *testing.T) { statelessCLICase(t, v) })
 	}
 }
@@ -87,7 +87,7 @@ func TestStatelessCLIActualMiniSREScopedLoop(t *testing.T) {
 	if os.Getenv("KORIX_MINI_SRE_SOURCE") == "" {
 		t.Skip("optional exact reviewed upstream mini_sre source required")
 	}
-	for _, variant := range []string{"mini-sre-broker", "mini-sre-broker-diagnosis", "mini-sre-broker-logs", "mini-sre-broker-crash"} {
+	for _, variant := range []string{"mini-sre-broker", "mini-sre-broker-diagnosis", "mini-sre-broker-logs", "mini-sre-broker-crash", "mini-sre-broker-unknown", "mini-sre-broker-stability", "mini-sre-broker-preserve", "mini-sre-broker-workload", "mini-sre-broker-observe"} {
 		t.Run(variant, func(t *testing.T) { statelessCLICase(t, variant) })
 	}
 }
@@ -193,13 +193,27 @@ func statelessCLICase(t *testing.T, variant string) {
 		yml = strings.Replace(yml, "  visibleEnv: [APP_MODE]", "  visibleEnv: [APP_MODE]\n  llm: {endpoint: 'https://placeholder.invalid', model: fake, keyEnv: KORIX_TEST_FAKE_KEY, maxTokens: 1024, maxCalls: 3, inPricePerM: 1, outPricePerM: 1, maxCostUSD: 0.05}", 1)
 		yml = strings.Replace(yml, "agent: 5s", "agent: 15s", 1)
 	}
-	if geminiBridge {
+	if geminiBridge || variant == "stratus-broker-driver" {
 		yml = strings.Replace(yml, "llm: {endpoint:", "llm: {nativeEnvelope: full-client, endpoint:", 1)
 	}
 	if variant == "opencode-broker-diagnosis" || variant == "mini-sre-broker-diagnosis" || (variant == "native-broker-diagnosis" || variant == "stratus-broker-diagnosis") {
 		yml = strings.Replace(yml, "tools: [get_env, set_env, llm, submit]", "tools: [get_env, set_env, llm, submit_diagnosis, submit]", 1)
 		yml = strings.Replace(yml, "  runtime: command", "  phases: {diagnosis: {maxCalls: 4, maxLLMCalls: 2, timeout: 10s}, repair: {maxCalls: 6, maxLLMCalls: 3, timeout: 10s}}\n  runtime: command", 1)
 		yml += "\ndiagnosis: {component: app, cause: private-authored-cause}\n"
+	}
+	if variant == "stratus-broker-diagnosis" {
+		yml = strings.Replace(yml, "tools: [get_env, set_env, llm, submit_diagnosis, submit]", "tools: [get_env, set_env, app_status, app_metrics, http_get, llm, submit_diagnosis, submit]", 1)
+		yml = strings.Replace(yml, "diagnosis: {maxCalls: 4", "diagnosis: {maxCalls: 7", 1)
+		yml = strings.Replace(yml, "repair: {maxCalls: 6", "repair: {maxCalls: 11", 1)
+	}
+	if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+		yml = strings.Replace(yml, "tools: [get_env, set_env, llm, submit]", "tools: [get_env, set_env, app_status, http_get, llm, submit_diagnosis, submit]", 1)
+		yml = strings.Replace(yml, "maxCalls: 3", "maxCalls: 7", 1)
+		yml = strings.Replace(yml, "  runtime: command", "  phases: {diagnosis: {maxCalls: 10, maxLLMCalls: 1, timeout: 10s}, repair: {maxCalls: 60, maxLLMCalls: 6, timeout: 10s}}\n  runtime: command", 1)
+		yml += "\ndiagnosis: {component: app, cause: private-authored-cause}\n"
+	}
+	if variant == "mini-sre-broker-observe" {
+		yml = strings.Replace(yml, "tools: [get_env, set_env, llm, submit]", "tools: [get_env, set_env, app_status, http_get, llm, submit]", 1)
 	}
 	if strings.HasPrefix(variant, "app-build") || variant == "incident-app-build" {
 		os.MkdirAll(filepath.Join(project, "app"), 0700)
@@ -219,10 +233,15 @@ func statelessCLICase(t *testing.T, variant string) {
 		yml = strings.Replace(yml, "faults:\n  - {id: f1, type: config_failure, target: app, params: {key: APP_MODE, value: broken}}", "incident: {id: service-process-crash, version: '1', target: app, expectedCheck: up}", 1)
 		yml = strings.Replace(yml, "tools: [get_env, set_env, llm, submit]", "tools: [get_env, restart_app, llm, submit]", 1)
 	}
-	if variant == "native-broker-stability" || variant == "stratus-broker-stability" {
+	if variant == "native-broker-workload" || variant == "stratus-broker-workload" || variant == "mini-sre-broker-workload" {
+		yml += "\nworkload: {checks: [up], samples: 2, interval: 1s, duringRepair: true, maxDuringSamples: 5}\n"
+		yml = strings.Replace(yml, "baseline: 1s", "baseline: 5s", 1)
+		yml = strings.Replace(yml, "grade: 1s", "grade: 5s", 1)
+	}
+	if variant == "native-broker-stability" || variant == "stratus-broker-stability" || variant == "mini-sre-broker-stability" {
 		yml += "\nstability: {samples: 2, interval: 1s}\n"
 	}
-	if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" {
+	if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" || variant == "mini-sre-broker-preserve" {
 		yml = strings.Replace(yml, "checks:\n  - {id: up, type: http, path: /}", "checks:\n  - {id: up, type: http, path: /}\n  - {id: preserved, type: http, path: /preserved}", 1)
 		yml += "\npreserve: [preserved]\n"
 	}
@@ -238,6 +257,11 @@ func statelessCLICase(t *testing.T, variant string) {
 		catalogPath := filepath.Join(root, "mini-catalog.json")
 		os.WriteFile(catalogPath, []byte(body), 0600)
 		command := osexec.Command("python3", "-m", "korix_adapter.mini_package", "--source", os.Getenv("KORIX_MINI_SRE_SOURCE"), "--wheels", os.Getenv("KORIX_MINI_WHEELS"), "--catalog", catalogPath, "--base", "python@sha256:623674a14ef93d052bb9b0de4dbf5f28eb578a35263838941cc8aa43213c1487", "--destination", filepath.Join(project, "agent"))
+		if variant == "mini-sre-broker-observe" {
+			contract := filepath.Join(root, "mini-http.json")
+			os.WriteFile(contract, []byte(`{"path":"/","status":200}`), 0600)
+			command.Args = append(command.Args, "--observe", "--http-contract", contract)
+		}
 		command.Dir = filepath.Join("..", "..", "agents")
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatal(err, string(output))
@@ -263,6 +287,12 @@ func statelessCLICase(t *testing.T, variant string) {
 			a[1] = "korix_adapter.demo_package"
 		}
 		command := osexec.Command("python3", a...)
+		if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+			command.Args = append(command.Args, "--validate-retry", "--max-attempts", "2", "--http-contract", `{"path":"/","status":200}`)
+			if variant == "stratus-broker-driver" {
+				command.Args = append(command.Args, "--actual-driver")
+			}
+		}
 		command.Dir = filepath.Join("..", "..", "agents")
 		if b, e := command.CombinedOutput(); e != nil {
 			t.Fatal(e, string(b))
@@ -280,6 +310,15 @@ func statelessCLICase(t *testing.T, variant string) {
 		command := osexec.Command("python3", "-m", "korix_adapter.native_package", "--catalog", catalogPath, "--base", "python@sha256:623674a14ef93d052bb9b0de4dbf5f28eb578a35263838941cc8aa43213c1487", "--destination", filepath.Join(project, "agent"))
 		if stratusPackaged {
 			command = osexec.Command("python3", "-m", "korix_adapter.stratus_package", "--catalog", catalogPath, "--source", os.Getenv("KORIX_STRATUS_SOURCE"), "--wheels", os.Getenv("KORIX_STRATUS_WHEELS"), "--base", "python@sha256:623674a14ef93d052bb9b0de4dbf5f28eb578a35263838941cc8aa43213c1487", "--destination", filepath.Join(project, "agent"))
+		}
+		if variant == "stratus-broker-diagnosis" {
+			command.Args = append(command.Args, "--workflow", "--thresholds", `{"cpu_percent":100}`, "--http-contract", `{"path":"/","status":200}`)
+		}
+		if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+			command.Args = append(command.Args, "--validate-retry", "--max-attempts", "2", "--http-contract", `{"path":"/","status":200}`)
+			if variant == "stratus-broker-driver" {
+				command.Args = append(command.Args, "--actual-driver")
+			}
 		}
 		command.Dir = filepath.Join("..", "..", "agents")
 		if b, e := command.CombinedOutput(); e != nil {
@@ -315,7 +354,7 @@ func statelessCLICase(t *testing.T, variant string) {
 			return
 		}
 		for _, v := range env {
-			if v == "APP_MODE=broken" {
+			if v == "APP_MODE=broken" || (variant == "stratus-broker-validate" || variant == "stratus-broker-driver") && v == "APP_MODE=wrong" {
 				w.WriteHeader(503)
 				return
 			}
@@ -483,6 +522,9 @@ func statelessCLICase(t *testing.T, variant string) {
 	if strings.HasPrefix(variant, "opencode-broker") || strings.HasPrefix(variant, "mini-sre-broker") || (strings.HasPrefix(variant, "native-broker") || strings.HasPrefix(variant, "stratus-broker")) {
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			number := providerCalls.Add(1)
+			if variant == "native-broker-workload" || variant == "stratus-broker-workload" || variant == "mini-sre-broker-workload" {
+				time.Sleep(1100 * time.Millisecond)
+			}
 			tool, args := "submit", "{}"
 			if number == 2 {
 				tool, args = "set_env", `{"key":"APP_MODE","value":"ok"}`
@@ -490,7 +532,7 @@ func statelessCLICase(t *testing.T, variant string) {
 					tool, args = "restart_app", "{}"
 				}
 			}
-			if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" {
+			if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" || variant == "mini-sre-broker-preserve" {
 				body, _ := io.ReadAll(r.Body)
 				if strings.Contains(string(body), "/preserved") || strings.Contains(string(body), "preserved") {
 					t.Error("private preservation oracle leaked")
@@ -583,11 +625,46 @@ func statelessCLICase(t *testing.T, variant string) {
 					tool, args = "submit", "{}"
 				}
 			}
+			if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+				body, _ := io.ReadAll(r.Body)
+				if number < 1 || number > 7 {
+					t.Error("unexpected inference", number)
+				}
+				if variant == "stratus-broker-driver" && (number == 3 || number == 6) {
+					var wire struct {
+						Messages []llmbroker.Message `json:"messages"`
+					}
+					if json.Unmarshal(body, &wire) != nil || len(wire.Messages) != 2 || wire.Messages[0].Role != "system" || wire.Messages[0].Content != "Mitigate only the declared Docker tools. No Kubernetes, shell or hidden evaluator." || wire.Messages[1].Role != "user" {
+						t.Error("actual driver initial roles changed", string(body))
+					}
+				}
+				if number == 1 && strings.Contains(string(body), "private-authored-cause") {
+					t.Error("hidden diagnosis leaked")
+				}
+				switch number {
+				case 1:
+					tool, args = "submit_diagnosis", `{"component":"app","cause":"private-authored-cause"}`
+				case 3:
+					tool, args = "set_env", `{"key":"APP_MODE","value":"wrong"}`
+				case 6:
+					tool, args = "set_env", `{"key":"APP_MODE","value":"ok"}`
+				default:
+					tool, args = "submit", "{}"
+				}
+				if number == 2 || number == 5 {
+					json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": llmbroker.Message{Role: "assistant", Content: "Full model authored summary"}}}, "usage": map[string]any{"cost": .0001, "prompt_tokens": 10, "completion_tokens": 5}})
+					return
+				}
+			}
+			if variant == "mini-sre-broker-unknown" {
+				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": llmbroker.Message{Role: "assistant", Content: "```bash\nkorix-tool submit {}\n```"}}}})
+				return
+			}
 			if strings.HasPrefix(variant, "mini-sre-broker") {
 				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": llmbroker.Message{Role: "assistant", Content: "```bash\nkorix-tool " + tool + " " + args + "\n```"}}}, "usage": map[string]any{"cost": .0001, "prompt_tokens": 10, "completion_tokens": 5}})
 				return
 			}
-			if variant == "opencode-broker-unknown" || (variant == "native-broker-unknown" || variant == "stratus-broker-unknown") {
+			if variant == "opencode-broker-unknown" || (variant == "native-broker-unknown" || variant == "stratus-broker-unknown" || variant == "mini-sre-broker-unknown") {
 
 				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: "unknown", Type: "function", Function: llmbroker.FunctionCall{Name: "submit", Arguments: "{}"}}}}}}})
 				return
@@ -652,16 +729,13 @@ func statelessCLICase(t *testing.T, variant string) {
 			return "untrusted observation password=private-password", false, nil
 		}}
 	}
-	var clientStderr bytes.Buffer
-	var proc *pipeProc
-	var clientCmd *osexec.Cmd
-	var clientDone chan struct{}
+	fixture := newClientFixture(t)
 	agentStart = func(c context.Context, a ...string) (dockercli.Proc, error) {
 		starts++
 		attempt := starts
 		rr, rw := io.Pipe()
 		sr, sw := io.Pipe()
-		proc = &pipeProc{in: sw, out: rr, agentIn: sr, agentW: rw, done: make(chan struct{})}
+		proc := &pipeProc{in: sw, out: rr, agentIn: sr, agentW: rw, done: make(chan struct{})}
 		if variant == "codex" || variant == "copilot" || variant == "opencode" || variant == "gemini" || strings.HasPrefix(variant, "opencode-broker") || strings.HasPrefix(variant, "mini-sre-broker") || strings.HasPrefix(variant, "control-") || (strings.HasPrefix(variant, "native-broker") || strings.HasPrefix(variant, "stratus-broker")) {
 			script := "client-probes/codex_mcp_probe.py"
 			if variant == "copilot" {
@@ -701,8 +775,11 @@ func statelessCLICase(t *testing.T, variant string) {
 				if python == "" {
 					python = "python3"
 				}
-				cmd = osexec.CommandContext(c, python, "-c", "import os,runpy;os.setsid();runpy.run_module('korix_adapter.supervisor',run_name='__main__')", "--timeout", "20", "--", python, "mini_entry.py")
+				cmd = osexec.CommandContext(c, python, "-c", "import os,runpy;os.setsid();runpy.run_module('korix_adapter.supervisor',run_name='__main__')", "--timeout", "20", "--", python, "mini_entry.py", "--catalog", "tools.json")
 				cmd.Dir = filepath.Join(project, "agent")
+				if variant == "mini-sre-broker-observe" {
+					cmd.Args = append(cmd.Args, "--observe", "--http-contract", "http-contract.json")
+				}
 			}
 			if strings.HasPrefix(variant, "control-") {
 				a := []string{"-c", "import os,runpy;os.setsid();runpy.run_module('korix_adapter.supervisor',run_name='__main__')", "--timeout", "20", "--", "python3", "-m", "korix_adapter.control", "--catalog", "tools.json"}
@@ -753,6 +830,33 @@ print(json.dumps(result),file=sys.stderr)`
 					cmd.Dir = filepath.Join(project, "agent")
 				}
 			}
+			if variant == "stratus-broker-diagnosis" {
+				for i, v := range cmd.Args {
+					if v == "korix_adapter.stratus" {
+						cmd.Args[i] = "korix_adapter.stratus_workflow"
+					}
+				}
+				httpContract := filepath.Join(root, "stratus-http-contract.json")
+				if err := os.WriteFile(httpContract, []byte(`{"path":"/","status":200}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Args = append(cmd.Args, "--max-seconds", "15", "--http-contract", httpContract)
+			}
+			if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+				for i, v := range cmd.Args {
+					if v == "korix_adapter.stratus" {
+						cmd.Args[i] = "korix_adapter.stratus_validate"
+						if variant == "stratus-broker-driver" {
+							cmd.Args[i] = "korix_adapter.stratus_driver"
+						}
+					}
+				}
+				contract := filepath.Join(root, "validate-http.json")
+				if err := os.WriteFile(contract, []byte(`{"path":"/","status":200}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Args = append(cmd.Args, "--max-seconds", "15", "--max-attempts", "2", "--http-contract", contract)
+			}
 			cmd.Env = append(os.Environ(), "KORIX_NATIVE_ENVELOPE=full-client", "KORIX_TEST_REAL_CONTROLLER=1", "KORIX_OPENCODE_FIXED_TITLE=1", "PYTHONDONTWRITEBYTECODE=1")
 			if miniPackaged {
 				cmd.Env = append(cmd.Env, "PYTHONDONTWRITEBYTECODE=1", "KORIX_MINI_SRE_SOURCE="+filepath.Join(project, "agent", "upstream"))
@@ -766,14 +870,15 @@ print(json.dumps(result),file=sys.stderr)`
 			}
 			cmd.Stdin = sr
 			cmd.Stdout = rw
-			cmd.Stderr = &clientStderr
-			if err := cmd.Start(); err != nil {
+			// The attempt owns its process, stderr buffer and completion; its
+			// goroutines never read state the next attempt reassigns.
+			if _, err := fixture.beginProcess(attempt, proc, cmd); err != nil {
 				return nil, err
 			}
-			clientCmd = cmd
-			clientDone = make(chan struct{})
-			go func() { defer close(clientDone); cmd.Wait(); proc.Kill() }()
 			return proc, nil
+		}
+		if _, err := fixture.beginPlain(attempt, proc); err != nil {
+			return nil, err
 		}
 		go func() {
 			scan := bufio.NewScanner(sr)
@@ -793,39 +898,38 @@ print(json.dumps(result),file=sys.stderr)`
 		if a[0] == "container" {
 			return agentID, nil
 		}
-		if clientCmd != nil {
-			// Close the fake Docker stdout before waiting: child diagnostics
-			// can otherwise block exec.Copy after the controller ends serving.
-			proc.Kill()
-			cleanup := osexec.Command("python3", "-c", "import os,signal,sys;\ntry:os.killpg(int(sys.argv[1]),signal.SIGTERM)\nexcept ProcessLookupError:pass", fmt.Sprint(clientCmd.Process.Pid))
-			if err := cleanup.Run(); err != nil {
-				return "", err
-			}
-			select {
-			case <-clientDone:
-			case <-c.Done():
-				return "", c.Err()
-			case <-time.After(8 * time.Second):
-				return "", fmt.Errorf("client cleanup timeout")
-			}
+		// Idempotent, bounded cleanup of the current attempt: closes its fake
+		// pipe ends, signals only its own process group and awaits its exit
+		// without an unbounded join. Failures are returned, never ignored.
+		if at := fixture.current(); at != nil {
+			return "", at.cleanup(c)
 		}
-		proc.Kill()
 		return "", nil
 	}
 	output := filepath.Join(root, "results")
 	code, so, se := do("run", "--project", project, "--out", output, "--experiment", "finite", "--experiment-budget", allowance, "--attempts", "2", path)
-	if variant == "opencode-broker-unknown" || (variant == "native-broker-unknown" || variant == "stratus-broker-unknown") {
+	// Every assertion after the run reports each attempt's safe diagnostics
+	// (bounded stderr tail, wait result, cleanup outcome).
+	fail := func(args ...any) {
+		t.Helper()
+		t.Fatal(append(args, "\nclient attempts:\n"+fixture.diagnostics())...)
+	}
+	failf := func(format string, args ...any) {
+		t.Helper()
+		t.Fatalf(format+"\nclient attempts:\n%s", append(args, fixture.diagnostics())...)
+	}
+	if variant == "opencode-broker-unknown" || (variant == "native-broker-unknown" || variant == "stratus-broker-unknown" || variant == "mini-sre-broker-unknown") {
 		if code != 3 || starts != 1 || builds != 1 || providerCalls.Load() != 1 {
-			t.Fatalf("unknown billing retried: code%d starts%d builds%d calls%d %s %s", code, starts, builds, providerCalls.Load(), so, se)
+			failf("unknown billing retried: code%d starts%d builds%d calls%d %s %s", code, starts, builds, providerCalls.Load(), so, se)
 		}
 		inspectCode, inspection, inspectionErr := do("inspect-experiment", "--out", output)
 		if inspectCode != 0 || !strings.Contains(inspection, `"aggregate_provider_reported_usd": null`) || !strings.Contains(inspection, `"complete_recorded_evidence": false`) {
-			t.Fatal("unknown billing inspection", inspectCode, inspection, inspectionErr)
+			fail("unknown billing inspection", inspectCode, inspection, inspectionErr)
 		}
 		statePath := filepath.Join(configRoot, "korix", "repair-experiments", "finite.json")
 		raw, err := os.ReadFile(statePath)
 		if err != nil {
-			t.Fatal(err)
+			fail(err)
 		}
 		var state struct {
 			Closed bool   `json:"closed"`
@@ -833,43 +937,43 @@ print(json.dumps(result),file=sys.stderr)`
 			Calls  int    `json:"calls"`
 		}
 		if err = json.Unmarshal(raw, &state); err != nil {
-			t.Fatal(err)
+			fail(err)
 		}
 		if !state.Closed || !strings.Contains(state.Reason, "unknown") || state.Calls != 1 {
-			t.Fatal("unknown billing not durable", string(raw))
+			fail("unknown billing not durable", string(raw))
 		}
 		code, _, _ = do("run", "--project", project, "--out", filepath.Join(root, "unknown-retry"), "--experiment", "finite", "--experiment-budget", allowance, "--attempts", "2", path)
 		if code != 3 || builds != 1 || starts != 1 || providerCalls.Load() != 1 {
-			t.Fatal("restart caused unknown-billing effects")
+			fail("restart caused unknown-billing effects")
 		}
 		return
 	}
 	if variant == "control-negative" {
 		if code != 1 || starts != 2 || builds != 1 || providerCalls.Load() != 0 {
-			t.Fatal("negative control execution", code, starts, so, se)
+			fail("negative control execution", code, starts, so, se)
 		}
 		code, view, errs := do("inspect-experiment", "--out", output)
 		if code != 0 || !strings.Contains(view, `"stop": "attempt_limit"`) || !strings.Contains(view, `"recorded_passed": false`) || !strings.Contains(view, `"complete_recorded_evidence": true`) {
-			t.Fatal(code, view, errs)
+			fail(code, view, errs)
 		}
 		return
 	}
 	if variant != "control-repair" && variant != "control-demo" && variant != "pass" && variant != "incident-config" && variant != "incident-app-build" && variant != "app-build" && variant != "codex" && variant != "copilot" && variant != "gemini" && variant != "opencode" && variant != "opencode-broker" && variant != "opencode-broker-diagnosis" && variant != "opencode-broker-logs" && variant != "opencode-broker-crash" && !strings.HasPrefix(variant, "mini-sre-broker") && !(strings.HasPrefix(variant, "native-broker") || strings.HasPrefix(variant, "stratus-broker")) {
 		if code != 3 || starts > 1 {
-			t.Fatalf("unverified state did not stop: %s code %d starts %d %s %s", variant, code, starts, so, se)
+			failf("unverified state did not stop: %s code %d starts %d %s %s", variant, code, starts, so, se)
 		}
 		return
 	}
 	if code != 0 {
 
-		t.Fatalf("code %d stdout %s stderr %s calls%d client%s", code, so, se, providerCalls.Load(), clientStderr.String())
+		failf("code %d stdout %s stderr %s calls%d", code, so, se, providerCalls.Load())
 	}
 	raw, err := os.ReadFile(filepath.Join(output, "experiment.json"))
 	if err != nil {
-		t.Fatal(err)
+		fail(err)
 	}
 	expected := 2
-	if variant == "control-repair" || variant == "control-demo" {
+	if variant == "control-repair" || variant == "control-demo" || (variant == "stratus-broker-validate" || variant == "stratus-broker-driver") {
 		expected = 1
 	}
 	wantBuilds := 1
@@ -877,7 +981,7 @@ print(json.dumps(result),file=sys.stderr)`
 		wantBuilds = 2
 	}
 	if !strings.Contains(string(raw), `"verified_repair"`) || builds != wantBuilds || starts != expected || internal != expected {
-		t.Fatalf("%s builds=%d starts=%d internal=%d", raw, builds, starts, internal)
+		failf("%s builds=%d starts=%d internal=%d", raw, builds, starts, internal)
 	}
 	ids := []string{"finite-a001"}
 	if expected == 2 {
@@ -885,12 +989,15 @@ print(json.dumps(result),file=sys.stderr)`
 	}
 	for _, id := range ids {
 		if _, err := os.Stat(filepath.Join(output, id, "stateless-reset-private.json")); err != nil {
-			t.Fatal(err)
+			fail(err)
 		}
 	}
 	if strings.HasPrefix(variant, "opencode-broker") || strings.HasPrefix(variant, "mini-sre-broker") || (strings.HasPrefix(variant, "native-broker") || strings.HasPrefix(variant, "stratus-broker")) {
 		if providerCalls.Load() != func() int32 {
-			if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" {
+			if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+				return 7
+			}
+			if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" || variant == "mini-sre-broker-preserve" {
 				return 4
 			}
 			if variant == "opencode-broker-logs" || variant == "mini-sre-broker-logs" || (variant == "native-broker-logs" || variant == "stratus-broker-logs") {
@@ -901,19 +1008,22 @@ print(json.dumps(result),file=sys.stderr)`
 			}
 			return 3
 		}() {
-			t.Fatal("budgeted provider calls", providerCalls.Load())
+			fail("budgeted provider calls", providerCalls.Load())
 		}
 		for number, id := range ids {
 			usage, err := os.ReadFile(filepath.Join(output, id, "model-usage.json"))
 			if err != nil {
-				t.Fatal(err)
+				fail(err)
 			}
 			var v llmbroker.Usage
 			if err = json.Unmarshal(usage, &v); err != nil {
-				t.Fatal(err)
+				fail(err)
 			}
 			if v.Calls != func() int {
-				if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" {
+				if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+					return 7
+				}
+				if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" || variant == "mini-sre-broker-preserve" {
 					return 2
 				}
 				if variant == "opencode-broker-logs" || variant == "mini-sre-broker-logs" || (variant == "native-broker-logs" || variant == "stratus-broker-logs") {
@@ -924,7 +1034,7 @@ print(json.dumps(result),file=sys.stderr)`
 				}
 				return number + 1
 			}() || !v.CostComplete || !v.TokensComplete {
-				t.Fatalf("missing actual broker usage: %s", usage)
+				failf("missing actual broker usage: %s", usage)
 			}
 		}
 	}
@@ -942,50 +1052,62 @@ print(json.dumps(result),file=sys.stderr)`
 				}
 				return "Inspired mechanism only"
 			}()) {
-				t.Fatal("incident provenance omitted", string(evidence), err)
+				fail("incident provenance omitted", string(evidence), err)
 			}
 		}
 	}
-	if variant == "native-broker-stability" || variant == "stratus-broker-stability" {
+	if variant == "native-broker-stability" || variant == "stratus-broker-stability" || variant == "mini-sre-broker-stability" {
 		b, e := os.ReadFile(filepath.Join(output, "finite-a002", "result.json"))
 		if e != nil {
-			t.Fatal(e)
+			fail(e)
 		}
 		var r runner.Result
 		if json.Unmarshal(b, &r) != nil || r.Stability == nil || !r.Stability.Verified || !r.Stability.Passed || r.Stability.Samples != 2 {
-			t.Fatal("stable repair not verified", string(b))
+			fail("stable repair not verified", string(b))
 		}
 	}
-	if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" {
+	if variant == "native-broker-preserve" || variant == "stratus-broker-preserve" || variant == "mini-sre-broker-preserve" {
 		for i, id := range ids {
 			b, e := os.ReadFile(filepath.Join(output, id, "result.json"))
 			if e != nil {
-				t.Fatal(e)
+				fail(e)
 			}
 			var r runner.Result
 			if json.Unmarshal(b, &r) != nil || r.Passed != (i == 1) || r.Preservation == nil || r.Preservation.Passed != (i == 1) {
-				t.Fatal("preservation bypass", string(b))
+				fail("preservation bypass", string(b))
+			}
+		}
+	}
+	if variant == "native-broker-workload" || variant == "stratus-broker-workload" || variant == "mini-sre-broker-workload" {
+		for number, id := range ids {
+			data, e := os.ReadFile(filepath.Join(output, id, "result.json"))
+			if e != nil {
+				fail(e)
+			}
+			var r runner.Result
+			if json.Unmarshal(data, &r) != nil || r.BaselineWorkload == nil || !r.BaselineWorkload.Passed || r.BaselineWorkload.Requests != 2 || r.RepairWorkload == nil || r.RepairWorkload.Passed != (number == 1) || r.RepairWorkload.Requests != 2 || r.DuringWorkload == nil || !r.DuringWorkload.Verified || !r.DuringWorkload.Stopped || r.DuringWorkload.Failed < 1 {
+				fail("fresh read-only workload not independently verified", string(data))
 			}
 		}
 	}
 	inspectionCode, inspection, inspectionErr := do("inspect-experiment", "--out", output)
 	if inspectionCode != 0 || !strings.Contains(inspection, `"complete_recorded_evidence": true`) || strings.Contains(inspection, "APP_MODE") {
-		t.Fatal("experiment summary unavailable or private", inspectionCode, inspection, inspectionErr)
+		fail("experiment summary unavailable or private", inspectionCode, inspection, inspectionErr)
 	}
 	if !strings.Contains(inspection, `"independent_grade"`) || !strings.Contains(inspection, `"injections_applied": 1`) || !strings.Contains(inspection, `"weighted_score": 100`) {
-		t.Fatal("independent grade summary omitted", inspection)
+		fail("independent grade summary omitted", inspection)
 	}
 	if (variant == "opencode-broker" || variant == "mini-sre-broker") && (!strings.Contains(inspection, `"aggregate_model_calls": 3`) || !strings.Contains(inspection, `"aggregate_tokens": 45`)) {
-		t.Fatal("provider usage omitted", inspection)
+		fail("provider usage omitted", inspection)
 	}
 	if variant == "opencode-broker-logs" || variant == "mini-sre-broker-logs" || (variant == "native-broker-logs" || variant == "stratus-broker-logs") {
 		if !strings.Contains(inspection, `"aggregate_model_calls": 6`) || !strings.Contains(inspection, `"aggregate_tokens": 90`) {
-			t.Fatal("observation variant accounting omitted", inspection)
+			fail("observation variant accounting omitted", inspection)
 		}
 	}
 	if variant == "opencode-broker-diagnosis" || variant == "mini-sre-broker-diagnosis" || (variant == "native-broker-diagnosis" || variant == "stratus-broker-diagnosis") {
 		if !strings.Contains(inspection, `"diagnosis_submitted": true`) || !strings.Contains(inspection, `"current": "submitted"`) || !strings.Contains(inspection, `"aggregate_model_calls": 6`) || !strings.Contains(inspection, `"aggregate_tokens": 90`) {
-			t.Fatal("diagnosis usage missing", inspection)
+			fail("diagnosis usage missing", inspection)
 		}
 		for index, id := range ids {
 			data, _ := os.ReadFile(filepath.Join(output, id, "result.json"))
@@ -995,19 +1117,24 @@ print(json.dumps(result),file=sys.stderr)`
 				Diagnosis    struct{ Passed bool }
 			}
 			if err := json.Unmarshal(data, &result); err != nil || result.Passed != (index == 1) || result.RepairPassed == nil || !*result.RepairPassed || result.Diagnosis.Passed != (index == 1) {
-				t.Fatal("diagnosis not independently graded", string(data), err)
+				fail("diagnosis not independently graded", string(data), err)
 			}
 		}
 		if strings.Contains(inspection, "private-authored-cause") || strings.Contains(inspection, "wrong-candidate") {
-			t.Fatal("private diagnosis exposed", inspection)
+			fail("private diagnosis exposed", inspection)
 		}
 	}
 	if variant == "opencode-broker-logs" && (!strings.Contains(inspection, `"aggregate_model_calls": 6`) || !strings.Contains(inspection, `"aggregate_tokens": 90`)) {
-		t.Fatal("logs usage omitted", inspection)
+		fail("logs usage omitted", inspection)
+	}
+	if variant == "stratus-broker-validate" || variant == "stratus-broker-driver" {
+		if !strings.Contains(inspection, `"aggregate_model_calls": 7`) || !strings.Contains(inspection, `"aggregate_tokens": 105`) || !strings.Contains(inspection, `"diagnosis_submitted": true`) {
+			fail("summaries and retries unaccounted", inspection)
+		}
 	}
 	// Same stable identity cannot rebuild or retry with a new report directory.
 	code, _, _ = do("run", "--project", project, "--out", filepath.Join(root, "results-2"), "--experiment", "finite", "--experiment-budget", allowance, "--attempts", "2", path)
 	if code != 3 || builds != wantBuilds || starts != expected {
-		t.Fatal("reused identity caused effects", code, builds, starts)
+		fail("reused identity caused effects", code, builds, starts)
 	}
 }

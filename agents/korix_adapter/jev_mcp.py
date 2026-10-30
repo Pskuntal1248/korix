@@ -20,17 +20,17 @@ class Endpoint:
   try:
    result=self.jev.call(name,args)
    return {'ok':True,'output':json.dumps(result,separators=(',',':'),allow_nan=False)}
-  except (ValueError,RuntimeError,OSError):
+  except Exception:
    # An ambiguous provider/submission outcome must not become an invitation to
    # continue through another call. Controller allowance remains final too.
    self.stopped=True
    return {'ok':False,'error':'Jev stopped after refused/invalid/unconfirmed operation; do not retry this endpoint.'}
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source',required=True);p.add_argument('--socket',required=True);p.add_argument('--scope',required=True);p.add_argument('--catalog',required=True);a=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source',required=True);p.add_argument('--socket',required=True);p.add_argument('--scope',required=True);p.add_argument('--catalog',required=True);p.add_argument('--service');a=p.parse_args()
  with controller(a.socket) as channel:
-  endpoint=Endpoint(JevController(a.source,channel,a.scope,load_bounded(a.catalog)))
+  endpoint=Endpoint(JevController(a.source,channel,a.scope,load_bounded(a.catalog),a.service))
   MCPServer(endpoint,catalog()).serve(sys.stdin,sys.stdout)
 if __name__=='__main__':
  try:main()
- except (ValueError,RuntimeError,OSError):raise SystemExit('Jev MCP stopped: invalid or unavailable scoped controller.')
+ except Exception:raise SystemExit('Jev MCP stopped: invalid or unavailable scoped controller.')

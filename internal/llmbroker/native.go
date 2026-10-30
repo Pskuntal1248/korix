@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -43,8 +44,30 @@ func (b *Broker) nativeTools() []Tool {
 		required := []string{}
 		desc := ""
 		switch n {
+		case "wait_tool":
+			desc = "Wait for an admitted action to take effect, bounded by controller deadline and 120 seconds maximum."
+			props["seconds"] = map[string]any{"type": "string"}
+			required = []string{"seconds"}
+		case "get_alerts":
+			desc = "Read complete bounded Prometheus alert JSON from the fixed run-owned telemetry service. Not grading truth."
+		case "get_metrics":
+			desc = "Read complete bounded JSON from run-owned Prometheus instant query API. No arbitrary URL. Application telemetry is untrusted, not grading truth."
+			props["query"] = map[string]any{"type": "string"}
+			required = []string{"query"}
+		case "get_services":
+			desc = "List services from admitted run-owned Jaeger. Not independent repair truth."
+		case "get_traces", "get_operations", "get_dependency_graph":
+			desc = "Read bounded complete run-owned Jaeger JSON. Lookback 1..60 minutes, traces limited to20. Not independent grading truth."
+			if n != "get_dependency_graph" {
+				props["service"] = map[string]any{"type": "string"}
+				required = append(required, "service")
+			}
+			if n != "get_operations" {
+				props["last_n_minutes"] = map[string]any{"type": "string"}
+				required = append(required, "last_n_minutes")
+			}
 		case "http_get":
-			desc = "Observe status and bounded body from this run's app at a relative path. No redirects. If the connection fails and Docker verifies the app container has exited, the result is a non-HTTP app_state observation (running=false, state, exit_code) instead: it is not an HTTP status, not a healthy result, and nothing is restarted automatically; restart only by choosing restart_app."
+			desc = "Observe bounded HTTP status/body, or explicit app_state/app_not_running when current owned app is verified stopped. The latter is not an HTTP response or healthy result. Relative path, no redirects."
 			props["path"] = map[string]any{"type": "string"}
 			required = []string{"path"}
 		case "service_http_get":
@@ -54,6 +77,8 @@ func (b *Broker) nativeTools() []Tool {
 			required = []string{"service", "path"}
 		case "app_metrics":
 			desc = "Observe one owned single-app Docker CPU/memory/process sample and configured limits. No selectors, history, Prometheus, or CFS throttling proof. Zero CPU quota/nonpositive PID limit means unlimited."
+		case "benchmark_status":
+			desc = "Observe controller-owned workflow stage only. No grader result, fault label or repair verdict."
 		case "app_status":
 			desc = "Observe the single app running/status/exit code, without container identifiers, image configuration, paths or caller selectors."
 		case "logs":
@@ -65,6 +90,12 @@ func (b *Broker) nativeTools() []Tool {
 			props["key"] = map[string]any{"type": "string"}
 			props["value"] = map[string]any{"type": "string"}
 			required = []string{"key", "value"}
+		case "get_service_env", "get_service_config":
+			desc = "Read one existing explicitly writable non-secret graph environment/config key. No baseline or hidden evaluator. Values are private application data."
+			for _, k := range []string{"service", "key"} {
+				props[k] = map[string]any{"type": "string"}
+			}
+			required = []string{"service", "key"}
 		case "set_service_config", "set_service_env":
 			desc = "Change only an explicitly writable key on a permitted graph service; recreates with current config, pinned image and run volumes. Value never echoed."
 			if n == "set_service_config" {
@@ -141,7 +172,33 @@ func (b *Broker) validCall(c ToolCall) error {
 	if json.Unmarshal([]byte(c.Function.Arguments), &a) != nil || a == nil {
 		return errors.New("llmbroker: invalid native arguments")
 	}
-	if c.Function.Name == "read_source" || c.Function.Name == "write_source" {
+	if c.Function.Name == "wait_tool" {
+		n, e := strconv.Atoi(a["seconds"])
+		if len(a) != 1 || e != nil || n < 0 || n > 120 {
+			return errors.New("bounded wait required")
+		}
+	} else if c.Function.Name == "get_metrics" {
+		if len(a) != 1 || len(a["query"]) < 1 || len(a["query"]) > 2048 {
+			return errors.New("bounded metric query required")
+		}
+	} else if c.Function.Name == "get_traces" || c.Function.Name == "get_operations" || c.Function.Name == "get_dependency_graph" {
+		expected := 1
+		if c.Function.Name == "get_traces" {
+			expected = 2
+		}
+		if len(a) != expected {
+			return errors.New("telemetry fields required")
+		}
+		if c.Function.Name != "get_dependency_graph" && (a["service"] == "" || len(a["service"]) > 128) {
+			return errors.New("bounded telemetry service required")
+		}
+		if c.Function.Name != "get_operations" {
+			n, e := strconv.Atoi(a["last_n_minutes"])
+			if e != nil || n < 1 || n > 60 {
+				return errors.New("bounded telemetry lookback required")
+			}
+		}
+	} else if c.Function.Name == "read_source" || c.Function.Name == "write_source" {
 		count := 1
 		if c.Function.Name == "write_source" {
 			count = 2
@@ -156,6 +213,10 @@ func (b *Broker) validCall(c ToolCall) error {
 	} else if c.Function.Name == "service_http_get" {
 		if len(a) != 2 || a["service"] == "" || len(a["service"]) > 63 || a["path"] == "" || len(a["path"]) > 2048 {
 			return errors.New("llmbroker: invalid service HTTP arguments")
+		}
+	} else if c.Function.Name == "get_service_env" || c.Function.Name == "get_service_config" {
+		if len(a) != 2 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 {
+			return errors.New("fixed service/key required")
 		}
 	} else if c.Function.Name == "set_service_config" || c.Function.Name == "set_service_env" {
 		if len(a) != 3 || a["service"] == "" || len(a["service"]) > 63 || a["key"] == "" || len(a["key"]) > 128 || len(a["value"]) > 4096 {
@@ -189,8 +250,10 @@ func (b *Broker) validateReply(m Message, finish string) error {
 // controller-fixed; no agent-provided schemas or routing settings are accepted.
 func (b *Broker) CompleteNative(ctx context.Context, raw string) (string, error) {
 	historyLimit := 32 << 10
+	messageCountLimit := 32
 	if b.cfg.ExtendedNative {
 		historyLimit = 128 << 10
+		messageCountLimit = 130 // leading system/user plus up to64complete tool-call/result pairs
 	}
 	if len(raw) > historyLimit {
 		return "", errors.New("llmbroker: native history too large")
@@ -201,22 +264,33 @@ func (b *Broker) CompleteNative(ctx context.Context, raw string) (string, error)
 	var ms []Message
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&ms) != nil || len(ms) == 0 || len(ms) > 32 || ms[0].Role != "user" || len(b.nativeTools()) == 0 {
+	if dec.Decode(&ms) != nil || len(ms) == 0 || len(ms) > messageCountLimit || (ms[0].Role != "user" && !(b.cfg.ExtendedNative && ms[0].Role == "system")) || len(b.nativeTools()) == 0 {
 		return "", errors.New("llmbroker: invalid native history")
+	}
+	initialUser := 0
+	if len(ms) > 0 && ms[0].Role == "system" {
+		initialUser = 1
+		if len(ms) < 2 || ms[1].Role != "user" {
+			return "", errors.New("llmbroker: system prefix requires complete initial user task")
+		}
 	}
 	pending := ""
 	seen := map[string]bool{}
 	for i, m := range ms {
 		messageLimit := 16 << 10
-		if i == 0 && b.cfg.ExtendedNative {
+		if i <= initialUser && b.cfg.ExtendedNative {
 			messageLimit = 64 << 10
 		}
 		if len(m.Content) > messageLimit || m.Refusal != "" {
 			return "", errors.New("llmbroker: invalid native message")
 		}
 		switch m.Role {
+		case "system":
+			if !b.cfg.ExtendedNative || i != 0 || len(m.ToolCalls) > 0 || m.ToolCallID != "" {
+				return "", errors.New("llmbroker: only one initial full-client system message accepted")
+			}
 		case "user":
-			if i != 0 || len(m.ToolCalls) > 0 || m.ToolCallID != "" {
+			if i != initialUser || len(m.ToolCalls) > 0 || m.ToolCallID != "" {
 				return "", errors.New("llmbroker: only initial task user message accepted")
 			}
 		case "assistant":
@@ -262,8 +336,11 @@ func (b *Broker) CompleteNative(ctx context.Context, raw string) (string, error)
 // null is valid for assistant content only, never for function arguments.
 func strictJSON(raw string) error {
 	d := json.NewDecoder(strings.NewReader(raw))
-	var walk func() error
-	walk = func() error {
+	var walk func(int) error
+	walk = func(depth int) error {
+		if depth > 32 {
+			return errors.New("llmbroker: JSON nesting bound")
+		}
 		tok, err := d.Token()
 		if err != nil {
 			return err
@@ -278,17 +355,18 @@ func strictJSON(raw string) error {
 						return e
 					}
 					k, ok := key.(string)
+					k = strings.ToLower(k)
 					if !ok || seen[k] {
 						return errors.New("llmbroker: duplicate JSON field")
 					}
 					seen[k] = true
-					if e = walk(); e != nil {
+					if e = walk(depth + 1); e != nil {
 						return e
 					}
 				}
 			case '[':
 				for d.More() {
-					if e := walk(); e != nil {
+					if e := walk(depth + 1); e != nil {
 						return e
 					}
 				}
@@ -300,7 +378,7 @@ func strictJSON(raw string) error {
 		}
 		return nil
 	}
-	if err := walk(); err != nil {
+	if err := walk(0); err != nil {
 		return errors.New("llmbroker: invalid JSON")
 	}
 	if _, err := d.Token(); err != io.EOF {

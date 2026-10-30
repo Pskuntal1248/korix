@@ -5,6 +5,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/ackwork"
 	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/jsonoracle"
+	"math"
 	"net/url"
 	"path"
 	"regexp"
@@ -123,7 +124,7 @@ var requiredParams = map[FaultType][]string{
 // quietly hand the agent a way to reach the controller.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-var allowedTools = map[string]bool{"app_metrics": true, "app_status": true,
+var allowedTools = map[string]bool{"get_alerts": true, "wait_tool": true, "get_service_env": true, "get_service_config": true, "get_metrics": true, "get_traces": true, "get_services": true, "get_operations": true, "get_dependency_graph": true, "benchmark_status": true, "app_metrics": true, "app_status": true,
 	"submit_diagnosis": true, "shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
@@ -654,22 +655,36 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			if l.ReasoningEffort != "" && l.ReasoningEffort != "none" {
 				add("agent.llm.reasoningEffort", "must be empty or none; verify the selected model supports none")
 			}
-			if !(l.InPricePerM > 0 && l.OutPricePerM > 0 && l.MaxCostUSD > 0) {
+			if !(l.InPricePerM > 0 && l.OutPricePerM > 0 && l.MaxCostUSD > 0) || math.IsInf(l.InPricePerM, 0) || math.IsInf(l.OutPricePerM, 0) || math.IsInf(l.MaxCostUSD, 0) {
 				add("agent.llm", "inPricePerM, outPricePerM and maxCostUSD are all required and positive (the run's cost cannot be bounded otherwise)")
 			}
-			if l.MaxCostUSD > 5 {
+			if n := l.NativeMessages; n != nil {
+				if l.RunScope != "operator-run" || l.NativeEnvelope != "full-client" || !strings.HasPrefix(l.Model, "anthropic/claude-") || l.Provider != "Anthropic" || l.Endpoint != "https://openrouter.ai/api/v1/chat/completions" || n.ContextTokens != l.ModelContextTokens || n.MaxOutputTokens != l.ModelMaxOutputTokens || n.ContextTokens < 2 || n.ContextTokens > 10000000 || n.MaxOutputTokens < 1 || n.MaxOutputTokens >= n.ContextTokens || l.MaxTokens > n.MaxOutputTokens || n.CacheWritePricePerM <= 0 || math.IsNaN(n.CacheWritePricePerM) || math.IsInf(n.CacheWritePricePerM, 0) || len(n.Beta) > 2048 || len(n.RawQuery) > 128 || strings.ContainsAny(n.Beta+n.RawQuery+n.Version, "\r\n") || n.Version != "2023-06-01" {
+					add("agent.llm.nativeMessages", "explicit reviewed operator Claude route/context/cache-price/metadata required")
+				}
+			}
+			operatorRun := l.RunScope == "operator-run"
+			if l.RunScope != "" && l.RunScope != "developer-test" && !operatorRun {
+				add("agent.llm.runScope", "must be developer-test or explicit operator-run")
+			}
+			if operatorRun {
+				if l.MaxCalls < 1 || l.MaxTotalTokens < 1 || l.MaxTokens < 1 || s.Agent.MaxSteps < 1 || s.Limits.Agent.Duration <= 0 || l.ModelContextTokens < 2 || l.ModelMaxOutputTokens < 1 || l.MaxTokens > l.ModelMaxOutputTokens || l.MaxTokens >= l.ModelContextTokens {
+					add("agent.llm.runScope", "operator-run requires explicit aggregate/call/reply/step/deadline and reviewed model context/output bounds")
+				}
+			}
+			if !operatorRun && l.MaxCostUSD > 5 {
 				add("agent.llm.maxCostUSD", "above 5 USD for one run; refused as a likely mistake")
 			}
 			if l.MaxTotalTokens < 0 || l.MaxTotalTokens > 10000000 {
 				add("agent.llm.maxTotalTokens", "must be 0..10000000 aggregate input+output tokens")
 			}
 			replyCeiling := 8192
-			if l.ProductProfile != "" && l.ProductProfile != "sregym-mini-sre" && l.ProductProfile != "sregym-stratus" {
-				add("agent.llm.productProfile", "must be empty, sregym-mini-sre or sregym-stratus; other families need mapped controls")
+			if l.ProductProfile != "" && l.ProductProfile != "sregym-mini-sre" && l.ProductProfile != "sregym-stratus" && l.ProductProfile != "sregym-codex" && l.ProductProfile != "sregym-copilot" && l.ProductProfile != "sregym-geminicli" && l.ProductProfile != "sregym-opencode" && l.ProductProfile != "sregym-claudecode" {
+				add("agent.llm.productProfile", "must be empty or a mapped local client product profile; other families need mapped controls")
 			}
-			if l.ProductProfile == "sregym-stratus" {
+			if l.ProductProfile != "" && l.ProductProfile != "sregym-mini-sre" {
 				if s.Agent.MaxSteps < 1 || s.Agent.MaxSteps > 10000 || s.Limits.Agent.Duration <= 0 || s.Limits.Agent.Duration > 1800*time.Second || l.MaxCalls <= 0 || l.MaxTokens <= 0 || l.MaxTotalTokens <= 0 {
-					add("agent.llm.productProfile", "Stratus base-graph profile requires explicit calls/reply/aggregate tokens/maxSteps/deadline up to1800s")
+					add("agent.llm.productProfile", "Mapped local client profile requires explicit calls/reply/aggregate tokens/maxSteps/deadline up to1800s")
 				}
 			}
 			if l.ProductProfile == "sregym-mini-sre" {
@@ -681,8 +696,13 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 					add("agent.llm.productProfile", "profile requires explicit reply/call/aggregate-token limits; no implicit aggregate grant")
 				}
 			}
-			if l.MaxCalls < 0 || l.MaxCalls > 200 || l.MaxTokens < 0 || l.MaxTokens > replyCeiling {
-				add("agent.llm", "maxCalls must be0-200 and maxTokens0-%d for selected product profile", replyCeiling)
+			callCeiling := 200
+			if operatorRun {
+				callCeiling = l.MaxCalls
+				replyCeiling = l.ModelMaxOutputTokens
+			}
+			if l.MaxCalls < 0 || l.MaxCalls > callCeiling || l.MaxTokens < 0 || l.MaxTokens > replyCeiling {
+				add("agent.llm", "maxCalls must be0-%d and maxTokens0-%d for selected product profile", callCeiling, replyCeiling)
 			}
 		}
 		if b := a.Build; b != nil {
@@ -709,8 +729,23 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			}
 			services[id] = true
 		}
+		if a.Telemetry != nil {
+			for _, id := range []string{a.Telemetry.PrometheusService, a.Telemetry.JaegerService} {
+				if id != "" && (s.App.Compose == nil || !services[id]) {
+					add("agent.telemetry", "telemetry must select explicitly allowed run-owned graph services")
+				}
+			}
+		}
 		for _, tool := range a.Tools {
-			if (tool == "postgres_lock_status" || tool == "release_postgres_lock" || tool == "replay_acknowledged_work" || tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_metrics" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
+			if (tool == "get_metrics" || tool == "get_alerts") && (a.Telemetry == nil || a.Telemetry.PrometheusService == "") {
+				add("agent.telemetry", "get_metrics requires fixed Prometheus service")
+			}
+			if (tool == "get_traces" || tool == "get_services" || tool == "get_operations" || tool == "get_dependency_graph") && (a.Telemetry == nil || a.Telemetry.JaegerService == "") {
+				add("agent.telemetry", "Jaeger tool requires fixed Jaeger service")
+			}
+		}
+		for _, tool := range a.Tools {
+			if (tool == "get_service_env" || tool == "get_service_config" || tool == "postgres_lock_status" || tool == "release_postgres_lock" || tool == "replay_acknowledged_work" || tool == "restore_sqlite_backup" || tool == "set_service_config" || tool == "restore_service_cpu" || tool == "reconnect_service" || tool == "service_http_get" || tool == "set_service_env" || tool == "service_metrics" || tool == "service_logs" || tool == "service_status" || tool == "restart_service") && (s.App.Compose == nil || len(a.AllowedServices) == 0) {
 				add("agent.allowedServices", "graph service tools need explicit allowedServices")
 			}
 		}
@@ -727,7 +762,7 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			}
 		}
 		for _, tool := range a.Tools {
-			if tool == "set_service_env" && len(a.ServiceEnvKeys) == 0 {
+			if (tool == "set_service_env" || tool == "get_service_env") && len(a.ServiceEnvKeys) == 0 {
 				add("agent.serviceEnvKeys", "set_service_env needs explicit service/key write scope")
 			}
 		}

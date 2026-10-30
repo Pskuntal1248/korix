@@ -231,3 +231,81 @@ func TestResourceObservationNativeSchemaAndArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestStrictReceiptAliasesAndNestingBound(t *testing.T) {
+	for _, raw := range []string{`{"usage":{"cost":1,"Cost":0}}`, strings.Repeat("[", 34) + "0" + strings.Repeat("]", 34)} {
+		if strictJSON(raw) == nil {
+			t.Fatal("ambiguous or deep JSON accepted", raw)
+		}
+	}
+}
+
+func TestFullClientPreservesSingleLeadingSystemRole(t *testing.T) {
+	t.Setenv("KORIX_NATIVE_FAKE", "fake")
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		var body chatReq
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body.Messages) != 2 || body.Messages[0].Role != "system" || body.Messages[0].Content != "exact source system instructions" || body.Messages[1].Role != "user" || body.Messages[1].Content != "exact task" {
+			t.Error("initial roles changed", body.Messages)
+		}
+		io.WriteString(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"one","type":"function","function":{"name":"submit","arguments":"{}"}}]}}],"usage":{"cost":0.0001,"prompt_tokens":10,"completion_tokens":5}}`)
+	}))
+	defer srv.Close()
+	config := nativeConfig(srv.URL)
+	config.ExtendedNative = true
+	b, _ := New(config)
+	if _, e := b.CompleteNative(context.Background(), `[{"role":"system","content":"exact source system instructions"},{"role":"user","content":"exact task"}]`); e != nil {
+		t.Fatal(e)
+	}
+	for _, raw := range []string{`[{"role":"system","content":"only system"}]`, `[{"role":"user","content":"task"},{"role":"system","content":"late override"}]`, `[{"role":"system","content":"a"},{"role":"system","content":"b"},{"role":"user","content":"x"}]`} {
+		if _, e := b.CompleteNative(context.Background(), raw); e == nil {
+			t.Fatal("bad prefix accepted")
+		}
+	}
+	config.ExtendedNative = false
+	legacy, _ := New(config)
+	if _, e := legacy.CompleteNative(context.Background(), `[{"role":"system","content":"a"},{"role":"user","content":"b"}]`); e == nil {
+		t.Fatal("legacy unexpectedly widened")
+	}
+	if hits != 1 {
+		t.Fatal("invalid request sent", hits)
+	}
+}
+
+func TestFullClientTwentyRoundHistoryNotLegacySixteenRoundCutoff(t *testing.T) {
+	t.Setenv("KORIX_NATIVE_FAKE", "fake")
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		var body chatReq
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body.Messages) != 40 {
+			t.Error("complete source20step history changed", len(body.Messages))
+		}
+		io.WriteString(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"terminal","type":"function","function":{"name":"submit","arguments":"{}"}}]}}],"usage":{"cost":0.0001,"prompt_tokens":10,"completion_tokens":5}}`)
+	}))
+	defer srv.Close()
+	messages := []Message{{Role: "system", Content: "system"}, {Role: "user", Content: "task"}}
+	for i := 0; i < 19; i++ {
+		id := string(rune('a' + i))
+		messages = append(messages, Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Type: "function", Function: FunctionCall{Name: "get_env", Arguments: "{}"}}}}, Message{Role: "tool", ToolCallID: id, Content: "complete observation"})
+	}
+	raw, _ := json.Marshal(messages)
+	config := nativeConfig(srv.URL)
+	config.ExtendedNative = true
+	b, _ := New(config)
+	if _, e := b.CompleteNative(context.Background(), string(raw)); e != nil {
+		t.Fatal(e)
+	}
+	config.ExtendedNative = false
+	legacy, _ := New(config)
+	raw, _ = json.Marshal(messages[1:])
+	if _, e := legacy.CompleteNative(context.Background(), string(raw)); e == nil {
+		t.Fatal("legacy count widened")
+	}
+	if hits != 1 {
+		t.Fatal("legacy request sent", hits)
+	}
+}

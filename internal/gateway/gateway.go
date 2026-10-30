@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ const (
 	ToolWriteFile           = "write_file"
 	ToolLogs                = "logs"
 	ToolAppStatus           = "app_status"
+	ToolBenchmarkStatus     = "benchmark_status"
 	ToolAppMetrics          = "app_metrics"
 	ToolHTTPGet             = "http_get"
 	ToolGetEnv              = "get_env"
@@ -58,7 +60,7 @@ const (
 	ToolLLM = "llm"
 )
 
-var known = map[string]bool{ToolAppMetrics: true, ToolAppStatus: true, ToolPostgresLockStatus: true, ToolReleasePostgresLock: true, ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
+var known = map[string]bool{"get_alerts": true, "wait_tool": true, "get_service_env": true, "get_service_config": true, "get_metrics": true, "get_traces": true, "get_services": true, "get_operations": true, "get_dependency_graph": true, ToolBenchmarkStatus: true, ToolAppMetrics: true, ToolAppStatus: true, ToolPostgresLockStatus: true, ToolReleasePostgresLock: true, ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
 	ToolReplayAcknowledged: true, ToolRestoreSQLite: true, ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceMetrics: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
@@ -71,13 +73,14 @@ type Request struct {
 
 // Limits bound what one call may cost. Zero values take the defaults.
 type Limits struct {
-	MaxCommand  int           // bytes of a shell command
-	MaxWrite    int           // bytes written by write_file
-	MaxOutput   int           // bytes returned to the agent
-	CallTimeout time.Duration // deadline for one call
-	MaxCalls    int           // calls (including refused and malformed ones) per run
-	MaxPrompt   int           // bytes of one llm prompt
-	MaxLLMCalls int           // llm completions per run (each may cost money or quota)
+	MaxCommand   int           // bytes of a shell command
+	MaxWrite     int           // bytes written by write_file
+	MaxOutput    int           // bytes returned to the agent
+	CallTimeout  time.Duration // deadline for one non-model call
+	ModelTimeout time.Duration // explicit family model-call hard bound; zero uses CallTimeout
+	MaxCalls     int           // calls (including refused and malformed ones) per run
+	MaxPrompt    int           // bytes of one llm prompt
+	MaxLLMCalls  int           // llm completions per run (each may cost money or quota)
 }
 
 const (
@@ -169,6 +172,9 @@ func (p *Policy) Check(r Request) error {
 		return deny("tool %q is not in this scenario's allowlist", r.Tool)
 	}
 	l := p.Limits
+	if telemetryTool(r.Tool) {
+		return checkTelemetry(r)
+	}
 	switch r.Tool {
 	case ToolShell:
 		c := r.Args["command"]
@@ -211,6 +217,18 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != 1 {
 			return deny("llm needs exactly one of prompt or messages")
 		}
+		if body, ok := r.Args["anthropic"]; ok {
+			if strings.TrimSpace(body) == "" || len(body) > l.MaxPrompt {
+				return deny("bounded native envelope required")
+			}
+			return nil
+		}
+		if mode, ok := r.Args["preflight"]; ok {
+			if mode != "text" && mode != "tool" {
+				return deny("fixed preflight mode required")
+			}
+			return nil
+		}
 		v, ok := r.Args["prompt"]
 		if !ok {
 			v, ok = r.Args["messages"]
@@ -227,6 +245,18 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != count || len(r.Args["path"]) > 200 || !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`).MatchString(r.Args["path"]) || path.Clean(r.Args["path"]) != r.Args["path"] || strings.HasPrefix(r.Args["path"], "../") || len(r.Args["content"]) > 65536 || strings.ContainsRune(r.Args["content"], 0) {
 			return deny("source tool requires bounded declared relative path/content")
 		}
+	case "wait_tool":
+		if len(r.Args) != 1 {
+			return deny("one wait duration required")
+		}
+		n, e := strconv.Atoi(r.Args["seconds"])
+		if e != nil || n < 0 || n > 120 {
+			return deny("wait seconds 0..120 required")
+		}
+	case "get_service_env", "get_service_config":
+		if len(r.Args) != 2 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) {
+			return deny("fixed service/key required")
+		}
 	case ToolSetServiceConfig, ToolSetServiceEnv:
 		if len(r.Args) != 3 || !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`).MatchString(r.Args["service"]) || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(r.Args["key"]) || strings.HasPrefix(strings.ToUpper(r.Args["key"]), "KORIX_") || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
 			return deny("service config needs bounded service/key/value")
@@ -239,17 +269,17 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != 2 || diagnosis.Valid(r.Args["component"], r.Args["cause"]) != nil {
 			return deny("diagnosis requires component/cause labels")
 		}
-	case ToolAppMetrics, ToolAppStatus, ToolLogs, ToolRebuildApp, ToolGetEnv, ToolRestartApp, ToolSubmit:
+	case ToolBenchmarkStatus, ToolAppMetrics, ToolAppStatus, ToolLogs, ToolRebuildApp, ToolGetEnv, ToolRestartApp, ToolSubmit:
 		if len(r.Args) != 0 {
 			return deny("tool accepts no arguments")
 		}
 	case ToolSetEnv:
 		k := r.Args["key"]
-		if k == "" || strings.ContainsAny(k, "=\x00") || strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
+		if len(r.Args) != 2 || !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(k) || strings.HasPrefix(strings.ToUpper(k), "KORIX_") {
 			return deny("invalid or reserved environment variable name")
 		}
-		if strings.ContainsRune(r.Args["value"], 0) {
-			return deny("value contains a NUL byte")
+		if _, present := r.Args["value"]; !present || len(r.Args["value"]) > 4096 || strings.ContainsRune(r.Args["value"], 0) {
+			return deny("explicit bounded value required, without NUL bytes")
 		}
 	}
 	return nil

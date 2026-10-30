@@ -28,7 +28,8 @@ def controller(path):
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
         raise ValueError('private owned controller socket required')
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
-        connection.settimeout(30)
+        from .mini_profile import model_transport_seconds
+        connection.settimeout(model_transport_seconds(os.environ))
         connection.connect(path)
         with connection.makefile('r',encoding='utf-8') as reader,connection.makefile('w',encoding='utf-8') as writer:
             yield Channel(reader,writer)

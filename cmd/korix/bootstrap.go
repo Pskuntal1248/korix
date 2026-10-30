@@ -86,6 +86,11 @@ func (p osDockerProbe) Leftovers(ctx context.Context, runID string) ([]string, e
 var admitMeasurement = capacity.AdmitMeasurement
 
 var probeBootstrapHost = capacity.ProbeLive
+var observeBootstrapDisk = capacity.ObserveDisk
+var bootstrapResourceRead capacity.CommandRunner = func(c context.Context, a ...string) ([]byte, error) {
+	raw, e := dockercli.OSResourceRead(c, a...)
+	return []byte(raw), e
+}
 
 // newBaselineScenario builds the measurement scenario; tests stub it to
 // shrink the bounded phase windows.
@@ -158,6 +163,8 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 	expProfile := fs.String("experiment-profile", "", "emitted experiment profile YAML the measurement must bind; the measured app setup, source inputs and declared load window come from this exact profile")
 	profileSHA := fs.String("confirmed-profile-digest", "", "SHA-256 of the emitted experiment profile file the owner reviewed (required with --experiment-profile)")
 	bstatus := fs.Int("business-status", 200, "expected HTTP status on the business path")
+	probeImage := fs.String("capacity-probe-image-id", "", "already-local operator-trusted df-capable immutable image; no pull")
+	confirmProbe := fs.Bool("confirm-capacity-readonly-helper", false, "explicitly allow bounded helper read-only daemon-root mount and verified cleanup")
 	diskEvidence := fs.String("capacity-evidence", "", "fresh explicit disk capability artifact (within60seconds)")
 	exclusive := fs.Bool("exclusive-experiment", false, "declare no other workloads; app runtime RAM cap enforced")
 	acceptBuild := fs.Bool("accept-build-resource-limits", false, "acknowledge build/pulls are duration-bounded but not aggregate RAM/disk-capped; disk is observed, not reserved")
@@ -281,6 +288,35 @@ func bootstrapCmd(args []string, out, errw io.Writer) int {
 	rep["inputs_sha256"] = inSHA
 
 	host := probeBootstrapHost()
+	if *probeImage != "" || *confirmProbe {
+		if *probeImage == "" || !*confirmProbe || *diskEvidence != "" || !*exclusive || !*acceptBuild {
+			fmt.Fprintln(errw, "inline capacity probe needs immutable local image, explicit readonly helper confirmation, exclusive experiment and accepted build limits; cannot mix capacity-evidence")
+			return 3
+		}
+		if host.Docker == nil || host.Docker.DaemonID == "" {
+			fmt.Fprintln(errw, "Docker identity unavailable for capacity probe")
+			return 3
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		name := fmt.Sprintf("korix-capacity-%d", time.Now().UnixNano())
+		free, probeErr := observeBootstrapDisk(ctx, bootstrapResourceRead, *probeImage, host.Docker.DataRoot, name)
+		cancel()
+		if probeErr != nil {
+			fmt.Fprintln(errw, probeErr)
+			return 3
+		}
+		observation := capacity.DiskEvidence{Version: "korix/disk-observation-v1", ObservedAt: time.Now().UTC(), Host: capacity.Fingerprint(host), FreeMiB: free, ImageID: *probeImage, CleanupVerified: true}
+		// Re-probe admission usage and daemon identity after helper cleanup. Changing
+		// the daemon invalidates the disk observation rather than borrowing old data.
+		refreshed := probeBootstrapHost()
+		var bindErr error
+		host, bindErr = capacity.BindDiskEvidence(refreshed, observation, time.Now())
+		if bindErr != nil {
+			fmt.Fprintln(errw, bindErr)
+			return 3
+		}
+		rep["capacity_disk_observation"] = observation
+	}
 	if *diskEvidence != "" {
 		var bindErr error
 		host, bindErr = capacity.ReadDiskEvidence(host, *diskEvidence)

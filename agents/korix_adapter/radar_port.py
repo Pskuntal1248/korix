@@ -38,7 +38,7 @@ class RadarPort:
    self.sequence+=1
    event={'sequence':self.sequence,'operation':name,'service':args.get('service','app'),'status':'unconfirmed'};self.events.append(event)
    try:response=self.channel.call(routes[name],args)
-   except (ValueError,RuntimeError,OSError):self.stopped=True;raise RuntimeError('controller action unconfirmed; do not retry') from None
+   except Exception:self.stopped=True;raise RuntimeError('controller action unconfirmed; do not retry') from None
    if not isinstance(response,dict) or response.get('ok') is not True:self.stopped=True;event['status']='refused';raise RuntimeError('controller refused; stop scoped port')
    output=response.get('output','')
    if not isinstance(output,str) or len(output.encode())>16384:self.stopped=True;raise RuntimeError('complete bounded output required')

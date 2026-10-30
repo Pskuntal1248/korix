@@ -65,12 +65,18 @@ func inspectExperimentCmd(args []string, out, errw io.Writer) int {
 			return err
 		}
 		defer f.Close()
-		d := json.NewDecoder(io.LimitReader(f, (4<<20)+1))
-		if err = d.Decode(target); err != nil {
+		raw, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
+		if err != nil {
 			return err
 		}
-		if d.Decode(new(any)) != io.EOF {
-			return errors.New("one evidence object required")
+		if len(raw) > 4<<20 {
+			return errors.New("bounded evidence required")
+		}
+		if err = validateEvidenceJSON(raw); err != nil {
+			return err
+		}
+		if err = json.Unmarshal(raw, target); err != nil {
+			return err
 		}
 		return nil
 	}

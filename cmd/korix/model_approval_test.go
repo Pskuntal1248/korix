@@ -241,3 +241,79 @@ func TestExplicitAggregateTokenAllowanceSeparateFromReplyCap(t *testing.T) {
 		t.Fatal("negative aggregate tokens accepted")
 	}
 }
+
+func TestModelApprovalKeyExposureSeparateFromSingleRunBudget(t *testing.T) {
+	a, p, now := approvalFixture(t)
+	a.MaxKeyRemainingUSD = .50
+	if err := a.match(a.ProjectID, p, now); err != nil {
+		t.Fatal(err)
+	}
+	a.apply(&p)
+	if p.Agent.LLM.MaxCostUSD != .05 || p.Agent.LLM.MaxCalls != 10 {
+		t.Fatal("credential ceiling raised run allowance")
+	}
+	a.MaxRunUSD = .50
+	if a.validate(now) == nil {
+		t.Fatal("larger run approval bypassed bounded contract")
+	}
+	a.MaxRunUSD = .05
+	a.MaxKeyRemainingUSD = .01
+	if a.validate(now) == nil {
+		t.Fatal("credential cap below run accepted")
+	}
+}
+
+func TestKeyExposurePolicyRejectsNonfiniteAndOversizedValues(t *testing.T) {
+	for _, ceiling := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -.1, 5.01} {
+		a, _, now := approvalFixture(t)
+		a.MaxKeyRemainingUSD = ceiling
+		if a.validate(now) == nil {
+			t.Fatal("invalid credential exposure accepted", ceiling)
+		}
+	}
+}
+
+func TestExplicitOperatorScopeIsSeparateBoundToOwnerProfileAndDoesNotGrantExecution(t *testing.T) {
+	a, p, now := approvalFixture(t)
+	a.Scope = "operator-run"
+	a.Owner = a.ProjectID
+	a.MaxCalls = 1000
+	a.MaxTokens = 32000
+	a.MaxTotalTokens = 5000000
+	a.MaxRunUSD = 25
+	a.MaxKeyRemainingUSD = 25
+	a.ModelContextTokens = 200000
+	a.ModelMaxOutputTokens = 64000
+	a.MaxSteps = p.Agent.MaxSteps
+	a.MaxSeconds = int(p.Limits.Agent.Duration / time.Second)
+	if a.MaxSteps < 1 {
+		p.Agent.MaxSteps = 1000
+		a.MaxSteps = 1000
+	}
+	if a.MaxSeconds < 1 {
+		p.Limits.Agent.Duration = 1800 * time.Second
+		a.MaxSeconds = 1800
+	}
+	digest, e := modelProfileSHA(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a.ProfileSHA256 = digest
+	if e := a.match(a.ProjectID, p, now); e != nil {
+		t.Fatal(e)
+	}
+	a.Owner = "another-owner"
+	if a.match(a.ProjectID, p, now) == nil {
+		t.Fatal("cross-owner match")
+	}
+	a.Owner = a.ProjectID
+	a.Scope = "developer-test"
+	if a.validate(now) == nil {
+		t.Fatal("operator limits inherited by test grant")
+	}
+	a.Scope = "operator-run"
+	a.apply(&p)
+	if p.Agent.LLM.RunScope != "operator-run" || p.Agent.LLM.MaxCalls != 1000 || p.Agent.LLM.MaxCostUSD != 25 {
+		t.Fatal("operator policy lost")
+	}
+}

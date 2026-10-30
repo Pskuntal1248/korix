@@ -10,3 +10,10 @@ class MiniProfileTests(unittest.TestCase):
   for env in [{'KORIX_PRODUCT_PROFILE':'codex'},{'KORIX_PRODUCT_PROFILE':'sregym-mini-sre'},{'KORIX_PRODUCT_PROFILE':'sregym-mini-sre','KORIX_AGENT_MAX_STEPS':'80','KORIX_AGENT_SECONDS':'nan'},{'KORIX_PRODUCT_PROFILE':'sregym-mini-sre','KORIX_AGENT_MAX_STEPS':'80','KORIX_AGENT_SECONDS':'1801'}]:
    with self.assertRaises(ValueError):controls(env)
 if __name__=='__main__':unittest.main()
+
+class ModelTimeoutTests(unittest.TestCase):
+ def test_source_hard_deadline_not_legacy_socket_30s(self):
+  from korix_adapter.mini_profile import model_transport_seconds
+  self.assertEqual(model_transport_seconds({}),30.)
+  self.assertEqual(model_transport_seconds({'KORIX_PRODUCT_PROFILE':'sregym-mini-sre','KORIX_AGENT_MAX_STEPS':'80','KORIX_AGENT_SECONDS':'1800'}),665.)
+  self.assertEqual(model_transport_seconds({'KORIX_PRODUCT_PROFILE':'sregym-mini-sre','KORIX_AGENT_MAX_STEPS':'80','KORIX_AGENT_SECONDS':'5'}),10.)

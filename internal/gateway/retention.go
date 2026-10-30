@@ -74,7 +74,7 @@ func retentionValue(v any, depth int) any {
 					continue
 				}
 				f, _ := c["function"].(map[string]any)
-				if f["name"] == ToolGetEnv {
+				if f["name"] == ToolGetEnv || f["name"] == "get_service_env" || f["name"] == "get_service_config" {
 					id, _ := c["id"].(string)
 					envCalls[id] = true
 				}
@@ -115,7 +115,7 @@ func RetainedTrace(row TraceEvent) TraceEvent {
 	}
 	if row.Response != nil {
 		r := *row.Response
-		if row.Tool == ToolGetEnv {
+		if row.Tool == ToolGetEnv || row.Tool == "get_service_env" || row.Tool == "get_service_config" {
 			r.Output = "<withheld: environment values>"
 		} else {
 			r.Output = RetentionText(r.Output)

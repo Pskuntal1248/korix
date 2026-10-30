@@ -122,3 +122,20 @@ func TestHTTPObservationPolicy(t *testing.T) {
 		t.Fatal("path leaked in audit")
 	}
 }
+
+func TestSingleAppEnvMutationUsesExactBoundedSchema(t *testing.T) {
+	p := pol(t, []string{ToolSetEnv}, nil)
+	for _, args := range []map[string]string{
+		{"key": "MODE"}, {"key": "MODE", "value": "ok", "service": "other"},
+		{"key": "MODE", "value": strings.Repeat("x", 4097)},
+		{"key": strings.Repeat("A", 129), "value": "ok"}, {"key": "bad-key", "value": "ok"},
+		{"key": "0MODE", "value": "ok"},
+	} {
+		if err := p.Check(Request{Tool: ToolSetEnv, Args: args}); err == nil {
+			t.Fatal("unsafe schema accepted", args)
+		}
+	}
+	if err := p.Check(Request{Tool: ToolSetEnv, Args: map[string]string{"key": "MODE", "value": ""}}); err != nil {
+		t.Fatal("explicit empty value should remain permitted", err)
+	}
+}

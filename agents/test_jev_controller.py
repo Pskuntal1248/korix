@@ -22,9 +22,12 @@ class JevControllerTests(unittest.TestCase):
   c=Channel();j=JevController(SOURCE,c,'opaque-run-1',CATALOG)
   r=j.call('jev_plan',{'observations':{'status':'unhealthy'},'tests':self.candidates()});self.assertEqual(r['usage'],{'input_tokens':None,'output_tokens':None});self.assertEqual(r['guidance']['tests'][0]['id'],'test_1')
   r=j.call('jev_review_submit',{'stage':'mitigation','observations':{},'diagnosis':'bad config','applied_action':'set config'});self.assertEqual(r['status'],'accepted');self.assertIsNone(r['repair_passed']);self.assertEqual(c.calls[-1],('submit',{}));before=len(c.calls)
-  j.call('jev_review_submit',{'stage':'mitigation','observations':{},'diagnosis':'bad config','applied_action':'set config'});self.assertEqual(len(c.calls),before)
+  with self.assertRaises(RuntimeError):j.call('jev_review_submit',{'stage':'mitigation','observations':{},'diagnosis':'bad config','applied_action':'set config'})
+  self.assertEqual(len(c.calls),before)
  def test_refusal_no_submit_no_blind_retry(self):
   c=Channel();c.refuse=True;j=JevController(SOURCE,c,'opaque-run-1',CATALOG)
+  with self.assertRaises(RuntimeError):j.call('jev_plan',{'observations':{},'tests':self.candidates()})
+  self.assertEqual([n for n,a in c.calls],['app_status','llm'])
   with self.assertRaises(RuntimeError):j.call('jev_plan',{'observations':{},'tests':self.candidates()})
   self.assertEqual([n for n,a in c.calls],['app_status','llm'])
  def test_replan_required_and_no_arbitrary_tool_dispatch(self):
@@ -65,3 +68,31 @@ class JevPackageTests(unittest.TestCase):
    self.assertFalse((target/'Dockerfile').exists());self.assertTrue((target/'upstream/LICENSE.txt').exists())
 
 if __name__=='__main__':unittest.main()
+
+class GraphJevTests(unittest.TestCase):
+ def test_fixed_graph_snapshot_never_falls_back_to_primary_app(self):
+  from pathlib import Path
+  import json
+  from korix_adapter.jev_controller import JevController
+  source=Path(__file__).parent/'upstream_sregym'
+  tools=[{'name':n,'description':n,'inputSchema':{}} for n in ['service_status','submit']]
+  calls=[]
+  class C:
+   def call(self,n,a):calls.append((n,a));return {'ok':True,'output':'{"running":false,"status":"exited"}'}
+  j=JevController(source,C(),'opaque-run-1',tools,service='db')
+  snapshot=j.jev.snapshot('opaque-run-1');self.assertIn('declared service',snapshot['kind']);self.assertEqual(calls,[('service_status',{'service':'db'})])
+  with self.assertRaises(ValueError):JevController(source,C(),'opaque-run-1',tools,service='../db')
+  with self.assertRaises(ValueError):JevController(source,C(),'opaque-run-1',tools)
+  self.assertEqual(len(calls),1)
+
+class EvaluatorUnknownTests(unittest.TestCase):
+ def test_malformed_or_unexpected_model_receipt_never_retries(self):
+  from korix_adapter.jev_controller import Evaluator
+  for response in [[],None,{'ok':False},{'ok':True,'output':'bad'},{'ok':True,'output':'{}'}]:
+   class Broken:
+    def __init__(self):self.calls=0
+    def call(self,*args):self.calls+=1;return response
+   c=Broken();e=Evaluator(c)
+   for _ in range(2):
+    with self.assertRaises(RuntimeError):e({}, {})
+   self.assertEqual(c.calls,1)

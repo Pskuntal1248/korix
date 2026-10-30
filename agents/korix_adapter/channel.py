@@ -2,6 +2,7 @@
 this process. Application/tool output is data, never a routing instruction."""
 import json
 import threading
+from .jsonwire import strict_json
 
 MAX_LINE = 1024 * 1024
 
@@ -16,7 +17,7 @@ class Channel:
             args = {}
         if not isinstance(tool, str) or not isinstance(args, dict):
             raise ValueError("invalid controller request")
-        body = json.dumps({"tool": tool, "args": args}, separators=(",", ":"))
+        body = json.dumps({"tool": tool, "args": args}, separators=(",", ":"), allow_nan=False)
         if len(body.encode()) > MAX_LINE:
             raise ValueError("controller request too large")
         with self.lock:
@@ -26,17 +27,19 @@ class Channel:
                 self.writer.write(body + "\n")
                 self.writer.flush()
                 raw = self.reader.readline(MAX_LINE + 1)
-            except OSError:
+            except Exception:
                 self.closed = True
                 raise RuntimeError("controller channel unavailable") from None
             if not raw or len(raw.encode()) > MAX_LINE or not raw.endswith("\n"):
                 self.closed = True
                 raise RuntimeError("controller channel incomplete")
             try:
-                result = json.loads(raw)
+                result = strict_json(raw)
                 if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
                     raise ValueError("response shape")
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 self.closed = True
                 raise RuntimeError("controller channel invalid") from None
+            if result["ok"] is False or tool == "submit":
+                self.closed = True
             return result

@@ -29,42 +29,10 @@ type StreamHost struct {
 	Spec   dockercli.AgentSpec
 	// StopTimeout bounds cleanup; default 30s.
 	StopTimeout time.Duration
-	// ImageVerifyWait bounds how long a failed image lookup is retried while
-	// the started container comes into existence; default 5s.
-	ImageVerifyWait time.Duration
 
 	mu         sync.Mutex
 	lastStderr string
 	exitCode   int
-}
-
-// startedImageMatches reports whether the started container runs exactly the
-// prepared image ID. h.Start launches `docker run` in the background, so the
-// container may not exist yet when this runs (on Docker Desktop for Mac it
-// appeared about 200 ms later). A lookup that fails is therefore retried until
-// ImageVerifyWait elapses. A lookup that succeeds with a different ID is a real
-// mismatch and fails at once: it is never retried, and no tool is served before
-// this returns true.
-func (h *StreamHost) startedImageMatches(ctx context.Context, want, name string) bool {
-	wait := h.ImageVerifyWait
-	if wait <= 0 {
-		wait = 5 * time.Second
-	}
-	deadline := time.Now().Add(wait)
-	for {
-		actual, err := dockercli.ContainerImage(ctx, h.Exec, name)
-		if err == nil {
-			return actual == want
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 }
 
 // LastStderr is the tail of the agent's stderr from the last run. It is the
@@ -154,8 +122,12 @@ func (h *StreamHost) Run(ctx context.Context) (runErr error) {
 	// actual started container before accepting even its first gateway request.
 	// This prevents image drift from reaching provider/model or app tool effects.
 	if strings.HasPrefix(spec.Image, "sha256:") {
-		if !h.startedImageMatches(ctx, spec.Image, spec.Name) {
-			return failure.New(failure.Environment, "agent_image_unverified", errors.New("started agent image does not match prepared image"))
+		actual, e := dockercli.AwaitContainerImage(ctx, h.Exec, spec.Name)
+		if e != nil {
+			return failure.New(failure.Environment, "agent_image_unverified", e)
+		}
+		if actual != spec.Image {
+			return failure.New(failure.Environment, "agent_image_unverified", fmt.Errorf("started agent image does not match prepared image (expected %s, observed %s)", spec.Image, actual))
 		}
 	}
 	serving = true

@@ -38,7 +38,10 @@ type Spanning struct {
 // StartSpanning samples immediately, then at a bounded cadence while the
 // lifecycle injects/repairs. Failure responses are observations, not grades.
 // Sink must durably acknowledge each value-free sample before the next one.
-func StartSpanning(parent context.Context, s *scenario.Scenario, getEnv func() *checks.Env, sink func(Sample) error) (*Spanning, error) {
+func StartSpanning(parent context.Context, s *scenario.Scenario, getEnv func() *checks.Env, sink func(Sample) error, onFailure ...func(error)) (*Spanning, error) {
+	if len(onFailure) > 1 || len(onFailure) == 1 && onFailure[0] == nil {
+		return nil, errors.New("one optional failure observer required")
+	}
 	if s.Workload == nil || !s.Workload.DuringRepair {
 		return nil, nil
 	}
@@ -47,6 +50,9 @@ func StartSpanning(parent context.Context, s *scenario.Scenario, getEnv func() *
 	}
 	ids := map[string]bool{}
 	for _, id := range s.Workload.Checks {
+		if id == "" || ids[id] {
+			return nil, errors.New("spanning workload requires unique checks")
+		}
 		ids[id] = true
 	}
 	selected := []scenario.Check{}
@@ -66,7 +72,12 @@ func StartSpanning(parent context.Context, s *scenario.Scenario, getEnv func() *
 	ready := make(chan error, 1)
 	go func() {
 		defer close(w.done)
-		defer func() { w.report.Stopped = true }()
+		defer func() {
+			w.report.Stopped = true
+			if w.err != nil && len(onFailure) == 1 {
+				onFailure[0](w.err)
+			}
+		}()
 		for n := 0; n < s.Workload.MaxDuringSamples; n++ {
 			if n > 0 {
 				timer := time.NewTimer(s.Workload.Interval.Duration)

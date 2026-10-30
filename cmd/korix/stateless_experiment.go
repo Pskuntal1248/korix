@@ -29,8 +29,25 @@ func statelessExperimentSupported(s *scenario.Scenario) error {
 		s = resolved
 	}
 
-	if s == nil || s.Mode != scenario.ModeCustomFault || s.Agent == nil || s.Agent.Runtime != "command" || s.Agent.Build == nil || s.App.Compose != nil || s.App.Source != nil || s.App.Data != nil || s.App.Config != nil || len(s.App.WritablePaths) != 0 || s.Workload != nil || s.Benchmark != nil {
-		return errors.New("supported subset: custom_fault stateless single image/build app, command agent build, no data/config/source/graph/workload")
+	if s == nil || s.Mode != scenario.ModeCustomFault || s.Agent == nil || s.Agent.Runtime != "command" || s.Agent.Build == nil || s.App.Compose != nil || s.App.Source != nil || s.App.Data != nil || s.App.Config != nil || len(s.App.WritablePaths) != 0 || s.Benchmark != nil {
+		return errors.New("supported subset: custom_fault stateless single image/build app, command agent build, no data/config/source/graph")
+	}
+	// Read-only, controller-owned HTTP sampling introduces no reset state.
+	// The whole scenario/workload remains in the bound digest and each attempt
+	// starts fresh counters/sinks. Never admit a stateful workload via this gate.
+	if s.Workload != nil {
+		if err := s.Validate(); err != nil {
+			return errors.New("finite read-only workload bounds invalid")
+		}
+		selected := map[string]bool{}
+		for _, id := range s.Workload.Checks {
+			selected[id] = true
+		}
+		for _, check := range s.Checks {
+			if selected[check.ID] && (check.Type != scenario.CheckHTTP || check.Target != "" && check.Target != "app") {
+				return errors.New("finite workload requires read-only single-app HTTP checks")
+			}
+		}
 	}
 	if s.Diagnosis != nil && s.Diagnosis.Component != "app" {
 		return errors.New("single app diagnosis component must be app")

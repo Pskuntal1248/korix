@@ -275,3 +275,56 @@ Parser/copy/fingerprint and backend current/reset tests cover negative forms and
 argument preservation. Docker remains simulated here, not new runtime proof.
 This does not add entrypoint override, profiles, shell expansion, generic
 existing-Compose support or source/file editing and rebuild repair.
+
+
+## Explicit bootstrap capacity observation
+
+The default live probe never infers Docker VM free disk from the host filesystem.
+`bootstrap` now accepts an optional combined observation path:
+`--capacity-probe-image-id sha256:... --confirm-capacity-readonly-helper
+--exclusive-experiment --accept-build-resource-limits`.
+The image must already be local, operator-trusted and df-capable. No image is
+pulled. The confirmation permits a new bounded, networkless, read-only helper
+with Docker's data-root path mounted read-only at `/probe`, solely to execute
+`df -Pk /probe`. Even read-only access exposes the daemon root to that image;
+do not use an untrusted image. No credentials, names or file contents are
+recorded. Numeric space, image identity, daemon fingerprint and cleanup evidence
+are retained in the private measurement report. The helper is removed and its
+absence checked even on failure. Afterwards admission usage/identity is probed
+again. A changed daemon, stale/missing data or uncertain cleanup refuses.
+
+This does not reserve or quota disk, prove host exclusivity or cap image builds,
+pulls and daemon overhead. The exclusive declaration is operator policy, not an
+automatic observation. The build-risk flag acknowledges those uncapped phases;
+only app runtime memory has the stated hard cap. It produces a measurement
+candidate, not a scored run. No helper runs by default and routine Docker test
+permission does not imply this new daemon-root exposure. The older explicit
+`capacity-probe` plus fresh `--capacity-evidence` route remains available; it
+cannot be mixed with the inline option. Desktop bind restrictions may refuse
+the observation, in which case capacity stays unknown.
+
+The published live baseline fixture does not supply this evidence/policy and
+therefore correctly refuses on unknown capacity. It must not be labeled a
+healthy-app failure or patched to assume fit. Successful positive live baseline
+acceptance remains open until the explicit observation and policy are approved
+and tested on the target daemon.
+
+### Explicit positive Docker live baseline
+
+The `dockerlive` test tag alone does not approve a daemon-root disk probe,
+exclusive use of Docker, or uncapped build/cache growth. The positive baseline
+requires `KORIX_LIVE_EXCLUSIVE_EXPERIMENT=1` and
+`KORIX_LIVE_ACCEPT_BUILD_RESOURCE_LIMITS=1`, plus exactly one evidence route:
+
+- `KORIX_LIVE_CAPACITY_EVIDENCE`: a fresh disk observation file bound to this
+  Docker daemon. Bootstrap validates its contents and freshness.
+- `KORIX_LIVE_CAPACITY_PROBE_IMAGE_ID`: an immutable, already-local `sha256:...`
+  image, together with `KORIX_LIVE_CONFIRM_CAPACITY_READONLY_HELPER=1`.
+  This explicitly allows the bounded no-network, no-pull, read-only helper to
+  mount the daemon-reported Docker root at `/probe` and run `df -Pk /probe`.
+  Cleanup and helper absence must be confirmed before admission proceeds.
+
+Do not set these variables merely to make a failing test green. Obtain the
+operator's approval for this exact exposure and the exclusive/build policies.
+Missing or mixed evidence fails the positive test without starting a helper
+or baseline. This is not a skip or a relaxation of unknown-capacity refusal.

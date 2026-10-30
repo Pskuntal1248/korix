@@ -16,6 +16,11 @@ PROFILES={
 for family in ['autosubmit','claudecode','claudecode_radar','codex','copilot','cursor','demo','geminicli','harness','opencode','tierzero']:
  PROFILES[family]={'agent_seconds':1800,'reply_token_cap':None,'source':['main.py'],'note':'No uniform shared token/call budget established by targeted wrapper review; vendor/host controls need separate mapping.'}
 
+# These wrappers wait on their child without an inner per-call/token budget.
+# Their300s ready-stage waits are not the experiment's model-call deadline.
+for family in ['codex','copilot','geminicli','opencode']:
+ PROFILES[family].update(source=['main.py',f'clients/{family}/driver.py',f'clients/{family}/{family}_agent.py'],ready_stage_wait_seconds=300,wrapper_child_timeout=None,wrapper_reply_token_cap=None,wrapper_model_call_cap=None,note='Pinned wrapper process.wait has no timeout; outer runner owns1800s attempt. Ready-stage300s is not model inference timeout. Vendor behavior and controller caps remain separate.')
+
 
 def plan(family,aggregate,model_context_tokens,reply_token_cap=None):
  if family not in PROFILES:raise ValueError('known client family required')

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,9 +51,10 @@ type Response struct {
 // decision (see docs/agent-runtime.md). Whatever the transport, every call
 // needs the per-run bearer token.
 type Server struct {
-	Policy *Policy
-	Token  string
-	Exec   Executor
+	Telemetry TelemetryRoutes
+	Policy    *Policy
+	Token     string
+	Exec      Executor
 	// Broker serves the llm tool; nil means llm is allowed but not available.
 	Broker Broker
 	// VisibleEnv: names whose values get_env may show. All others are hidden.
@@ -153,14 +155,22 @@ func (s *Server) call(w http.ResponseWriter, req *http.Request) {
 		maxBody = 6*l.MaxPrompt + 4096
 	}
 	req.Body = http.MaxBytesReader(w, req.Body, int64(maxBody))
-	var r Request
-	dec := json.NewDecoder(req.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
+	// Charge malformed authenticated requests too, before parsing or effects.
+	if !s.take() {
+		reply(w, http.StatusTooManyRequests, Response{Error: "call budget for this run is used up"})
+		return
+	}
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
 		reply(w, http.StatusBadRequest, Response{Error: "bad request body"})
 		return
 	}
-	code, resp := s.Do(req.Context(), r)
+	r, err := decodeRequest(raw)
+	if err != nil {
+		reply(w, http.StatusBadRequest, Response{Error: "bad request body"})
+		return
+	}
+	code, resp := s.do(req.Context(), r)
 	reply(w, code, resp)
 }
 
@@ -236,10 +246,10 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 		s.audit("refused: %s", Audit(r))
 		return http.StatusForbidden, Response{Error: err.Error()}
 	}
-	if r.Tool == ToolSetServiceConfig && (!s.AllowedServices[r.Args["service"]] || !s.ServiceConfigKeys[r.Args["service"]][r.Args["key"]]) {
+	if (r.Tool == ToolSetServiceConfig || r.Tool == "get_service_config") && (!s.AllowedServices[r.Args["service"]] || !s.ServiceConfigKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "config outside declared write scope"}
 	}
-	if r.Tool == ToolSetServiceEnv && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
+	if (r.Tool == ToolSetServiceEnv || r.Tool == "get_service_env") && (!s.AllowedServices[r.Args["service"]] || !s.ServiceEnvKeys[r.Args["service"]][r.Args["key"]]) {
 		return http.StatusForbidden, Response{Error: "service config outside write scope"}
 	}
 	if (r.Tool == ToolPostgresLockStatus || r.Tool == ToolReleasePostgresLock || r.Tool == ToolReplayAcknowledged || r.Tool == ToolRestoreSQLite || r.Tool == ToolRestoreServiceCPU || r.Tool == ToolReconnectService || r.Tool == ToolServiceHTTPGet || r.Tool == ToolServiceMetrics || r.Tool == ToolServiceLogs || r.Tool == ToolServiceStatus || r.Tool == ToolRestartService) && !s.AllowedServices[r.Args["service"]] {
@@ -255,7 +265,17 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if phaseErr != nil {
 		return http.StatusTooManyRequests, Response{Error: "agent phase bound reached or invalid; stop attempt"}
 	}
-	ctx, cancel := context.WithTimeout(phaseCtx, s.Policy.Limits.CallTimeout)
+	callTimeout := s.Policy.Limits.CallTimeout
+	if r.Tool == ToolLLM && s.Policy.Limits.ModelTimeout > 0 {
+		callTimeout = s.Policy.Limits.ModelTimeout
+	}
+	if r.Tool == "wait_tool" {
+		n, _ := strconv.Atoi(r.Args["seconds"])
+		if time.Duration(n+1)*time.Second > callTimeout {
+			callTimeout = time.Duration(n+1) * time.Second
+		}
+	}
+	ctx, cancel := context.WithTimeout(phaseCtx, callTimeout)
 	defer cancel()
 	s.audit("call: %s", Audit(r))
 	if s.Trace != nil {
@@ -321,6 +341,12 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 		s.audit("failed: %s: %s", r.Tool, e)
 		return http.StatusBadGateway, Response{Error: "the tool failed; the cause is recorded for the run's operator only"}
 	}
+	if r.Tool == ToolLLM && r.Args["anthropic"] != "" {
+		if len(out) > 128<<10 {
+			return http.StatusBadGateway, Response{Error: "native output bound"}
+		}
+		return http.StatusOK, Response{OK: true, Output: out}
+	}
 	return http.StatusOK, Response{OK: true, Output: s.Policy.Truncate(out)}
 }
 
@@ -341,14 +367,14 @@ func (s *Server) ServeStream(ctx context.Context, in io.Reader, out io.Writer) e
 	enc := json.NewEncoder(out)
 	for sc.Scan() {
 		var r Request
-		dec := json.NewDecoder(strings.NewReader(sc.Text()))
-		dec.DisallowUnknownFields()
 		var resp Response
 		switch {
 		case !s.take():
 			resp = Response{Error: "call budget for this run is used up"}
 		default:
-			if err := dec.Decode(&r); err != nil {
+			var err error
+			r, err = decodeRequest(sc.Bytes())
+			if err != nil {
 				resp = Response{Error: "bad request line"}
 			} else {
 				_, resp = s.do(ctx, r)
@@ -379,7 +405,47 @@ var errLLMBudget = errors.New("llm call budget used up")
 var errNotBuilt = errors.New("this tool is allowed by the scenario but not implemented in this build")
 
 func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
+	if telemetryTool(r.Tool) {
+		return s.telemetry(ctx, r)
+	}
 	switch r.Tool {
+	case "wait_tool":
+		n, _ := strconv.Atoi(r.Args["seconds"])
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Duration(n) * time.Second):
+			return "bounded wait completed", nil
+		}
+	case "get_service_env", "get_service_config":
+		v, ok := s.Exec.(interface {
+			GetServiceEnv(context.Context, string, string) (string, error)
+			GetServiceConfig(context.Context, string, string) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		var value string
+		var e error
+		if r.Tool == "get_service_env" {
+			value, e = v.GetServiceEnv(ctx, r.Args["service"], r.Args["key"])
+		} else {
+			value, e = v.GetServiceConfig(ctx, r.Args["service"], r.Args["key"])
+		}
+		if e != nil {
+			return "", e
+		}
+		raw, e := json.Marshal(map[string]string{"value": value})
+		return string(raw), e
+	case ToolBenchmarkStatus:
+		stage := "mitigation"
+		if s.RequireDiagnosisBeforeMutation && !s.diagnosisSubmitted {
+			stage = "diagnosis"
+		}
+		if s.submitted || s.closed {
+			stage = "done"
+		}
+		return `{"stage":"` + stage + `"}`, nil
 	case ToolPostgresLockStatus, ToolReleasePostgresLock:
 		adapter, ok := s.Exec.(interface {
 			PostgresLockStatus(context.Context, string) (string, error)
@@ -559,6 +625,24 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 		s.llmCalls++
 		if s.llmCalls > s.Policy.Limits.MaxLLMCalls {
 			return "", errLLMBudget
+		}
+		if body, ok := r.Args["anthropic"]; ok {
+			broker, ok := s.Broker.(interface {
+				CompleteAnthropic(context.Context, string) (string, error)
+			})
+			if !ok {
+				return "", errNotBuilt
+			}
+			return broker.CompleteAnthropic(ctx, body)
+		}
+		if mode, ok := r.Args["preflight"]; ok {
+			broker, ok := s.Broker.(interface {
+				CompletePreflight(context.Context, string) (string, error)
+			})
+			if !ok {
+				return "", errNotBuilt
+			}
+			return broker.CompletePreflight(ctx, mode)
 		}
 		if history, ok := r.Args["messages"]; ok {
 			b, ok := s.Broker.(NativeBroker)

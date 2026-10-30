@@ -11,3 +11,12 @@ def controls(environment):
  # Upstream profile has80 commands+3 wrap-up model calls. Those are ceilings,
  # not extra allowance: controller phases, deadline, calls/tokens/dollars win.
  return {'command_cap':min(80,steps),'wrap_up_calls':3,'seconds':seconds,'profile':'sregym-mini-sre'}
+
+
+def model_transport_seconds(environment):
+ # Pinned ApiBackend defaults:600s read timeout+60s hard wallclock buffer.
+ # The private socket must not silently impose the legacy30s model limit.
+ if environment.get('KORIX_PRODUCT_PROFILE')=='sregym-mini-sre':
+  limits=controls(environment)
+  return min(665.,limits['seconds']+5.)
+ return 30.

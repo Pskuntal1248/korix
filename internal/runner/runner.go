@@ -182,12 +182,13 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 		}
 	}()
 
+	ownerCtx := ctx // Internal observer cancellation is not owner cancellation.
 	fail := func(c failure.Class, reason string, cause error) (*Result, error) {
 		// The run owner's cancellation/deadline is not evidence of agent or
 		// application failure, even when an adapter returns another error.
-		if ctx.Err() != nil {
-			c, reason, cause = failure.Environment, "run_cancelled", ctx.Err()
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if ownerCtx.Err() != nil {
+			c, reason, cause = failure.Environment, "run_cancelled", ownerCtx.Err()
+			if errors.Is(ownerCtx.Err(), context.DeadlineExceeded) {
 				reason = "run_deadline_exceeded"
 			}
 		}
@@ -288,10 +289,15 @@ func Run(ctx context.Context, s *scenario.Scenario, b Backend, a Agent, l *ledge
 
 	var during *workload.Spanning
 	if s.Workload != nil && s.Workload.DuringRepair {
+		// Unknown continuous observation must stop in-flight agent/model work,
+		// not merely change its grade after further effects have happened.
+		var stopUnknown context.CancelFunc
+		ctx, stopUnknown = context.WithCancel(ctx)
+		defer stopUnknown()
 		var e error
 		during, e = workload.StartSpanning(ctx, s, b.CheckEnv, func(row workload.Sample) error {
 			return l.Sample(row.Sequence, row.Requests, row.Failed, row.InfrastructureError)
-		})
+		}, func(error) { stopUnknown() })
 		if e != nil {
 			if during != nil {
 				res.DuringWorkload, _ = during.Stop()

@@ -181,6 +181,7 @@ type AgentPhases struct {
 	Repair    AgentPhaseBounds `yaml:"repair,omitempty"`
 }
 type Agent struct {
+	Telemetry         *AgentTelemetry     `yaml:"telemetry,omitempty"`
 	Phases            *AgentPhases        `yaml:"phases,omitempty"`
 	ServiceConfigKeys map[string][]string `yaml:"serviceConfigKeys,omitempty"`
 	Runtime           string              `yaml:"runtime"` // "python" or "command"
@@ -215,7 +216,24 @@ type Agent struct {
 }
 
 // AgentLLM names the operator-chosen model endpoint for the llm tool.
+type NativeMessages struct {
+	ContextTokens       int     `yaml:"contextTokens"`
+	MaxOutputTokens     int     `yaml:"maxOutputTokens"`
+	CacheWritePricePerM float64 `yaml:"cacheWritePricePerM"`
+	RawQuery            string  `yaml:"rawQuery"`
+	Beta                string  `yaml:"beta"`
+	Version             string  `yaml:"version"`
+}
 type AgentLLM struct {
+	NativeMessages *NativeMessages `yaml:"nativeMessages,omitempty"`
+
+	// RunScope is explicit operator configuration, not owner authorization.
+	// Empty/developer-test preserves legacy safety ceilings. operator-run needs
+	// explicit reviewed model bounds and aggregate allowances; no spend defaults.
+	RunScope             string `yaml:"runScope,omitempty"`
+	ModelContextTokens   int    `yaml:"modelContextTokens,omitempty"`
+	ModelMaxOutputTokens int    `yaml:"modelMaxOutputTokens,omitempty"`
+
 	// ProductProfile maps documented client controls, never spending authority.
 	ProductProfile string `yaml:"productProfile,omitempty"`
 
@@ -369,4 +387,9 @@ type Workload struct {
 type Stability struct {
 	Samples  int      `yaml:"samples"`
 	Interval Duration `yaml:"interval"`
+}
+
+type AgentTelemetry struct {
+	PrometheusService string `yaml:"prometheusService,omitempty"`
+	JaegerService     string `yaml:"jaegerService,omitempty"`
 }

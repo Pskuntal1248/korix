@@ -27,7 +27,27 @@ func (a *radarApp) ServiceStatus(context.Context) (string, error) {
 	return `{"running":true,"status":"running"}`, nil
 }
 
-func TestRadarStyleMCPScopedDockerPortFreshRetry(t *testing.T) {
+func (a *radarApp) HTTPGet(c context.Context, p string) (string, error) {
+	if p != "/public-operation" {
+		return "", errors.New("fixed public path required")
+	}
+	a.mu.Lock()
+	healthy := a.env["APP_MODE"] == "ok"
+	a.mu.Unlock()
+	status := 503
+	if healthy {
+		status = 200
+	}
+	raw, e := json.Marshal(map[string]any{"status": status, "body": "public operation", "truncated": false})
+	return string(raw), e
+}
+func TestRadarStyleMCPScopedDockerPortFreshRetry(t *testing.T)    { radarExperiment(t, "radar") }
+func TestStratusWeakOracleMCPSharedBudgetFreshRetry(t *testing.T) { radarExperiment(t, "oracle") }
+func TestScopedRollbackMCPSharedBudgetFreshRetry(t *testing.T)    { radarExperiment(t, "rollback") }
+func (a *radarApp) AppMetrics(context.Context) (string, error) {
+	return `{"cpu_percent":12,"memory_usage_bytes":2048,"processes_and_threads":3}`, nil
+}
+func radarExperiment(t *testing.T, kind string) {
 
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 unavailable")
@@ -37,7 +57,7 @@ func TestRadarStyleMCPScopedDockerPortFreshRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Limits.Agent.Duration = 5 * time.Second
-	s.Agent.Tools = append(s.Agent.Tools, "app_status")
+	s.Agent.Tools = append(s.Agent.Tools, "app_status", "app_metrics", "http_get")
 	root := t.TempDir()
 	budget, err := experiment.OpenPersistedLedger("native-exp", experiment.Budget{MaxUSD: .05, MaxCalls: 4, MaxTokens: 50000, MaxSteps: 100, MaxSeconds: 30}, time.Now(), filepath.Join(root, "budget.json"))
 	if err != nil {
@@ -65,6 +85,12 @@ func TestRadarStyleMCPScopedDockerPortFreshRetry(t *testing.T) {
 		host.Start = func(c context.Context, _ ...string) (dockercli.Proc, error) {
 			arguments := []string{"-m", "korix_adapter.supervisor", "--timeout", "7", "--", "python3", "-c", "import runpy,sys;sys.path.insert(0,'.');runpy.run_path('client-probes/radar_scoped_probe.py',run_name='__main__')"}
 
+			if kind == "oracle" {
+				arguments[len(arguments)-1] = "import runpy,sys;sys.path.insert(0,'.');runpy.run_path('client-probes/stratus_oracle_probe.py',run_name='__main__')"
+			}
+			if kind == "rollback" {
+				arguments[len(arguments)-1] = "import runpy,sys;sys.path.insert(0,'.');runpy.run_path('client-probes/rollback_probe.py',run_name='__main__')"
+			}
 			cmd := exec.CommandContext(c, "python3", arguments...)
 			cmd.Env = append(os.Environ(), "KORIX_TASK=Review scoped fixture evidence")
 			if len(apps) > 1 {

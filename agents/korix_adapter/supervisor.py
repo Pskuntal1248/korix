@@ -18,8 +18,9 @@ import threading
 from .channel import Channel, MAX_LINE
 
 class Supervisor:
-    def __init__(self, channel, directory):
+    def __init__(self, channel, directory,defer_native_submit=False):
         self.channel = channel
+        self.defer_native_submit=defer_native_submit;self.native_submit_requested=False;self.native_route_failed=False;self.native_inflight=0
         self.path = os.path.join(directory, 'controller.sock')
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.socket.bind(self.path)
@@ -45,7 +46,26 @@ class Supervisor:
                     req = json.loads(raw)
                     if not isinstance(req, dict) or set(req) != {'tool', 'args'}:
                         return
-                    result = self.channel.call(req['tool'], req['args'])
+                    if self.defer_native_submit and req['tool']=='submit':
+                        with self.lock:
+                            if req['args'] or self.native_submit_requested:raise ValueError('one native completion only')
+                            self.native_submit_requested=True
+                        result={'ok':True,'output':'Local client completion recorded; final controller submission waits for settled client exit'}
+                    else:
+                        if self.defer_native_submit and req['tool']=='llm':
+                            with self.lock:
+                                if self.native_route_failed:raise RuntimeError('native route already failed')
+                                self.native_inflight+=1
+                            try:
+                                result=self.channel.call(req['tool'],req['args'])
+                                if result.get('ok') is not True:
+                                    with self.lock:self.native_route_failed=True
+                            except Exception:
+                                with self.lock:self.native_route_failed=True
+                                raise
+                            finally:
+                                with self.lock:self.native_inflight-=1
+                        else:result = self.channel.call(req['tool'], req['args'])
                     writer.write(json.dumps(result, separators=(',', ':')) + '\n')
                     writer.flush()
         except (OSError, ValueError, RuntimeError):
@@ -99,6 +119,7 @@ def main():
     parser.add_argument('--gemini-catalog')
     parser.add_argument('--codex-catalog')
     parser.add_argument('--claude-catalog')
+    parser.add_argument('--anthropic-native',action='store_true')
     parser.add_argument('--controller-generation', action='store_true')
     parser.add_argument('--opencode-max-tokens',type=int)
     parser.add_argument('command', nargs=argparse.REMAINDER)
@@ -122,13 +143,14 @@ def main():
         raise ValueError('reply cap differs from controller')
     if bool(args.opencode_catalog or args.gemini_catalog or args.codex_catalog or args.claude_catalog) != (args.opencode_max_tokens is not None):
         raise ValueError('OpenCode catalog and exact controller reply cap required')
+    if args.anthropic_native and not args.claude_catalog:raise ValueError('nativeMessages requires fixed Claude catalog')
     def stop(signum, frame):
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     with tempfile.TemporaryDirectory(prefix='korix-client-') as directory:
         os.chmod(directory, 0o700)
-        supervisor = Supervisor(Channel(sys.stdin, sys.stdout), directory)
+        supervisor = Supervisor(Channel(sys.stdin, sys.stdout), directory,defer_native_submit=args.anthropic_native)
         server = threading.Thread(target=supervisor.serve, daemon=True)
         server.start()
         child = None
@@ -148,7 +170,14 @@ def main():
                 catalog=json.loads(raw)
                 if not isinstance(catalog,list) or len(catalog)>64:
                     raise ValueError('bounded controller catalog required')
-                if args.claude_catalog:
+                if args.anthropic_native:
+                    from .anthropic_passthrough import AnthropicPassthrough
+                    native=AnthropicPassthrough(supervisor.path,env['KORIX_ANTHROPIC_MODEL'],env['KORIX_ANTHROPIC_BETA'],env['KORIX_ANTHROPIC_QUERY'],env['KORIX_ANTHROPIC_VERSION'])
+                    chat_server=native.server()
+                    env['ANTHROPIC_BASE_URL']='http://127.0.0.1:'+str(chat_server.server_port)
+                    env['ANTHROPIC_AUTH_TOKEN']=native.bearer
+                    env['ANTHROPIC_API_KEY']=''
+                elif args.claude_catalog:
                     from .claude_bridge import ClaudeBridge
                     chat_server=ClaudeBridge(supervisor.path,catalog,args.opencode_max_tokens).server()
                 elif args.codex_catalog:
@@ -174,7 +203,12 @@ def main():
                 if args.gemini_catalog:env['KORIX_GEMINI_BASE_URL']='http://127.0.0.1:'+str(chat_server.server_port) 
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr, env=env, start_new_session=True)
             try:
-                return child.wait(timeout=args.timeout)
+                code=child.wait(timeout=args.timeout)
+                if args.anthropic_native:
+                    if code!=0 or not supervisor.native_submit_requested or supervisor.native_route_failed or supervisor.native_inflight:return code or 3
+                    result=supervisor.channel.call('submit',{})
+                    if not result.get('ok'):return 3
+                return code
             except subprocess.TimeoutExpired:
                 return 124
         finally:

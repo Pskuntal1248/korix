@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"github.com/Pskuntal1248/korix/internal/runner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,5 +166,34 @@ func TestInspectRejectsMalformedStabilityRows(t *testing.T) {
 		if code, _, _ := do("inspect-experiment", "--out", d); code != 3 {
 			t.Fatal("invalid stability row", row)
 		}
+	}
+}
+
+func TestInspectWorkloadCountsOmitPrivateEvidenceAndRejectFalseTotals(t *testing.T) {
+	d := recordedFixture(t, "")
+	p := filepath.Join(d, "finite-a001", "result.json")
+	valid := `{"passed":true,"scored":true,"baseline_workload":{"samples":2,"requests":2,"failed":0,"passed":true,"elapsed":"PRIVATE","verdicts":[{"passed":true,"results":[{"id":"PRIVATE","passed":true,"detail":"SECRET"}]},{"passed":true,"results":[{"id":"PRIVATE","passed":true}]}]},"during_workload":{"verified":true,"samples":2,"requests":2,"failed":1,"stopped":true,"budget_exhausted":false,"rows":[{"sequence":1,"at":"PRIVATE","requests":1,"failed":0},{"sequence":2,"requests":1,"failed":1}]}}`
+	os.WriteFile(p, []byte(valid), 0600)
+	code, out, e := do("inspect-experiment", "--out", d)
+	if code != 0 || strings.Contains(out, "PRIVATE") || strings.Contains(out, "SECRET") || !strings.Contains(out, `"baseline_workload": {`) || !strings.Contains(out, `"during_workload": {`) {
+		t.Fatal(code, out, e)
+	}
+	for _, bad := range []string{strings.Replace(valid, `"failed":0,"passed":true`, `"failed":1,"passed":true`, 1), strings.Replace(valid, `"sequence":2`, `"sequence":1`, 1), strings.Replace(valid, `"stopped":true`, `"stopped":false`, 1), strings.Replace(valid, `"requests":2,"failed":1`, `"requests":3,"failed":1`, 1)} {
+		os.WriteFile(p, []byte(bad), 0600)
+		if code, _, _ := do("inspect-experiment", "--out", d); code != 3 {
+			t.Fatal("invalid workload report admitted", bad)
+		}
+	}
+}
+
+func TestRecordedPartialWorkloadIsNotExperimentSuccess(t *testing.T) {
+	raw := []byte(`{"passed":false,"scored":false,"failure_reason":"during_workload_unverifiable","baseline_workload":{"samples":0,"requests":0,"failed":0,"passed":true},"during_workload":{"verified":false,"samples":1,"requests":0,"failed":0,"stopped":true,"rows":[{"sequence":1,"requests":0,"failed":0,"infrastructure_error":true}]}}`)
+	var r runner.Result
+	if e := json.Unmarshal(raw, &r); e != nil {
+		t.Fatal(e)
+	}
+	g, e := projectRecordedGrade(r, raw)
+	if e != nil || r.Passed || r.Scored || g.BaselineWorkload == nil || g.BaselineWorkload.Samples != 0 || g.DuringWorkload == nil || g.DuringWorkload.Verified {
+		t.Fatal(g, e)
 	}
 }

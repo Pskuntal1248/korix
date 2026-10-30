@@ -62,3 +62,12 @@ Rechecked owning SREGym `sregym/service/container_runner.py` at
 `1793a738a9a9113ae7d44f9659970cac5cb2a66f`: its default agent reference still
 includes a source tag and registry digest. This Korix change is a smaller local
 helper consistency rule, not equivalent digest-pinned deployment.
+
+
+Agent startup now waits up to5seconds for Docker's explicit not-yet-created
+container response before image readback. Starting the host Docker CLI is not
+proof that the daemon created its container. Only explicit missing-container
+errors retry. Permission/connection/malformed responses stop immediately; a real
+immutable image mismatch also stops, with no gateway request served first.
+This does not normalize image indexes into platform image IDs, accept tags, or
+remove identity verification. Real Docker acceptance is still required.

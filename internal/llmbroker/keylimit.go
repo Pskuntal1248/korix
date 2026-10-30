@@ -1,7 +1,6 @@
 package llmbroker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +25,24 @@ func VerifyOpenRouterKeyLimit(ctx context.Context, keyFile, keyEnv string, maxRu
 // PrepareOpenRouterKey returns the exact preflighted key for in-memory broker use.
 // Never persist or log this value; rereading the file after preflight is unsafe.
 func PrepareOpenRouterKey(ctx context.Context, keyFile, keyEnv string, maxRunUSD float64) (string, error) {
-	if !(maxRunUSD > 0) || math.IsInf(maxRunUSD, 0) || math.IsNaN(maxRunUSD) {
+	return PrepareOpenRouterKeyWithPolicy(ctx, keyFile, keyEnv, KeyLimitPolicy{MaxRunUSD: maxRunUSD})
+}
+
+// KeyLimitPolicy separates authorization to spend on one run from independently
+// accepted credential exposure. A larger key cap never increases run allowance.
+// Zero MaxKeyRemainingUSD preserves the strict legacy run-sized key requirement.
+type KeyLimitPolicy struct {
+	MaxRunUSD          float64
+	MaxKeyRemainingUSD float64
+}
+
+func PrepareOpenRouterKeyWithPolicy(ctx context.Context, keyFile, keyEnv string, policy KeyLimitPolicy) (string, error) {
+	maxRunUSD := policy.MaxRunUSD
+	ceiling := policy.MaxKeyRemainingUSD
+	if ceiling == 0 {
+		ceiling = maxRunUSD
+	}
+	if !(maxRunUSD > 0) || math.IsInf(maxRunUSD, 0) || math.IsNaN(maxRunUSD) || !(ceiling > 0) || math.IsInf(ceiling, 0) || math.IsNaN(ceiling) || ceiling < maxRunUSD {
 		return "", errors.New("key preflight needs finite positive approval")
 	}
 	key := os.Getenv(keyEnv)
@@ -37,7 +53,7 @@ func PrepareOpenRouterKey(ctx context.Context, keyFile, keyEnv string, maxRunUSD
 			return "", e
 		}
 	}
-	if e := verifyKeyLimit(ctx, key, maxRunUSD, &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, "https://openrouter.ai/api/v1/key"); e != nil {
+	if e := verifyKeyLimit(ctx, key, ceiling, &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, "https://openrouter.ai/api/v1/key"); e != nil {
 		return "", e
 	}
 	return key, nil
@@ -73,55 +89,12 @@ func verifyKeyLimit(ctx context.Context, key string, maxRunUSD float64, client *
 	d := wire.Data
 	valid := func(p *float64) bool { return p != nil && *p > 0 && !math.IsNaN(*p) && !math.IsInf(*p, 0) }
 	if !valid(d.Limit) || !valid(d.Remaining) || *d.Remaining > *d.Limit || *d.Remaining > maxRunUSD || string(d.Reset) != "null" {
-		return errors.New("dedicated lifetime key remaining allowance must be positive and no greater than approved run budget")
+		return errors.New("lifetime key remaining allowance exceeds explicit credential exposure ceiling or is unavailable; this is separate from the per-run spending cap")
 	}
 	return nil
 }
 
 // Unknown provider fields are allowed, duplicate members/trailing data are not.
 func uniqueJSON(body []byte) bool {
-	d := json.NewDecoder(bytes.NewReader(body))
-	var value func() error
-	value = func() error {
-		token, e := d.Token()
-		if e != nil {
-			return e
-		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		if delim == '{' {
-			seen := map[string]bool{}
-			for d.More() {
-				key, e := d.Token()
-				if e != nil {
-					return e
-				}
-				s, ok := key.(string)
-				if !ok || seen[s] {
-					return errors.New("ambiguous member")
-				}
-				seen[s] = true
-				if e = value(); e != nil {
-					return e
-				}
-			}
-		} else if delim == '[' {
-			for d.More() {
-				if e = value(); e != nil {
-					return e
-				}
-			}
-		} else {
-			return errors.New("invalid delimiter")
-		}
-		_, e = d.Token()
-		return e
-	}
-	if value() != nil {
-		return false
-	}
-	_, e := d.Token()
-	return e == io.EOF
+	return strictJSON(string(body)) == nil
 }

@@ -195,6 +195,13 @@ func Run(ctx context.Context, env *Env, c scenario.Check) Result {
 	for {
 		last = Once(ctx, env, c)
 		now := time.Now()
+		// An unknown infrastructure observation is not a recoverable app flap.
+		// Preserve it for the runner's unscored attribution instead of polling until
+		// later success erases the evidence gap.
+		if last.Reason == ReasonInfra {
+			last.Elapsed = now.Sub(start).Round(time.Millisecond).String()
+			return last
+		}
 		if last.Passed {
 			if passingSince.IsZero() {
 				passingSince = now

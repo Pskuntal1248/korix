@@ -206,7 +206,7 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 				if e = llmbroker.VerifyModelToolSupport(ctx, grant.Model, &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, openRouterModelsURL); e != nil {
 					return nil, e
 				}
-				if resolvedKey, e = llmbroker.PrepareOpenRouterKey(ctx, grant.EnvFile, "OPENROUTER_API_KEY", grant.MaxRunUSD); e != nil {
+				if resolvedKey, e = llmbroker.PrepareOpenRouterKeyWithPolicy(ctx, grant.EnvFile, "OPENROUTER_API_KEY", llmbroker.KeyLimitPolicy{MaxRunUSD: grant.MaxRunUSD, MaxKeyRemainingUSD: grant.MaxKeyRemainingUSD}); e != nil {
 					return nil, e
 				}
 				// One experiment-owned, durable aggregate budget keyed by the
