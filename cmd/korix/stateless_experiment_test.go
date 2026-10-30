@@ -797,8 +797,10 @@ func statelessCLICase(t *testing.T, variant string) {
 				if err := os.Mkdir(triggers, 0700); err != nil {
 					t.Fatal(err)
 				}
-				code := `import os,json,sys
+				code := `import os,json,sys,signal
 os.setsid()
+def stop(signum,frame):raise SystemExit(128+signum)
+signal.signal(signal.SIGTERM,stop)
 from pathlib import Path
 from korix_adapter.control import controller,load_bounded,validate_script
 from korix_adapter.demo import run
@@ -808,10 +810,11 @@ import tempfile,threading
 with tempfile.TemporaryDirectory() as d:
  supervisor=Supervisor(Channel(sys.stdin,sys.stdout),d)
  threading.Thread(target=supervisor.serve,daemon=True).start()
- with controller(supervisor.path) as channel:
-  actions=validate_script(load_bounded('actions.json'),load_bounded('tools.json'))
-  result=run(channel,actions,sys.argv[1],on_wait=lambda i:(Path(sys.argv[1])/'next').touch(mode=0o600))
- supervisor.close()
+ try:
+  with controller(supervisor.path) as channel:
+   actions=validate_script(load_bounded('actions.json'),load_bounded('tools.json'))
+   result=run(channel,actions,sys.argv[1],on_wait=lambda i:(Path(sys.argv[1])/'next').touch(mode=0o600))
+ finally:supervisor.close()
 print(json.dumps(result),file=sys.stderr)`
 				cmd = osexec.CommandContext(c, "python3", "-c", code, triggers)
 				cmd.Dir = filepath.Join(project, "agent")
