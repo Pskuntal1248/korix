@@ -22,7 +22,7 @@ func TestServiceMetricsScopedTypedAndFailClosed(t *testing.T) {
 			b.Exec = func(c context.Context, a ...string) (string, error) {
 				calls++
 				if a[0] == "container" {
-					labels := map[string]string{"korix.run": b.RunID, "korix.managed": "true"}
+					labels := map[string]string{"korix.run": b.RunID, "korix.managed": "true", "korix.role": "app"}
 					if mode == "wrong-owner" {
 						labels["korix.run"] = "other"
 					}

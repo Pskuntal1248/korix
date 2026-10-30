@@ -6,6 +6,8 @@ import (
 	"github.com/Pskuntal1248/korix/internal/localapi"
 	"go.yaml.in/yaml/v3"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 )
 
 func approvalFixture(t *testing.T) (modelApproval, onboarding.Profile, time.Time) {
+	isolatedUserConfig(t)
 	t.Helper()
 	now := time.Date(2026, 10, 28, 18, 0, 0, 0, time.UTC)
 	p := onboarding.Profile{APIVersion: onboarding.Version, Name: "public-flaskr", Agent: &scenario.Agent{Tools: []string{"http_get", "read_source", "write_source", "rebuild_app", "submit"}, Task: "Fix the failed blog operation without changing unrelated behavior."}}
@@ -106,7 +109,7 @@ func TestModelApprovalClaimRejectsUnsafeStore(t *testing.T) {
 	}
 }
 
-func TestOperatorApprovedModelRegistrationAndConsumedFailure(t *testing.T) {
+func TestOperatorApprovedModelRegistrationFailsBeforeClaim(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "app"), 0700)
@@ -121,6 +124,15 @@ func TestOperatorApprovedModelRegistrationAndConsumedFailure(t *testing.T) {
 	}
 	a := modelApproval{ID: "flaskr-first", ProjectID: "flaskr", ProfileSHA256: digest, ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339), EnvFile: filepath.Join(t.TempDir(), "missing.env"), Model: "qwen/qwen3-coder-30b-a3b-instruct", Provider: "siliconflow/fp8", MaxCalls: 10, MaxTokens: 2048, InPricePerM: .07, OutPricePerM: .28, MaxRunUSD: .05}
 	history := t.TempDir()
+	// Pre-claim model/tool compat preflight reads the provider catalog; stub
+	// it locally so the test never touches the network.
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"qwen/qwen3-coder-30b-a3b-instruct","supported_parameters":["tools"]}]}`))
+	}))
+	defer catalog.Close()
+	oldCatalog := openRouterModelsURL
+	openRouterModelsURL = catalog.URL
+	defer func() { openRouterModelsURL = oldCatalog }()
 	api := &localapi.Server{Execute: map[string]execution.Execute{}}
 	if e = configureOnboarding(api, []serverProject{{ID: "flaskr", Name: "Public", Project: root, ModelApproval: &a}}, history); e != nil {
 		t.Fatal(e)
@@ -137,10 +149,14 @@ func TestOperatorApprovedModelRegistrationAndConsumedFailure(t *testing.T) {
 	if p.Agent.LLM != nil {
 		t.Fatal("approval mutated caller profile")
 	}
-	// Credential is intentionally absent: preflight stops before engine and
-	// does not release the claimed allowance or attempt any provider request.
+	// Credential is intentionally absent: non-billing preflight stops before
+	// engine AND before the attempt is claimed, so no allowance is burned and
+	// no provider request is attempted.
 	if _, e = fn(context.Background(), "run-first", t.TempDir(), func(string, any) error { return nil }); e == nil || !strings.Contains(e.Error(), "cannot open environment file") {
 		t.Fatal("missing credential did not stop before engine", e)
+	}
+	if _, e = os.Stat(filepath.Join(history, ".model-attempts")); !os.IsNotExist(e) {
+		t.Fatal("attempt claimed despite failed key preflight")
 	}
 	api2 := &localapi.Server{Execute: map[string]execution.Execute{}}
 	if e = configureOnboarding(api2, []serverProject{{ID: "flaskr", Name: "Public", Project: root, ModelApproval: &a}}, history); e != nil {
@@ -150,8 +166,11 @@ func TestOperatorApprovedModelRegistrationAndConsumedFailure(t *testing.T) {
 	if fn2 == nil {
 		t.Fatal("registration did not reopen")
 	}
-	if _, e = fn2(context.Background(), "run-second", t.TempDir(), func(string, any) error { return nil }); e == nil || !strings.Contains(e.Error(), "already used") {
-		t.Fatal("restart reused consumed approval", e)
+	// The approval was never consumed, so a retry fails the same preflight
+	// check rather than "already used"; claim-consumption semantics are
+	// covered by TestModelApprovalClaimSingleUseAndRestart.
+	if _, e = fn2(context.Background(), "run-second", t.TempDir(), func(string, any) error { return nil }); e == nil || !strings.Contains(e.Error(), "cannot open environment file") {
+		t.Fatal("unclaimed approval did not fail at the same preflight check", e)
 	}
 	p.Agent.LLM = &scenario.AgentLLM{Model: "unapproved"}
 	bad, _ := yaml.Marshal(p)
@@ -194,5 +213,31 @@ func TestOperatorApprovalProfileMismatchAndExpiredStart(t *testing.T) {
 	}
 	if _, e = os.Stat(filepath.Join(history, ".model-attempts")); !os.IsNotExist(e) {
 		t.Fatal("invalid grant consumed or reached credential access")
+	}
+}
+
+func TestModelApprovalCannotRenewByChangingHistory(t *testing.T) {
+	a, _, now := approvalFixture(t)
+	if e := claimModelAttempt(t.TempDir(), a, "run-one", now); e != nil {
+		t.Fatal(e)
+	}
+	if e := claimModelAttempt(t.TempDir(), a, "run-two", now); e == nil {
+		t.Fatal("history move renewed approval")
+	}
+}
+
+func TestExplicitAggregateTokenAllowanceSeparateFromReplyCap(t *testing.T) {
+	a, p, now := approvalFixture(t)
+	a.MaxTotalTokens = 9000
+	if e := a.validate(now); e != nil {
+		t.Fatal(e)
+	}
+	a.apply(&p)
+	if p.Agent.LLM.MaxTotalTokens != 9000 || p.Agent.LLM.MaxTokens != a.MaxTokens {
+		t.Fatal("aggregate and reply caps conflated")
+	}
+	a.MaxTotalTokens = -1
+	if a.validate(now) == nil {
+		t.Fatal("negative aggregate tokens accepted")
 	}
 }

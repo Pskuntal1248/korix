@@ -3,7 +3,11 @@ Copyright (c) 2026 Parth Singh
 
 Korix is informed by SREGym (https://github.com/SREGym/SREGym), MIT License,
 Copyright (c) SREGym contributors. The following designs were studied there and
-re-implemented independently in Go for Korix. No SREGym source code is included.
+re-implemented independently in Go for Korix. Unmodified SREGym client source is
+also included under agents/upstream_sregym at commit
+ddc33f5ebc4c89b9ed34aa4eb70ae60e2153e96d. Its MIT license is preserved
+as agents/upstream_sregym/LICENSE.txt, with per-file hashes in manifest.json.
+Source inclusion does not make these drivers safe or compatible to execute.
 
   - Scenario shape: app + fault + reset + separate evaluator
   - Failure attribution (environment vs agent vs app)
@@ -13,6 +17,5 @@ re-implemented independently in Go for Korix. No SREGym source code is included.
   - Agent/controller separation (hidden checks stay outside the agent)
 
 Korix also draws on ideas from Microsoft AIOpsLab
-(https://github.com/microsoft/AIOpsLab). If SREGym or AIOpsLab source is copied
-into this repository later, its license text and a per-file note must be added
-here first.
+(https://github.com/microsoft/AIOpsLab). AIOpsLab source has not been copied. Third-party vendor executables are not
+covered by the SREGym wrapper license.

@@ -68,3 +68,26 @@ func TestAgentNamedNetworkAllowed(t *testing.T) {
 		t.Fatalf("%v %v", a, err)
 	}
 }
+
+func TestAgentReplyCapMetadataNotCredentials(t *testing.T) {
+	s := okAgent()
+	s.Env["KORIX_MODEL_MAX_TOKENS"] = "1024"
+	args, err := AgentRunArgs(s)
+	if err != nil || !strings.Contains(strings.Join(args, " "), "-e KORIX_MODEL_MAX_TOKENS=1024") {
+		t.Fatal(args, err)
+	}
+	for _, value := range []string{"", "0", "65537", "true", "secret", "01", "+1"} {
+		s.Env["KORIX_MODEL_MAX_TOKENS"] = value
+		if _, err := AgentRunArgs(s); err == nil {
+			t.Fatal("accepted", value)
+		}
+	}
+	delete(s.Env, "KORIX_MODEL_MAX_TOKENS")
+	for _, name := range []string{"KORIX_MODEL_TOKEN", "KORIX_MODEL_MAX_TOKENS_SECRET", "KORIX_MODEL_API_KEY"} {
+		s.Env[name] = "1024"
+		if _, err := AgentRunArgs(s); err == nil {
+			t.Fatal("credential exception widened", name)
+		}
+		delete(s.Env, name)
+	}
+}

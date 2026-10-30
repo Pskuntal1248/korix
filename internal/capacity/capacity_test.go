@@ -1,6 +1,7 @@
 package capacity
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,9 @@ func TestExclusivePolicyWithoutFreshProbeDoesNotFit(t *testing.T) {
 }
 
 func TestProbeHostLinuxReadsMeminfo(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("/proc/meminfo is Linux-only; other host probes keep unavailable capacity unknown")
+	}
 	h := ProbeHost()
 	if h.CPUs < 1 || h.MemoryTotalMiB <= 0 || h.MemoryAvailableMiB <= 0 {
 		t.Fatalf("linux probe incomplete: %+v", h)

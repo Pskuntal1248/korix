@@ -133,6 +133,7 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 			if e = json.Unmarshal(w.Body.Bytes(), &reg); e != nil {
 				t.Fatal(e)
 			}
+			var preparedAgentImage string
 			oldB := newAgentBackend
 			defer func() { newAgentBackend = oldB }()
 			newAgentBackend = func(runID, project string) agentBackend {
@@ -204,6 +205,9 @@ limits: {setup: 10s, agent: 15s, grade: 3s, teardown: 3s}
 						for i, x := range a {
 							if x == "-t" {
 								images[a[i+1]] = id
+								if strings.HasPrefix(a[i+1], "korix-agent:") {
+									preparedAgentImage = id
+								}
 								content, _ := os.ReadFile(filepath.Join(a[len(a)-1], "server.js"))
 								sources[id] = string(content)
 								contexts[id] = a[len(a)-1]
@@ -280,7 +284,10 @@ for q in json.loads(sys.argv[1]):
 				go func() { cmd.Wait(); reqW.Close() }()
 				return proc, nil
 			}
-			agentExec = func(context.Context, ...string) (string, error) {
+			agentExec = func(_ context.Context, a ...string) (string, error) {
+				if len(a) > 1 && a[0] == "container" && a[1] == "inspect" {
+					return preparedAgentImage, nil
+				}
 				if proc != nil {
 					proc.Kill()
 					proc.in.Close()

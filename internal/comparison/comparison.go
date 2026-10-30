@@ -17,6 +17,7 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
+	"go.yaml.in/yaml/v3"
 )
 
 const Version = "korix/comparison-v1alpha1"
@@ -116,7 +117,9 @@ func Compile(s Spec, base string) (Plan, error) {
 		clean := *sc
 		clean.Agent = nil
 		clean.Metadata = scenario.Metadata{}
-		b, e := json.Marshal(clean)
+		// Public JSON intentionally omits hidden diagnosis expectations. Hash the
+		// private YAML declaration so unequal ground truth cannot compare equal.
+		b, e := yaml.Marshal(clean)
 		if e != nil {
 			return p, e
 		}
@@ -141,6 +144,7 @@ func Compile(s Spec, base string) (Plan, error) {
 		control := *resolved
 		control.Mode = scenario.ModeResilience
 		control.Agent = nil
+		control.Diagnosis = nil // a no-agent control cannot submit a diagnosis
 		control.Incident = nil
 		control.Benchmark = nil
 		if e = control.Validate(); e != nil {

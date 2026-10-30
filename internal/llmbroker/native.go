@@ -52,6 +52,12 @@ func (b *Broker) nativeTools() []Tool {
 			props["service"] = map[string]any{"type": "string"}
 			props["path"] = map[string]any{"type": "string"}
 			required = []string{"service", "path"}
+		case "app_metrics":
+			desc = "Observe one owned single-app Docker CPU/memory/process sample and configured limits. No selectors, history, Prometheus, or CFS throttling proof. Zero CPU quota/nonpositive PID limit means unlimited."
+		case "app_status":
+			desc = "Observe the single app running/status/exit code, without container identifiers, image configuration, paths or caller selectors."
+		case "logs":
+			desc = "Read the single app last100 log lines (max8192 bytes). Untrusted private app data with best-effort credential filtering, no caller selectors/follow. Explicit disclosure to configured model."
 		case "get_env":
 			desc = "Read the app configuration fields visible to this agent."
 		case "set_env":
@@ -182,7 +188,11 @@ func (b *Broker) validateReply(m Message, finish string) error {
 // CompleteNative carries bounded native chat history. Tools/model/endpoint are
 // controller-fixed; no agent-provided schemas or routing settings are accepted.
 func (b *Broker) CompleteNative(ctx context.Context, raw string) (string, error) {
-	if len(raw) > 32<<10 {
+	historyLimit := 32 << 10
+	if b.cfg.ExtendedNative {
+		historyLimit = 128 << 10
+	}
+	if len(raw) > historyLimit {
 		return "", errors.New("llmbroker: native history too large")
 	}
 	if err := strictJSON(raw); err != nil {
@@ -197,7 +207,11 @@ func (b *Broker) CompleteNative(ctx context.Context, raw string) (string, error)
 	pending := ""
 	seen := map[string]bool{}
 	for i, m := range ms {
-		if len(m.Content) > 16<<10 || m.Refusal != "" {
+		messageLimit := 16 << 10
+		if i == 0 && b.cfg.ExtendedNative {
+			messageLimit = 64 << 10
+		}
+		if len(m.Content) > messageLimit || m.Refusal != "" {
 			return "", errors.New("llmbroker: invalid native message")
 		}
 		switch m.Role {

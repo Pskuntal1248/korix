@@ -10,6 +10,8 @@ import (
 	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/execution"
+	"github.com/Pskuntal1248/korix/internal/experiment"
+	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
 	"github.com/Pskuntal1248/korix/internal/ledger"
 	"github.com/Pskuntal1248/korix/internal/llmbroker"
@@ -19,6 +21,7 @@ import (
 	"github.com/Pskuntal1248/korix/internal/sourceprep"
 	"go.yaml.in/yaml/v3"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +44,11 @@ type ownedBinding struct {
 	Profile         string                  `json:"profile_yaml"`
 	ConfigSHA       string                  `json:"config_sha256"`
 }
+
+// openRouterModelsURL is the provider's public model catalog used by the
+// pre-claim model/tool compat preflight. It is a package variable so tests
+// can point the check at a local fake instead of the network.
+var openRouterModelsURL = "https://openrouter.ai/api/v1/models"
 
 func configureOnboarding(api *localapi.Server, projects []serverProject, history string) error {
 	if len(projects) == 0 {
@@ -182,6 +190,7 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			}
 			args := []string{"--project", p.Project, "--out", dir}
 			var resolvedKey string
+			var expLedger *experiment.Ledger
 			if grant := original.ModelApproval; grant != nil {
 				originalProfile, e := onboarding.Parse(strings.NewReader(binding.Profile))
 				if e != nil {
@@ -190,10 +199,55 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 				if e = grant.match(binding.ProjectID, originalProfile, time.Now()); e != nil {
 					return nil, e
 				}
-				if e = claimModelAttempt(history, *grant, runID, time.Now()); e != nil {
+				// Non-billing validation runs BEFORE the attempt is claimed:
+				// a model without native tool calling or a misconfigured key
+				// must fail without burning the attempt. Any billable probe
+				// would belong after the claim, inside the claimed budget.
+				if e = llmbroker.VerifyModelToolSupport(ctx, grant.Model, &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, openRouterModelsURL); e != nil {
 					return nil, e
 				}
 				if resolvedKey, e = llmbroker.PrepareOpenRouterKey(ctx, grant.EnvFile, "OPENROUTER_API_KEY", grant.MaxRunUSD); e != nil {
+					return nil, e
+				}
+				// One experiment-owned, durable aggregate budget keyed by the
+				// stable approval identity. Broker reconstruction, retries and
+				// process restarts attach to the SAME allowance - never a reset.
+				sc, e := scenario.Load(path)
+				if e != nil {
+					return nil, e
+				}
+				if sc.Agent == nil {
+					return nil, errors.New("experiment run needs an agent configuration")
+				}
+				steps := sc.Agent.MaxSteps
+				if steps <= 0 {
+					steps = gateway.DefaultMaxCalls
+				}
+				if grant.MaxTokens > (1<<62)/grant.MaxCalls {
+					return nil, errors.New("experiment budget token bound overflows")
+				}
+				// Accounting root is independent of the caller-selected history
+				// directory: moving history cannot renew an approval's allowance.
+				stateRoot, e := os.UserConfigDir()
+				if e != nil {
+					return nil, errors.New("stable budget storage unavailable")
+				}
+				totalTokens := grant.MaxTotalTokens
+				if totalTokens == 0 {
+					totalTokens = grant.MaxCalls * grant.MaxTokens
+				}
+				expLedger, e = experiment.OpenPersistedLedger(grant.ID, experiment.Budget{
+					MaxUSD: grant.MaxRunUSD, MaxCalls: grant.MaxCalls, MaxTokens: totalTokens,
+					MaxSteps: steps, MaxSeconds: int(sc.Limits.Agent.Duration / time.Second),
+				}, time.Now(), filepath.Join(stateRoot, "korix", "model-budgets", grant.ID+".ledger.json"))
+				if e != nil {
+					return nil, e
+				}
+				defer expLedger.Close()
+				// The attempt is claimed only after the durable budget exists:
+				// a crash between them can never leave a claimed attempt with
+				// invisible (zero-recorded) spend.
+				if e = claimModelAttempt(history, *grant, runID, time.Now()); e != nil {
 					return nil, e
 				}
 			}
@@ -203,7 +257,7 @@ func configureOnboarding(api *localapi.Server, projects []serverProject, history
 			args = append(args, path)
 			code := runCommandWithResolvedKey(ctx, args, io.Discard, io.Discard, runID, func(r ledger.Record) error {
 				return emit("phase."+map[string]string{"start": "started", "end": "ended", "sample": "sample"}[r.Event], r)
-			}, resolvedKey)
+			}, resolvedKey, expLedger)
 			result, e := execution.ResultFile(dir)
 			if e != nil {
 				return nil, e

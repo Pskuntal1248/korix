@@ -608,11 +608,20 @@
                 "maxTokens": {
                   "type": "integer"
                 },
+                "maxTotalTokens": {
+                  "type": "integer"
+                },
                 "model": {
+                  "type": "string"
+                },
+                "nativeEnvelope": {
                   "type": "string"
                 },
                 "outPricePerM": {
                   "type": "number"
+                },
+                "productProfile": {
+                  "type": "string"
                 },
                 "provider": {
                   "type": "string"
@@ -628,6 +637,44 @@
             },
             "model": {
               "type": "string"
+            },
+            "phases": {
+              "additionalProperties": false,
+              "properties": {
+                "diagnosis": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "maxCalls": {
+                      "type": "integer"
+                    },
+                    "maxLLMCalls": {
+                      "type": "integer"
+                    },
+                    "timeout": {
+                      "description": "Go duration, e.g.30s or3m",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "repair": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "maxCalls": {
+                      "type": "integer"
+                    },
+                    "maxLLMCalls": {
+                      "type": "integer"
+                    },
+                    "timeout": {
+                      "description": "Go duration, e.g.30s or3m",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
             },
             "runtime": {
               "type": "string"

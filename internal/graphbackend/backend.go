@@ -82,6 +82,7 @@ type Backend struct {
 	isolated               map[string]bool
 	dataPlan               *dataseed.Plan
 	serviceEnvKeys         map[string]map[string]bool
+	ExpectedResetImages    map[string]string // optional complete controller-owned immutable image map
 	Images                 []dockercli.ImageIdentity
 	DataEvidence           *dataseed.Evidence
 	ExpectedPostgresSHA256 string
@@ -185,7 +186,6 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		}
 	}
 	b.helperImageID = ""
-	b.helperEvidenceError = nil
 	b.diagnosisEnabled = s.Diagnosis != nil
 	b.diagnosisSubmission = nil
 	plan, e := Prepare(b.ProjectDir, s.App.Compose.File, b.Policy)
@@ -194,6 +194,23 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	}
 	if b.ExpectedInputDigest != "" && plan.InputDigest != b.ExpectedInputDigest {
 		return errors.New("Compose changed after preflight; refusing execution")
+	}
+	if b.ExpectedResetImages != nil {
+		expectedCount := len(plan.Application.Services) + 1
+		if s.Agent != nil && s.Agent.Build != nil {
+			expectedCount++
+		}
+		if len(b.ExpectedResetImages) != expectedCount {
+			return errors.New("complete reset image inventory required")
+		}
+		for _, service := range plan.Application.Services {
+			if b.ExpectedResetImages["service-"+service.ID] == "" {
+				return errors.New("reset service image missing")
+			}
+		}
+		if s.Agent != nil && s.Agent.Build != nil && b.ExpectedResetImages["agent"] == "" {
+			return errors.New("reset agent image missing")
+		}
 	}
 	var dataPlan *dataseed.Plan
 	b.lockContract = nil
@@ -504,6 +521,29 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			}
 		}
 	}
+	// Prepare helper only after every declaration/path check. Failed image
+	// preparation must not be mistaken for a successful seed.
+	if dataPlan != nil {
+		b.DataEvidence = &dataseed.Evidence{FixtureSHA256: dataPlan.FixtureSHA256, Rows: dataPlan.Rows}
+	}
+	if expected := b.ExpectedResetImages; expected != nil {
+		if expected["helper"] == "" {
+			return errors.New("complete reset helper image required")
+		}
+		id, e := dockercli.ImageID(ctx, b.Exec, expected["helper"])
+		if e != nil || id != expected["helper"] {
+			return errors.New("pinned reset helper image unavailable")
+		}
+		b.helperImageID = id
+	}
+	b.helperEvidenceError = nil
+	if b.ExpectedResetImages == nil {
+		id, e := dockercli.PrepareImage(ctx, b.Exec, fixedHelperReference, true)
+		if e != nil {
+			return fmt.Errorf("prepare controller helper: %w", e)
+		}
+		b.helperImageID = id
+	}
 	// No mutation until whole-graph policy/path checks succeeded.
 	b.Prepared = &plan
 	b.services = map[string]*dockerbackend.Backend{}
@@ -577,6 +617,12 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			return e
 		}
 		be := &dockerbackend.Backend{InitialCommand: d.Command, InitialEnv: d.Environment, PortResolver: func(context.Context) (string, error) { return relayAddr, nil }, RunID: b.RunID, ProjectDir: b.ProjectDir, Exec: b.Exec, NetworkOverride: net, ServiceID: id, MemoryMB: int(d.Resources.MemoryMiB), CPUQuota: strconv.FormatFloat(d.Resources.CPU, 'f', -1, 64), PIDs: d.Resources.PIDs, TmpfsMiB: d.Resources.TmpfsMiB}
+		if b.ExpectedResetImages != nil {
+			be.ExpectedAppImage = b.ExpectedResetImages["service-"+id]
+			if id == primary {
+				be.ExpectedAgentImage = b.ExpectedResetImages["agent"]
+			}
+		}
 		if d.ReadinessType == "tcp" {
 			be.TCPProbe = func(c context.Context) error { return b.probeTCPService(c, id, d.Port) }
 		}

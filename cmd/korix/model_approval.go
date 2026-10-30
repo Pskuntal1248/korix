@@ -22,18 +22,19 @@ import (
 // browser profile. The fixed key file is read only by an authorized execution.
 // This slice deliberately does not enable general API caller-selected models.
 type modelApproval struct {
-	ID            string  `json:"id"`
-	ProjectID     string  `json:"project_id"`
-	ProfileSHA256 string  `json:"profile_sha256"`
-	ExpiresAt     string  `json:"expires_at"`
-	EnvFile       string  `json:"env_file"`
-	Model         string  `json:"model"`
-	Provider      string  `json:"provider"`
-	MaxCalls      int     `json:"max_calls"`
-	MaxTokens     int     `json:"max_tokens"`
-	InPricePerM   float64 `json:"input_usd_per_million"`
-	OutPricePerM  float64 `json:"output_usd_per_million"`
-	MaxRunUSD     float64 `json:"max_run_usd"`
+	ID             string  `json:"id"`
+	ProjectID      string  `json:"project_id"`
+	ProfileSHA256  string  `json:"profile_sha256"`
+	ExpiresAt      string  `json:"expires_at"`
+	EnvFile        string  `json:"env_file"`
+	Model          string  `json:"model"`
+	Provider       string  `json:"provider"`
+	MaxCalls       int     `json:"max_calls"`
+	MaxTokens      int     `json:"max_tokens"`
+	MaxTotalTokens int     `json:"max_total_tokens,omitempty"`
+	InPricePerM    float64 `json:"input_usd_per_million"`
+	OutPricePerM   float64 `json:"output_usd_per_million"`
+	MaxRunUSD      float64 `json:"max_run_usd"`
 }
 
 var approvalID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -56,6 +57,9 @@ func (a modelApproval) validate(now time.Time) error {
 	if !approvalID.MatchString(a.ID) || !approvalID.MatchString(a.ProjectID) || !snapshotDigest(a.ProfileSHA256) || e != nil || !expiry.After(now) || expiry.After(now.Add(24*time.Hour)) {
 		return errors.New("invalid or expired model approval identity")
 	}
+	if a.MaxTotalTokens < 0 || a.MaxTotalTokens > 10000000 {
+		return errors.New("invalid aggregate input+output token allowance")
+	}
 	if !filepath.IsAbs(a.EnvFile) || !approvalModelID.MatchString(a.Model) || !approvalModelID.MatchString(a.Provider) || a.MaxCalls < 1 || a.MaxCalls > 10 || a.MaxTokens < 1 || a.MaxTokens > 4096 || !finitePositive(a.InPricePerM) || !finitePositive(a.OutPricePerM) || !finitePositive(a.MaxRunUSD) || a.MaxRunUSD > 0.05 {
 		return errors.New("model approval exceeds bounded first-run contract")
 	}
@@ -75,7 +79,7 @@ func (a modelApproval) apply(p *onboarding.Profile) {
 	agent := *p.Agent
 	p.Agent = &agent
 	p.Agent.Tools = append(append([]string(nil), p.Agent.Tools...), "llm")
-	p.Agent.LLM = &scenario.AgentLLM{Endpoint: "https://openrouter.ai/api/v1/chat/completions", Model: a.Model, Provider: a.Provider, KeyEnv: "OPENROUTER_API_KEY", MaxCalls: a.MaxCalls, MaxTokens: a.MaxTokens, InPricePerM: a.InPricePerM, OutPricePerM: a.OutPricePerM, MaxCostUSD: a.MaxRunUSD}
+	p.Agent.LLM = &scenario.AgentLLM{Endpoint: "https://openrouter.ai/api/v1/chat/completions", Model: a.Model, Provider: a.Provider, KeyEnv: "OPENROUTER_API_KEY", MaxCalls: a.MaxCalls, MaxTokens: a.MaxTokens, MaxTotalTokens: a.MaxTotalTokens, InPricePerM: a.InPricePerM, OutPricePerM: a.OutPricePerM, MaxCostUSD: a.MaxRunUSD}
 }
 
 // claimModelAttempt consumes before any inference or engine effects. A failed,
@@ -98,6 +102,43 @@ func claimModelAttempt(history string, a modelApproval, runID string, now time.T
 	}
 	if e = os.Chmod(root, 0700); e != nil {
 		return errors.New("model allowance storage permissions unavailable")
+	}
+	// The history-local claim below is kept for existing installations and
+	// inspection. A second stable claim prevents a moved history directory from
+	// granting another single attempt for the same approval identity.
+	stateRoot, e := os.UserConfigDir()
+	if e != nil {
+		return errors.New("stable model allowance storage unavailable")
+	}
+	stableRoot := filepath.Join(stateRoot, "korix", "model-claims")
+	if e = os.MkdirAll(stableRoot, 0700); e != nil {
+		return errors.New("stable model allowance storage unavailable")
+	}
+	stableInfo, e := os.Lstat(stableRoot)
+	if e != nil || !stableInfo.IsDir() || stableInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("unsafe stable model allowance storage")
+	}
+	if _, e = os.Lstat(filepath.Join(root, a.ID+".json")); !os.IsNotExist(e) {
+		return errors.New("model approval already used or unavailable")
+	}
+	stable, e := os.OpenFile(filepath.Join(stableRoot, a.ID+".json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		return errors.New("model approval already used or unavailable across histories")
+	}
+	stableBody, _ := json.Marshal(struct{ ApprovalID, RunID, ClaimedAt string }{a.ID, runID, now.UTC().Format(time.RFC3339Nano)})
+	_, we := stable.Write(stableBody)
+	se := stable.Sync()
+	ce := stable.Close()
+	if errors.Join(we, se, ce) != nil {
+		return errors.New("stable model approval claim uncertain; not reusable")
+	}
+	sd, e := os.Open(stableRoot)
+	if e != nil {
+		return errors.New("stable model claim directory sync unavailable")
+	}
+	e = errors.Join(sd.Sync(), sd.Close())
+	if e != nil {
+		return e
 	}
 	// Bind the claim to the stable approval ID, not a mutable model/profile hash.
 	// Reusing an ID with changed config must not reset the spending allowance.

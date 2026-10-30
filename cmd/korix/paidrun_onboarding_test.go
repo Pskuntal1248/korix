@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ import (
 // preflight. These tests pin the owned-path behavior through the real HTTP
 // handlers. No Docker, provider call or credential is used: the key preflight
 // must fail closed before any engine effect.
-func TestPaidRunOwnedPathClaimsOnceAndFailsClosedWithoutKey(t *testing.T) {
+func TestPaidRunOwnedPathFailsClosedWithoutKeyOrClaim(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
 	root := t.TempDir()
 	for _, d := range []string{"app", "agent"} {
@@ -36,6 +37,15 @@ func TestPaidRunOwnedPathClaimsOnceAndFailsClosedWithoutKey(t *testing.T) {
 		t.Fatal(e)
 	}
 	history := t.TempDir()
+	// The pre-claim model/tool compat preflight reads the provider catalog;
+	// point it at a local fake so the test never touches the network.
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"openai/gpt-4o-mini","supported_parameters":["tools"]}]}`))
+	}))
+	defer catalog.Close()
+	oldCatalog := openRouterModelsURL
+	openRouterModelsURL = catalog.URL
+	defer func() { openRouterModelsURL = oldCatalog }()
 	st, e := runstore.Open(history)
 	if e != nil {
 		t.Fatal(e)
@@ -151,12 +161,14 @@ func TestPaidRunOwnedPathClaimsOnceAndFailsClosedWithoutKey(t *testing.T) {
 	if llm.Model != "openai/gpt-4o-mini" || llm.Provider != "openai" || llm.MaxCalls != 10 || llm.MaxTokens != 4096 || llm.MaxCostUSD != 0.05 || llm.Endpoint != "https://openrouter.ai/api/v1/chat/completions" || llm.KeyEnv != "OPENROUTER_API_KEY" {
 		t.Fatal("compiled model wiring differs from the grant", llm)
 	}
+	// Non-billing validation (model/tool compat, key preflight) runs BEFORE
+	// the claim: the missing credential failed the run without burning the
+	// single-use attempt.
 	claimPath := filepath.Join(history, ".model-attempts", "flaskr-repair-01.json")
-	if _, e = os.Lstat(claimPath); e != nil {
-		t.Fatal("attempt was not durably claimed before key preflight", e)
+	if _, e = os.Lstat(claimPath); e == nil {
+		t.Fatal("attempt was claimed despite the key preflight failing")
 	}
-	// A second start under the same approval identity is consumed by the
-	// single-use claim; it never reaches the engine either.
+	// A second start fails the same way: still no claim, still no engine effect.
 	w = request("POST", "/v1/runs", localapi.StartRequest{ExperimentID: reg.Experiment.ID})
 	if w.Code != 202 {
 		t.Fatal("second start rejected at API", w.Code, w.Body.String())
@@ -168,11 +180,98 @@ func TestPaidRunOwnedPathClaimsOnceAndFailsClosedWithoutKey(t *testing.T) {
 	}
 	rec2, e := st.Get(run2.ID)
 	if e != nil || rec2.State != "unscored" {
-		t.Fatal("claimed approval ran a second time", rec2, e)
+		t.Fatal("second start reached the engine", rec2, e)
 	}
 	entries, e := os.ReadDir(filepath.Join(history, ".model-attempts"))
-	if e != nil || len(entries) != 1 {
-		t.Fatal("approval claimed more than once", entries, e)
+	if e != nil && !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	if e == nil && len(entries) != 0 {
+		t.Fatal("approval claimed without a verified key", entries)
+	}
+}
+
+// A granted model that the provider catalog says cannot call tools must be
+// refused at start WITHOUT burning the attempt.
+func TestPaidRunRefusesNonToolModelWithoutClaiming(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "")
+	root := t.TempDir()
+	for _, d := range []string{"app", "agent"} {
+		if e := os.Mkdir(filepath.Join(root, d), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := os.WriteFile(filepath.Join(root, "app/Dockerfile"), []byte("FROM scratch\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	history := t.TempDir()
+	st, e := runstore.Open(history)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer st.Close()
+	svc, e := execution.New(st)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Catalog WITHOUT "tools" for the granted model.
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"openai/gpt-4o-mini","supported_parameters":["max_tokens"]}]}`))
+	}))
+	defer catalog.Close()
+	oldCatalog := openRouterModelsURL
+	openRouterModelsURL = catalog.URL
+	defer func() { openRouterModelsURL = oldCatalog }()
+	api := &localapi.Server{Service: svc, Host: "127.0.0.1:8080", Token: "test", Execute: map[string]execution.Execute{}}
+	parsed := parseS(t, agentYAML)
+	profile := onboarding.Profile{APIVersion: onboarding.Version, Name: "paid-owned", Single: &onboarding.Single{Build: parsed.App.Build, Health: parsed.App.Health}, Incident: scenario.Incident{ID: "config-propagation-invalid", Version: "1", Target: "app", Key: "APP_MODE", Value: "broken", ExpectedCheck: "up"}, Agent: parsed.Agent, Checks: append(parsed.Checks, scenario.Check{ID: "unrelated", Type: scenario.CheckHTTP, Path: "/unrelated"}), Preserve: []string{"unrelated"}, Limits: parsed.Limits}
+	digest, e := modelProfileSHA(profile)
+	if e != nil {
+		t.Fatal(e)
+	}
+	grant := &modelApproval{ID: "flaskr-repair-01", ProjectID: "p-flaskr", ProfileSHA256: digest, ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339), EnvFile: filepath.Join(t.TempDir(), "absent-key-file"), Model: "openai/gpt-4o-mini", Provider: "openai", MaxCalls: 10, MaxTokens: 4096, InPricePerM: 0.15, OutPricePerM: 0.6, MaxRunUSD: 0.05}
+	if e = configureOnboarding(api, []serverProject{{ID: "p-flaskr", Name: "flaskr", Project: root, ModelApproval: grant}}, history); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := yaml.Marshal(profile)
+	if e != nil {
+		t.Fatal(e)
+	}
+	n := 0
+	request := func(method, path string, v any) *httptest.ResponseRecorder {
+		var body []byte
+		if v != nil {
+			body, _ = json.Marshal(v)
+		}
+		n++
+		r := httptest.NewRequest(method, "http://127.0.0.1:8080"+path, strings.NewReader(string(body)))
+		r.Header.Set("Authorization", "Bearer test")
+		r.Header.Set("Idempotency-Key", path+string(rune('a'+n)))
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		return w
+	}
+	w := request("POST", "/v1/onboarding", localapi.OnboardRequest{ProjectID: "p-flaskr", ProfileYAML: string(raw)})
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var reg localapi.Registration
+	json.Unmarshal(w.Body.Bytes(), &reg)
+	w = request("POST", "/v1/runs", localapi.StartRequest{ExperimentID: reg.Experiment.ID})
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var run runstore.Record
+	json.Unmarshal(w.Body.Bytes(), &run)
+	if e = svc.Wait(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	rec, e := st.Get(run.ID)
+	if e != nil || rec.State != "unscored" {
+		t.Fatal("non-tool model did not fail closed", rec, e)
+	}
+	if _, e = os.Lstat(filepath.Join(history, ".model-attempts", "flaskr-repair-01.json")); e == nil {
+		t.Fatal("attempt claimed for a model that cannot call tools")
 	}
 }
 

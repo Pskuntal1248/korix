@@ -174,6 +174,7 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 	defer func() { apiProcess.Process.Kill(); apiProcess.Wait() }()
 	b := NewOS("run-native-dependency", root, pol())
 	sourceImages := map[string]string{}
+	launchedImages := map[string]string{}
 	sourceImage := "sha256:" + strings.Repeat("b", 64)
 	candidateScript := ""
 	buildSequence := 0
@@ -211,7 +212,10 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 				if strings.HasSuffix(a[len(a)-1], "-db") {
 					n = 1000000000
 				}
-				image := "sha256:" + strings.Repeat("b", 64)
+				image := launchedImages[a[len(a)-1]]
+				if image == "" {
+					image = "sha256:" + strings.Repeat("b", 64)
+				}
 				if strings.HasSuffix(a[len(a)-1], "-db") {
 					image = sourceImage
 				}
@@ -225,6 +229,9 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 				if id := sourceImages[a[len(a)-1]]; id != "" {
 					return id, nil
 				}
+			}
+			if a[0] == "container" && launchedImages[a[len(a)-1]] != "" {
+				return launchedImages[a[len(a)-1]], nil
 			}
 			if a[0] == "container" && strings.HasSuffix(a[len(a)-1], "-db") {
 				return sourceImage, nil
@@ -266,6 +273,11 @@ func nativeSourceGraph(t *testing.T, nodeDB bool) {
 				dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv, "TEST_FALSE_ACK="+falseAck)
 			}
 		case "run":
+			for i, v := range a {
+				if v == "--name" && i+1 < len(a) && strings.HasPrefix(a[i+1], "korix-app-") {
+					launchedImages[a[i+1]] = a[len(a)-1]
+				}
+			}
 			if strings.Contains(line, "--name korix-app-") && strings.Contains(line, "-db ") {
 				for i, v := range a {
 					if v == "-e" && strings.HasPrefix(a[i+1], "RECORDS_MODE=") {

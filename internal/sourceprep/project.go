@@ -64,7 +64,14 @@ func PrepareProject(ctx context.Context, dir string, s ProjectSpec) (ProjectPlan
 	return p, nil
 }
 func VerifyProject(dir string, p ProjectPlan) error {
-	now, e := PrepareProject(context.Background(), dir, p.Spec)
+	return VerifyProjectContext(context.Background(), dir, p)
+}
+
+func VerifyProjectContext(ctx context.Context, dir string, p ProjectPlan) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now, e := PrepareProject(ctx, dir, p.Spec)
 	a, _ := json.Marshal(now)
 	b, _ := json.Marshal(p)
 	if e != nil || !bytes.Equal(a, b) {
@@ -80,6 +87,9 @@ func VerifyProject(dir string, p ProjectPlan) error {
 	}
 	count, visited := 0, 0
 	e = filepath.WalkDir(dir, func(name string, d os.DirEntry, e error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if e != nil {
 			return e
 		}
@@ -154,7 +164,7 @@ func materializeProject(ctx context.Context, project, destination string, want P
 			}
 		}
 	}
-	if e = VerifyProject(stage, now); e != nil {
+	if e = VerifyProjectContext(ctx, stage, now); e != nil {
 		return e
 	}
 	dirs := []string{}

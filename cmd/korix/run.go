@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Pskuntal1248/korix/internal/ackwork"
+	"github.com/Pskuntal1248/korix/internal/experiment"
 	"github.com/Pskuntal1248/korix/internal/pglock"
 	"github.com/Pskuntal1248/korix/internal/sourcerepair"
 	"github.com/Pskuntal1248/korix/internal/sqliterecovery"
@@ -46,9 +47,12 @@ func runCmd(args []string, out, errw io.Writer) int {
 func runCommand(parent context.Context, args []string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error) int {
 	return runCommandWithResolvedKey(parent, args, out, errw, fixedID, observe, "")
 }
-func runCommandWithResolvedKey(parent context.Context, args []string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string) int {
+func runCommandWithResolvedKey(parent context.Context, args []string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string, shared ...*experiment.Ledger) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(errw)
+	experimentID := fs.String("experiment", "", "stable repair experiment identity; requires --experiment-budget and --attempts")
+	experimentBudget := fs.String("experiment-budget", "", "explicit aggregate budget JSON (USD/calls/input+output tokens/steps/seconds)")
+	attempts := fs.Int("attempts", 1, "maximum fresh repair attempts under one experiment budget")
 	policyFile := fs.String("runtime-policy", "", "operator JSON resource/trust policy; required for restricted multi-service adapter")
 	project := fs.String("project", ".", "project directory (relative build contexts and files resolve here)")
 	envFile := fs.String("env-file", "", "optional literal env file for the model key only; exported environment wins")
@@ -68,7 +72,14 @@ func runCommandWithResolvedKey(parent context.Context, args []string, out, errw 
 		return 1
 	}
 
-	return runPreparedScenario(parent, s, *project, *policyFile, *envFile, *outDir, out, errw, fixedID, observe, resolvedKey)
+	if *experimentID != "" || *experimentBudget != "" || *attempts != 1 {
+		if len(shared) > 0 || resolvedKey != "" {
+			fmt.Fprintln(errw, "nested repair experiment not permitted")
+			return 2
+		}
+		return runRepairExperiment(parent, s, *project, *policyFile, *envFile, *outDir, *experimentID, *experimentBudget, *attempts, out, errw)
+	}
+	return runPreparedScenario(parent, s, *project, *policyFile, *envFile, *outDir, out, errw, fixedID, observe, resolvedKey, shared...)
 }
 
 func summarize(w io.Writer, r *runner.Result, path string, runErr error) {
@@ -176,7 +187,10 @@ func appendLockEvidence(path string, ev pglock.Event) error {
 // its bounded baseline scenario in-process; see bootstrap.go). Everything
 // from admission through the runner, evidence files, and exit-code mapping
 // is identical for both entry points.
-func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, policyFile, envFile, outDir string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string) int {
+func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, policyFile, envFile, outDir string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string, shared ...*experiment.Ledger) int {
+	return runPreparedScenarioReset(parent, s, project, policyFile, envFile, outDir, out, errw, fixedID, observe, resolvedKey, nil, shared...)
+}
+func runPreparedScenarioReset(parent context.Context, s *scenario.Scenario, project, policyFile, envFile, outDir string, out, errw io.Writer, fixedID string, observe func(ledger.Record) error, resolvedKey string, reset *statelessExperiment, shared ...*experiment.Ledger) int {
 	admitted, e := admission.Compile(s, project, policyFile)
 	if e != nil {
 		fmt.Fprintln(errw, e)
@@ -244,6 +258,16 @@ func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, 
 	var ag runner.Agent
 	if withAgent {
 		ab := newAgentBackend(runID, project)
+		if reset != nil {
+			concrete, ok := ab.(*dockerbackend.Backend)
+			if !ok {
+				fmt.Fprintln(errw, "finite reset requires Docker backend")
+				return 3
+			}
+			concrete.ExpectedAppImage = reset.appImage
+			concrete.InternalNetwork = true
+			concrete.PreparedAgentImage = reset.agentImage
+		}
 		if s.App.Compose != nil {
 			graph := newGraphAgentBackend(runID, project, runtimePolicy)
 			if admitted.Acknowledged != nil {
@@ -291,7 +315,11 @@ func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, 
 		if s.App.Compose == nil {
 			scoredEnf = admitted.Scored
 		}
-		a, closer, err := newAgentWithResolvedKey(s, ab, runID, dir, envFile, resolvedKey, scoredEnf)
+		var sharedLedger *experiment.Ledger
+		if len(shared) > 0 {
+			sharedLedger = shared[0]
+		}
+		a, closer, err := newAgentWithSharedLedger(s, ab, runID, dir, envFile, resolvedKey, sharedLedger, scoredEnf)
 		if err != nil {
 			fmt.Fprintf(errw, "error: %v\n", err)
 			return 3
@@ -409,6 +437,20 @@ func runPreparedScenario(parent context.Context, s *scenario.Scenario, project, 
 			fmt.Fprintln(errw, "cannot persist explicit run contract")
 			return 3
 		}
+	}
+	if reset != nil {
+		old := observe
+		l.Observe(func(row ledger.Record) error {
+			if old != nil {
+				if e := old(row); e != nil {
+					return e
+				}
+			}
+			if row.Event == "start" && row.Phase == "baseline" {
+				return reset.verify(ctx, be, dir)
+			}
+			return nil
+		})
 	}
 	res, runErr := runner.Run(ctx, s, be, ag, l)
 	if source, ok := be.(interface {

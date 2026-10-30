@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -134,7 +135,14 @@ func AgentRunArgs(s AgentSpec) ([]string, error) {
 		if !envNameRe.MatchString(k) {
 			return nil, fmt.Errorf("invalid env name %q", k)
 		}
-		if looksSecretName(k) {
+		// Reply-cap metadata contains TOKEN in its name, but is not a secret.
+		// Exempt only this exact field with the admitted bounded integer shape.
+		if k == "KORIX_MODEL_MAX_TOKENS" {
+			cap, err := strconv.Atoi(s.Env[k])
+			if err != nil || cap < 1 || cap > 65536 || fmt.Sprint(cap) != s.Env[k] {
+				return nil, errors.New("invalid controller reply cap metadata")
+			}
+		} else if looksSecretName(k) {
 			return nil, fmt.Errorf("env %q looks like a credential: pass it through SecretEnv so it stays out of argv", k)
 		}
 		a = append(a, "-e", k+"="+s.Env[k])

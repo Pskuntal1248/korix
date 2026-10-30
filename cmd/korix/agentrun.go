@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Pskuntal1248/korix/internal/admission"
 	"github.com/Pskuntal1248/korix/internal/agenthost"
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/dockerbackend"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
+	"github.com/Pskuntal1248/korix/internal/experiment"
 	"github.com/Pskuntal1248/korix/internal/failure"
 	"github.com/Pskuntal1248/korix/internal/gateway"
 	"github.com/Pskuntal1248/korix/internal/graphbackend"
@@ -77,15 +79,64 @@ func applyScoredCaps(be runner.Backend, spec *dockercli.AgentSpec, enf *admissio
 	return nil
 }
 func newAgentWithResolvedKey(s *scenario.Scenario, be agentBackend, runID, outDir, envFile, resolvedKey string, scoredEnforcement ...*admission.ScoredEnforcement) (runner.Agent, io.Closer, error) {
+	return newAgentWithSharedLedger(s, be, runID, outDir, envFile, resolvedKey, nil, scoredEnforcement...)
+}
+
+// newAgentWithSharedLedger attaches the run's broker to the experiment's
+// aggregate ledger. A shared (persisted, experiment-owned) ledger always wins;
+// without one, a run carrying a model broker opens a per-run ledger from the
+// scenario's bounds - accounting is mandatory either way.
+func newAgentWithSharedLedger(s *scenario.Scenario, be agentBackend, runID, outDir, envFile, resolvedKey string, shared *experiment.Ledger, scoredEnforcement ...*admission.ScoredEnforcement) (runner.Agent, io.Closer, error) {
 	lim := gateway.Limits{MaxCalls: s.Agent.MaxSteps}
 	var broker gateway.Broker
+	var gwLedger interface{ Step() error } // nil interface unless a real ledger is wired
+	if shared != nil {
+		gwLedger = shared // external agents without an LLM still consume tool steps
+	}
 	if l := s.Agent.LLM; l != nil {
 		lim.MaxLLMCalls = l.MaxCalls
-		b, err := newBroker(llmbroker.Config{ResolvedKey: resolvedKey, Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens,
+		if l.NativeEnvelope == "full-client" {
+			lim.MaxPrompt = 128 << 10
+		}
+		b, err := newBroker(llmbroker.Config{ExtendedNative: l.NativeEnvelope == "full-client", ResolvedKey: resolvedKey, Endpoint: l.Endpoint, Model: l.Model, KeyEnv: l.KeyEnv, KeyFile: envFile, ReasoningEffort: l.ReasoningEffort, MaxTokens: l.MaxTokens,
 			InPerM: l.InPricePerM, OutPerM: l.OutPricePerM, MaxRunUSD: l.MaxCostUSD, Provider: l.Provider, ToolNames: s.Agent.Tools})
 		if err != nil {
 			return nil, nil, err
 		}
+		// A run with a model broker is an experiment run path: it MUST carry
+		// an aggregate budget ledger. Missing or invalid bounds fail closed
+		// before any provider effect - accounting can never be bypassed.
+		led := shared
+		if led == nil {
+			steps := s.Agent.MaxSteps
+			if steps <= 0 {
+				steps = gateway.DefaultMaxCalls // matches the gateway's own default
+			}
+			calls, tokens := l.MaxCalls, l.MaxTokens
+			totalTokens := l.MaxTotalTokens
+			if totalTokens == 0 {
+				totalTokens = calls * tokens
+			}
+			if calls > 0 && tokens > 0 && tokens > (1<<62)/calls {
+				return nil, nil, errors.New("experiment budget token bound overflows")
+			}
+			var err error
+			led, err = experiment.OpenLedger(experiment.Budget{
+				MaxUSD: l.MaxCostUSD, MaxCalls: calls, MaxTokens: totalTokens,
+				MaxSteps: steps, MaxSeconds: int(s.Limits.Agent.Duration / time.Second),
+			}, time.Now())
+			if err != nil {
+				return nil, nil, fmt.Errorf("experiment budget unavailable: %w", err)
+			}
+		}
+		lb, ok := b.(interface {
+			SetExperimentLedger(*experiment.Ledger, string)
+		})
+		if !ok {
+			return nil, nil, errors.New("model broker cannot carry the experiment budget ledger")
+		}
+		lb.SetExperimentLedger(led, runID)
+		gwLedger = led
 		broker = b
 	}
 	pol, err := gateway.NewPolicy(s.Agent.Tools, nil, lim)
@@ -117,6 +168,21 @@ func newAgentWithResolvedKey(s *scenario.Scenario, be agentBackend, runID, outDi
 		actions.Close()
 		return nil, nil, e
 	}
+
+	// Only write a catalog when every application tool has an exact shared
+	// schema. Unsupported legacy tools do not silently become MCP-compatible.
+	if catalog, catalogErr := llmbroker.MCPTools(s.Agent.Tools); catalogErr == nil {
+		raw, err := json.MarshalIndent(catalog, "", "  ")
+		if err == nil {
+			err = durableEvidence(filepath.Join(outDir, "mcp-tools-private.json"), append(raw, '\n'))
+		}
+		if err != nil {
+			trajectory.Close()
+			audit.Close()
+			actions.Close()
+			return nil, nil, err
+		}
+	}
 	var trajectoryBytes int
 	var evidenceErr error
 	var mu sync.Mutex
@@ -142,7 +208,12 @@ func newAgentWithResolvedKey(s *scenario.Scenario, be agentBackend, runID, outDi
 			configKeys[id][key] = true
 		}
 	}
-	srv := &gateway.Server{ServiceConfigKeys: configKeys, ServiceEnvKeys: writeKeys, Trace: func(row gateway.TraceEvent) error {
+	phases := gateway.PhaseLimits{}
+	if configured := s.Agent.Phases; configured != nil {
+		phases.Diagnosis = gateway.PhaseBound{MaxCalls: configured.Diagnosis.MaxCalls, MaxLLMCalls: configured.Diagnosis.MaxLLMCalls, Timeout: configured.Diagnosis.Timeout.Duration}
+		phases.Repair = gateway.PhaseBound{MaxCalls: configured.Repair.MaxCalls, MaxLLMCalls: configured.Repair.MaxLLMCalls, Timeout: configured.Repair.Timeout.Duration}
+	}
+	srv := &gateway.Server{Phases: phases, ServiceConfigKeys: configKeys, ServiceEnvKeys: writeKeys, RequireDiagnosisBeforeMutation: s.Diagnosis != nil, Ledger: gwLedger, Trace: func(row gateway.TraceEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if evidenceErr != nil {
@@ -189,6 +260,17 @@ func newAgentWithResolvedKey(s *scenario.Scenario, be agentBackend, runID, outDi
 			Command: strings.Fields(s.Agent.Entrypoint),
 		},
 	}
+	if s.Agent.LLM != nil {
+		host.Spec.Env["KORIX_MODEL_MAX_TOKENS"] = fmt.Sprint(s.Agent.LLM.MaxTokens)
+		if s.Agent.LLM.ProductProfile == "sregym-mini-sre" || s.Agent.LLM.ProductProfile == "sregym-stratus" {
+			host.Spec.Env["KORIX_PRODUCT_PROFILE"] = s.Agent.LLM.ProductProfile
+			host.Spec.Env["KORIX_AGENT_SECONDS"] = fmt.Sprint(s.Limits.Agent.Duration.Seconds())
+			host.Spec.Env["KORIX_AGENT_MAX_STEPS"] = fmt.Sprint(s.Agent.MaxSteps)
+		}
+		if s.Agent.LLM.NativeEnvelope == "full-client" {
+			host.Spec.Env["KORIX_NATIVE_ENVELOPE"] = "full-client"
+		}
+	}
 	var scoredEnf *admission.ScoredEnforcement
 	if len(scoredEnforcement) > 0 {
 		scoredEnf = scoredEnforcement[0]
@@ -201,6 +283,13 @@ func newAgentWithResolvedKey(s *scenario.Scenario, be agentBackend, runID, outDi
 	return agentFunc(func(ctx context.Context) error {
 		host.Spec.Image = be.AgentImage() // built during setup
 		err := host.Run(ctx)
+		phaseBytes, phaseErr := json.MarshalIndent(srv.PhaseUsage(), "", "  ")
+		if phaseErr == nil {
+			phaseErr = durableEvidence(filepath.Join(outDir, "agent-phase-usage.json"), append(phaseBytes, '\n'))
+		}
+		if phaseErr != nil {
+			return failure.New(failure.Environment, "agent_phase_evidence_failed", errors.Join(err, phaseErr))
+		}
 		if measured, ok := broker.(interface{ Usage() llmbroker.Usage }); ok {
 			b, e := json.MarshalIndent(measured.Usage(), "", "  ")
 			if e == nil {

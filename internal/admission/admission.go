@@ -76,7 +76,7 @@ func LoadPolicy(path string) (application.Policy, error) {
 	return p, p.Validate()
 }
 
-var tools = map[string]bool{"postgres_lock_status": true, "release_postgres_lock": true, "replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
+var tools = map[string]bool{"app_metrics": true, "app_status": true, "logs": true, "postgres_lock_status": true, "release_postgres_lock": true, "replay_acknowledged_work": true, "restore_sqlite_backup": true, "submit_diagnosis": true, "set_service_config": true, "restore_service_cpu": true, "reconnect_service": true, "get_env": true, "set_env": true, "http_get": true, "llm": true, "submit": true, "restart_app": true, "service_http_get": true, "set_service_env": true, "read_source": true, "write_source": true, "rebuild_app": true, "service_metrics": true, "service_logs": true, "service_status": true, "restart_service": true}
 
 func AgentSupport(s *scenario.Scenario) error {
 	a := s.Agent
@@ -301,8 +301,8 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 		}
 	}
 
-	if s.Diagnosis != nil && (p.Graph == nil || !ids[s.Diagnosis.Component]) {
-		return p, errors.New("diagnosis requires declared graph component")
+	if s.Diagnosis != nil && ((p.Graph == nil && s.Diagnosis.Component != "app") || (p.Graph != nil && !ids[s.Diagnosis.Component])) {
+		return p, errors.New("diagnosis requires declared app or graph component")
 	}
 	if s.App.Config != nil {
 		if p.Graph == nil {
@@ -319,6 +319,9 @@ func Compile(s *scenario.Scenario, root, policy string) (Prepared, error) {
 	}
 	if s.Agent != nil {
 		for _, tool := range s.Agent.Tools {
+			if (tool == "logs" || tool == "app_status" || tool == "app_metrics") && p.Graph != nil {
+				return p, errors.New("graph observations require explicit service_logs/status/metrics and allowedServices")
+			}
 			if (tool == "read_source" || tool == "write_source" || tool == "rebuild_app") && p.Source == nil {
 				return p, errors.New("source tool requires explicit source repair contract")
 			}

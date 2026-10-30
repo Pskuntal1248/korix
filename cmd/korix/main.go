@@ -33,10 +33,13 @@ Usage:
   korix prepare <project DIR>         static metadata discovery only (not runnable import)
   korix compare --plan|--out DIR comparison.json
                                         bounded fresh-run comparison (no paid models)
+  korix agent-catalog scenario.yaml    export scoped MCP schemas only; no execution
   korix incidents                     list authored recipes and compatibility
   korix api-contract                  actual local route contract and examples
   korix serve --config FILE --history DIR --token-file FILE
                                         owner-local API, no public hosting
+  korix compare-recorded-experiments DIR DIR  side-by-side recorded evidence only
+  korix inspect-experiment --out DIR    reopen recorded retry summary, no execution
   korix inspect-run --out DIR [--private-trajectory]
                                         reopen local evidence without Docker/model calls
   korix recover-run --out DIR [--delete-data] [--confirm PLAN_SHA256]
@@ -57,6 +60,12 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "compare-recorded-experiments":
+		return compareRecordedCmd(args[1:], out, errw)
+	case "inspect-experiment":
+		return inspectExperimentCmd(args[1:], out, errw)
+	case "agent-catalog":
+		return agentCatalogCmd(args[1:], out, errw)
 	case "recover-run":
 		return reapCmd(args[1:], out, errw)
 	case "onboard":

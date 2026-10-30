@@ -70,7 +70,9 @@ func nativeCLI(t *testing.T, process bool) {
 		}
 		msg := llmbroker.Message{Role: "assistant", ToolCalls: []llmbroker.ToolCall{{ID: "step-" + string(rune('0'+hits)), Type: "function", Function: llmbroker.FunctionCall{Name: names[hits], Arguments: args}}}}
 		hits++
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": msg}}, "usage": map[string]any{"cost": 0.00001}})
+		// Measured usage settles the shared token reserve. Missing usage is
+		// deliberately conservative and is covered by unknown-usage tests.
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": msg}}, "usage": map[string]any{"cost": 0.00001, "prompt_tokens": 32, "completion_tokens": 16}})
 	}))
 	defer provider.Close()
 	project := t.TempDir()
@@ -78,7 +80,7 @@ func nativeCLI(t *testing.T, process bool) {
 		os.MkdirAll(filepath.Join(project, d), 0755)
 	}
 	yml := strings.Replace(agentYAML, "tools: [get_env, set_env, submit]", "tools: [get_env, set_env, http_get, llm, submit]", 1)
-	yml = strings.Replace(yml, "  visibleEnv: [APP_MODE]", "  visibleEnv: [APP_MODE]\n  task: App documentation says APP_MODE is ok in normal operation; fix it.\n  llm: {endpoint: 'https://placeholder.invalid', model: fake, keyEnv: OPENROUTER_API_KEY, maxTokens: 512, maxCalls: 5, inPricePerM: 1, outPricePerM: 1, maxCostUSD: 0.05, reasoningEffort: none}", 1)
+	yml = strings.Replace(yml, "  visibleEnv: [APP_MODE]", "  visibleEnv: [APP_MODE]\n  task: App documentation says APP_MODE is ok in normal operation; fix it.\n  llm: {endpoint: 'https://placeholder.invalid', model: fake, keyEnv: OPENROUTER_API_KEY, maxTokens: 512, maxTotalTokens: 20000, maxCalls: 5, inPricePerM: 1, outPricePerM: 1, maxCostUSD: 0.05, reasoningEffort: none}", 1)
 	yml = strings.Replace(yml, "mode: custom_fault", "mode: incident_library", 1)
 	start := strings.Index(yml, "faults:")
 	end := strings.Index(yml[start:], "agent:") + start

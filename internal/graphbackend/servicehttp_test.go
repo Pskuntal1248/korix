@@ -34,7 +34,7 @@ func TestServiceHTTPResolvesOnlyDeclaredServiceNoRedirect(t *testing.T) {
 	defer db.Close()
 	b := NewOS("run-12345678", root, pol())
 	b.Exec = func(c context.Context, a ...string) (string, error) {
-		if a[0] == "container" {
+		if a[0] == "container" || a[0] == "image" {
 			if a[3] == dockercli.InvariantFormat {
 				return `{"image":"sha256:` + strings.Repeat("b", 64) + `","memory":1,"nano_cpus":0,"pids":null,"readonly":true,"privileged":false,"network_mode":"n","cap_add":null,"cap_drop":null,"security_opt":null,"tmpfs":{}}`, nil
 			}

@@ -45,6 +45,8 @@ const (
 	ToolReadFile            = "read_file"
 	ToolWriteFile           = "write_file"
 	ToolLogs                = "logs"
+	ToolAppStatus           = "app_status"
+	ToolAppMetrics          = "app_metrics"
 	ToolHTTPGet             = "http_get"
 	ToolGetEnv              = "get_env"
 	ToolSetEnv              = "set_env"
@@ -56,7 +58,7 @@ const (
 	ToolLLM = "llm"
 )
 
-var known = map[string]bool{ToolPostgresLockStatus: true, ToolReleasePostgresLock: true, ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
+var known = map[string]bool{ToolAppMetrics: true, ToolAppStatus: true, ToolPostgresLockStatus: true, ToolReleasePostgresLock: true, ToolReadSource: true, ToolWriteSource: true, ToolRebuildApp: true, ToolSubmitDiagnosis: true,
 	ToolReplayAcknowledged: true, ToolRestoreSQLite: true, ToolSetServiceConfig: true, ToolRestoreServiceCPU: true, ToolReconnectService: true, ToolServiceHTTPGet: true, ToolSetServiceEnv: true, ToolServiceMetrics: true, ToolServiceLogs: true, ToolServiceStatus: true, ToolRestartService: true, ToolShell: true, ToolReadFile: true, ToolWriteFile: true, ToolLogs: true,
 	ToolHTTPGet: true, ToolGetEnv: true, ToolSetEnv: true, ToolRestartApp: true, ToolSubmit: true, ToolLLM: true,
 }
@@ -237,7 +239,7 @@ func (p *Policy) Check(r Request) error {
 		if len(r.Args) != 2 || diagnosis.Valid(r.Args["component"], r.Args["cause"]) != nil {
 			return deny("diagnosis requires component/cause labels")
 		}
-	case ToolRebuildApp, ToolGetEnv, ToolRestartApp, ToolSubmit:
+	case ToolAppMetrics, ToolAppStatus, ToolLogs, ToolRebuildApp, ToolGetEnv, ToolRestartApp, ToolSubmit:
 		if len(r.Args) != 0 {
 			return deny("tool accepts no arguments")
 		}

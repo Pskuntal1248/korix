@@ -170,11 +170,13 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB, snapshot bool) {
 			defer func() { apiProcess.Process.Kill(); apiProcess.Wait() }()
 			history := t.TempDir()
 			var b *graphbackend.Backend
+			var preparedAgentImage string
 			oldFactory := newGraphAgentBackend
 			defer func() { newGraphAgentBackend = oldFactory }()
 			newGraphAgentBackend = func(runID, project string, policy application.Policy) *graphbackend.Backend {
 				b = graphbackend.NewOS(runID, project, policy)
 				sourceImages := map[string]string{}
+				launchedImages := map[string]string{}
 				sourceImage := "sha256:" + strings.Repeat("b", 64)
 				candidateScript := ""
 				buildSequence := 0
@@ -189,6 +191,9 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB, snapshot bool) {
 						for i, v := range a {
 							if v == "-t" {
 								sourceImages[a[i+1]] = image
+								if strings.HasPrefix(a[i+1], "korix-agent:") {
+									preparedAgentImage = image
+								}
 							}
 						}
 						if strings.HasSuffix(a[len(a)-1], "source-candidate") {
@@ -210,7 +215,10 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB, snapshot bool) {
 							if strings.HasSuffix(a[len(a)-1], "-db") {
 								n = 1000000000
 							}
-							image := "sha256:" + strings.Repeat("b", 64)
+							image := launchedImages[a[len(a)-1]]
+							if image == "" {
+								image = "sha256:" + strings.Repeat("b", 64)
+							}
 							if strings.HasSuffix(a[len(a)-1], "-db") {
 								image = sourceImage
 							}
@@ -227,6 +235,9 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB, snapshot bool) {
 							if id := sourceImages[a[len(a)-1]]; id != "" {
 								return id, nil
 							}
+						}
+						if a[0] == "container" && launchedImages[a[len(a)-1]] != "" {
+							return launchedImages[a[len(a)-1]], nil
 						}
 						if a[0] == "container" && strings.HasSuffix(a[len(a)-1], "-db") {
 							return sourceImage, nil
@@ -268,6 +279,11 @@ func graphSourceAPILifecycle(t *testing.T, nodeDB, snapshot bool) {
 							dbProcess = startProcess(script, dbPort, "TEST_DATABASE="+database, "RECORDS_MODE="+dbEnv)
 						}
 					case "run":
+						for i, v := range a {
+							if v == "--name" && i+1 < len(a) && strings.HasPrefix(a[i+1], "korix-app-") {
+								launchedImages[a[i+1]] = a[len(a)-1]
+							}
+						}
 						if strings.Contains(line, "--name korix-app-") && strings.Contains(line, "-db ") {
 							for i, v := range a {
 								if v == "-e" && strings.HasPrefix(a[i+1], "RECORDS_MODE=") {
@@ -454,7 +470,10 @@ for q in json.loads(sys.argv[1]):
 				go func() { cmd.Wait(); reqW.Close() }()
 				return proc, nil
 			}
-			agentExec = func(context.Context, ...string) (string, error) {
+			agentExec = func(_ context.Context, a ...string) (string, error) {
+				if len(a) > 1 && a[0] == "container" && a[1] == "inspect" {
+					return preparedAgentImage, nil
+				}
 				if proc != nil {
 					proc.Kill()
 					proc.in.Close()

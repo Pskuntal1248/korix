@@ -65,15 +65,34 @@ type Server struct {
 	Record func(Action) error     // value-free structured durable evidence; errors fail closed
 	Audit  func(line string)
 
-	mu        sync.Mutex // one call at a time: a set_env recreate must not interleave
-	submitted bool
-	closed    bool
-	calls     int
-	actionSeq uint64
-	actionMu  sync.Mutex
-	llmCalls  int
-	once      sync.Once
-	done      chan struct{}
+	// Ledger, when set, is the experiment's aggregate budget: every non-llm
+	// tool call consumes one engine step. llm calls reserve through the
+	// broker instead, so a call is never double-counted.
+	Ledger interface{ Step() error }
+
+	// RequireDiagnosisBeforeMutation splits the run into a read-only
+	// diagnosis phase and a repair phase: mutating tools stay locked until
+	// submit_diagnosis records the agent's diagnosis. Set when the scenario
+	// declares a diagnosis expectation; off keeps single-phase behavior.
+	RequireDiagnosisBeforeMutation bool
+	Phases                         PhaseLimits
+	phaseStarted                   bool
+	phaseStartedAt                 time.Time
+	phaseClock                     func() time.Time // test-only clock; not agent input
+	phaseStopped                   bool
+	phaseCalls                     [2]int
+	phaseLLMCalls                  [2]int
+
+	mu                 sync.Mutex // one call at a time: a set_env recreate must not interleave
+	submitted          bool
+	diagnosisSubmitted bool
+	closed             bool
+	calls              int
+	actionSeq          uint64
+	actionMu           sync.Mutex
+	llmCalls           int
+	once               sync.Once
+	done               chan struct{}
 }
 
 // SubmitCh is closed when the agent calls submit.
@@ -129,7 +148,11 @@ func (s *Server) call(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	l := s.Policy.Limits
-	req.Body = http.MaxBytesReader(w, req.Body, int64(l.MaxCommand+l.MaxWrite+4096))
+	maxBody := l.MaxCommand + l.MaxWrite + 4096
+	if l.MaxPrompt > 0 && l.MaxPrompt <= 128<<10 && 6*l.MaxPrompt+4096 > maxBody {
+		maxBody = 6*l.MaxPrompt + 4096
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, int64(maxBody))
 	var r Request
 	dec := json.NewDecoder(req.Body)
 	dec.DisallowUnknownFields()
@@ -227,7 +250,12 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 	if s.closed || s.submitted {
 		return http.StatusGone, Response{Error: "this run no longer accepts calls"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.Policy.Limits.CallTimeout)
+	phaseCtx, phaseCancel, phaseErr := s.phaseContext(ctx, r.Tool)
+	defer phaseCancel()
+	if phaseErr != nil {
+		return http.StatusTooManyRequests, Response{Error: "agent phase bound reached or invalid; stop attempt"}
+	}
+	ctx, cancel := context.WithTimeout(phaseCtx, s.Policy.Limits.CallTimeout)
 	defer cancel()
 	s.audit("call: %s", Audit(r))
 	if s.Trace != nil {
@@ -248,7 +276,26 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 			return http.StatusBadGateway, Response{Error: "controller action constraints are already failed"}
 		}
 	}
+	if s.Ledger != nil && r.Tool != ToolLLM {
+		if e := s.Ledger.Step(); e != nil {
+			s.audit("refused: %s beyond the experiment step/time bound", r.Tool)
+			return http.StatusTooManyRequests, Response{Error: "experiment step/time bound reached; stopping"}
+		}
+	}
+	if (mutatingTool(r.Tool) || r.Tool == ToolSubmit) && s.RequireDiagnosisBeforeMutation && !s.diagnosisSubmitted {
+		s.audit("refused: %s before the diagnosis phase was submitted", r.Tool)
+		return http.StatusConflict, Response{Error: "repair mutation/submission is locked until the diagnosis is submitted with submit_diagnosis"}
+	}
+	if ctx.Err() != nil {
+		return http.StatusTooManyRequests, Response{Error: "controller call deadline reached before effect"}
+	}
 	out, err := s.dispatch(ctx, r)
+	// A timed-out in-flight phase cannot gain another allowance through a late
+	// diagnosis response. Effects may have occurred; stop instead of retrying.
+	if ctx.Err() != nil && s.Phases.enabled() {
+		s.phaseStopped = true
+		return http.StatusTooManyRequests, Response{Error: "agent phase/call deadline reached; stop attempt"}
+	}
 	// Controller-only post-effect checkpoint. Even failed mutations may have effects.
 	if mutatingTool(r.Tool) {
 		if guard, ok := s.Exec.(interface{ CheckActionConstraints(context.Context) error }); ok {
@@ -286,6 +333,9 @@ func (s *Server) do(ctx context.Context, r Request) (status int, response Respon
 func (s *Server) ServeStream(ctx context.Context, in io.Reader, out io.Writer) error {
 	l := s.Policy.Limits
 	maxLine := l.MaxCommand + l.MaxWrite + 4096
+	if l.MaxPrompt > 0 && l.MaxPrompt <= 128<<10 && 6*l.MaxPrompt+4096 > maxLine {
+		maxLine = 6*l.MaxPrompt + 4096
+	}
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	enc := json.NewEncoder(out)
@@ -414,6 +464,30 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 			return "", errNotBuilt
 		}
 		return observer.ServiceMetrics(ctx, r.Args["service"])
+	case ToolAppMetrics:
+		observer, ok := s.Exec.(interface {
+			AppMetrics(context.Context) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return observer.AppMetrics(ctx)
+	case ToolAppStatus:
+		observer, ok := s.Exec.(interface {
+			ServiceStatus(context.Context) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return observer.ServiceStatus(ctx)
+	case ToolLogs:
+		observer, ok := s.Exec.(interface {
+			ServiceLogs(context.Context) (string, error)
+		})
+		if !ok {
+			return "", errNotBuilt
+		}
+		return observer.ServiceLogs(ctx)
 	case ToolServiceLogs:
 		logs, ok := s.Exec.(interface {
 			ServiceLogs(context.Context, string) (string, error)
@@ -504,6 +578,8 @@ func (s *Server) dispatch(ctx context.Context, r Request) (string, error) {
 		if e := v.SubmitDiagnosis(ctx, r.Args["component"], r.Args["cause"]); e != nil {
 			return "", e
 		}
+		s.diagnosisSubmitted = true
+		s.phaseStartedAt = s.phaseNow()
 		return "diagnosis recorded; correctness withheld; repair submission remains separate", nil
 	case ToolSubmit:
 		s.submitted = true
@@ -548,7 +624,7 @@ func (s *Server) renderEnv(env map[string]string) string {
 
 func mutatingTool(tool string) bool {
 	switch tool {
-	case ToolReleasePostgresLock, ToolWriteSource, ToolRebuildApp, ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
+	case ToolShell, ToolWriteFile, ToolReleasePostgresLock, ToolWriteSource, ToolRebuildApp, ToolSetEnv, ToolSetServiceEnv, ToolSetServiceConfig, ToolRestartApp, ToolRestartService, ToolReconnectService, ToolRestoreServiceCPU, ToolRestoreSQLite, ToolReplayAcknowledged:
 		return true
 	}
 	return false

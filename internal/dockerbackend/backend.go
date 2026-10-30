@@ -21,6 +21,7 @@ import (
 
 	"github.com/Pskuntal1248/korix/internal/application"
 	"github.com/Pskuntal1248/korix/internal/checks"
+	"github.com/Pskuntal1248/korix/internal/diagnosis"
 	"github.com/Pskuntal1248/korix/internal/dockercli"
 	"github.com/Pskuntal1248/korix/internal/runner"
 	"github.com/Pskuntal1248/korix/internal/scenario"
@@ -29,6 +30,8 @@ import (
 
 // Backend implements runner.Backend over the docker CLI.
 type Backend struct {
+	diagnosisEnabled        bool
+	diagnosisSubmission     *diagnosis.Submission
 	sourcePlan              *sourcerepair.Plan
 	sourceDir               string
 	sourceSink              func(sourcerepair.Event) error
@@ -43,20 +46,27 @@ type Backend struct {
 	TCPProbe                func(context.Context) error // fixed controller probe, not caller selection
 	InitialEnv              map[string]string           // explicit admitted non-secret startup config
 
-	RunID           string // unique, valid per dockercli.ValidRunID
-	InitialCommand  []string
-	ProjectDir      string // base for relative build contexts
-	Exec            dockercli.Exec
-	Poll            time.Duration                         // health poll gap; default 500ms
-	ConfirmWait     time.Duration                         // how long to wait for a fault to show; default 5s
-	PortResolver    func(context.Context) (string, error) // controller-owned relay for internal graph services
-	NetworkOverride string                                // controller-created network only; not imported verbatim
-	ServiceID       string
-	CPUQuota        string
-	PIDs            int64
-	TmpfsMiB        int64
-	Volumes         []dockercli.VolumeMount
-	MemoryMB        int // container memory cap; Korix default 256, NOT a scenario setting
+	// ExpectedAppImage/ExpectedAgentImage are controller-owned immutable reset
+	// IDs. When present a tag/build resolving to another image refuses before
+	// starting app/network resources. Empty keeps single-run capture behavior.
+	PreparedAgentImage string // reuse one prepared immutable agent build in finite experiments
+	InternalNetwork    bool   // finite stateless experiment disallows external dependencies
+	ExpectedAppImage   string
+	ExpectedAgentImage string
+	RunID              string // unique, valid per dockercli.ValidRunID
+	InitialCommand     []string
+	ProjectDir         string // base for relative build contexts
+	Exec               dockercli.Exec
+	Poll               time.Duration                         // health poll gap; default 500ms
+	ConfirmWait        time.Duration                         // how long to wait for a fault to show; default 5s
+	PortResolver       func(context.Context) (string, error) // controller-owned relay for internal graph services
+	NetworkOverride    string                                // controller-created network only; not imported verbatim
+	ServiceID          string
+	CPUQuota           string
+	PIDs               int64
+	TmpfsMiB           int64
+	Volumes            []dockercli.VolumeMount
+	MemoryMB           int // container memory cap; Korix default 256, NOT a scenario setting
 	// WritableRoot gives the app a writable root filesystem. Off by default:
 	// the app root is read-only and only the scenario's app.writable_paths are
 	// writable (empty tmpfs). Turn this on only deliberately, since it loosens
@@ -64,6 +74,7 @@ type Backend struct {
 	WritableRoot bool
 	// LogsExec runs `docker logs`; it should merge stderr (OSExecCombined).
 	// When nil, Exec is used.
+	ResourceReader   dockercli.Exec // bounded fixed read-only resource projection
 	LogsExec         dockercli.Exec
 	ServiceLogReader func(context.Context, string) (string, bool, error)
 
@@ -85,7 +96,7 @@ var _ runner.Backend = (*Backend)(nil)
 // same options: real docker, stderr merged into the startup-failure log tail,
 // read-only root with only the scenario's writable paths.
 func NewOS(runID, projectDir string) *Backend {
-	return &Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec, LogsExec: dockercli.OSExecCombined}
+	return &Backend{RunID: runID, ProjectDir: projectDir, Exec: dockercli.OSExec, ResourceReader: dockercli.OSResourceRead, LogsExec: dockercli.OSExecCombined}
 }
 
 // AgentImage is the agent image Setup built ("" when the scenario has none).
@@ -108,6 +119,10 @@ func (b *Backend) poll() time.Duration {
 // Setup builds (if needed), creates the labeled network and starts the
 // container on a loopback-only random port.
 func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
+	b.mu.Lock()
+	b.diagnosisEnabled = s.Diagnosis != nil
+	b.diagnosisSubmission = nil
+	b.mu.Unlock()
 	local := *s
 	if e := b.prepareSource(ctx, &local); e != nil {
 		return e
@@ -153,7 +168,14 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 			return fmt.Errorf("build: %w", err)
 		}
 	}
-	if ab := s.Agent; ab != nil && ab.Build != nil {
+	if b.PreparedAgentImage != "" {
+		id, e := dockercli.ImageID(ctx, b.Exec, b.PreparedAgentImage)
+		if e != nil || id != b.PreparedAgentImage {
+			return errors.New("prepared immutable agent unavailable")
+		}
+		b.agentImage = id
+		b.Images = append(b.Images, dockercli.ImageIdentity{Role: "agent", Requested: id, LocalID: id})
+	} else if ab := s.Agent; ab != nil && ab.Build != nil {
 		ctxDir := ab.Build.Context
 		if !filepath.IsAbs(ctxDir) {
 			ctxDir = filepath.Join(b.ProjectDir, ctxDir)
@@ -173,12 +195,29 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		if e != nil {
 			return e
 		}
+		if b.ExpectedAgentImage != "" && b.ExpectedAgentImage != id {
+			return errors.New("agent image differs from immutable reset contract")
+		}
 		b.agentImage = id
 		b.Images = append(b.Images, dockercli.ImageIdentity{Role: "agent", Requested: img, LocalID: id})
 	}
 	if image == "" || port <= 0 {
 		return errors.New("docker backend: need an image and a port")
 	}
+	// Resolve before launch. Starting a tag and merely inspecting afterwards
+	// allows mutable-tag races to run an unapproved baseline image briefly.
+	requestedImage := image
+	resolvedImage, err := dockercli.PrepareImage(ctx, b.Exec, image, a.Build == nil && b.ExpectedAppImage == "")
+	if err != nil {
+		return err
+	}
+	if b.ExpectedAppImage != "" && resolvedImage != b.ExpectedAppImage {
+		return errors.New("app image differs from immutable reset contract")
+	}
+	if b.ExpectedAgentImage != "" && b.agentImage == "" {
+		return errors.New("expected agent image was not built")
+	}
+	image = resolvedImage
 	net := "korix-net-" + b.RunID
 	b.name = "korix-app-" + b.RunID
 	if b.ServiceID != "" {
@@ -192,6 +231,9 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 		return err
 	}
 	if b.NetworkOverride == "" {
+		if b.InternalNetwork {
+			nargs = append(nargs[:len(nargs)-1], "--internal", net)
+		}
 		if _, err := b.Exec(ctx, nargs...); err != nil {
 			return fmt.Errorf("network: %w", err)
 		}
@@ -218,7 +260,10 @@ func (b *Backend) Setup(ctx context.Context, s *scenario.Scenario) error {
 	if e != nil {
 		return e
 	}
-	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "app", Service: b.ServiceID, Requested: image, LocalID: id})
+	if id != resolvedImage {
+		return errors.New("launched app image differs from resolved baseline")
+	}
+	b.Images = append(b.Images, dockercli.ImageIdentity{Role: "app", Service: b.ServiceID, Requested: requestedImage, LocalID: id})
 	b.base.Image = id
 	b.cur.Image = id
 	snapshot, e := dockercli.InvariantSnapshot(ctx, b.Exec, b.name)
@@ -562,4 +607,33 @@ func (b *Backend) Teardown(ctx context.Context) error {
 
 func (b *Backend) RuntimeImages() []dockercli.ImageIdentity {
 	return append([]dockercli.ImageIdentity(nil), b.Images...)
+}
+
+// SubmitDiagnosis freezes one candidate without consulting private expected truth.
+func (b *Backend) SubmitDiagnosis(ctx context.Context, component, cause string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := diagnosis.Valid(component, cause); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.diagnosisEnabled || component != "app" {
+		return errors.New("diagnosis outside declared single app")
+	}
+	if b.diagnosisSubmission != nil {
+		return errors.New("diagnosis already submitted")
+	}
+	b.diagnosisSubmission = &diagnosis.Submission{Component: component, Cause: cause}
+	return nil
+}
+func (b *Backend) DiagnosisSubmission() *diagnosis.Submission {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.diagnosisSubmission == nil {
+		return nil
+	}
+	copy := *b.diagnosisSubmission
+	return &copy
 }

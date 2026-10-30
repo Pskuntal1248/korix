@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,7 +46,13 @@ func (h *StreamHost) LastStderr() string {
 
 // Run starts the agent container and serves the gateway on its pipe until the
 // agent submits. Outcomes mirror Host.Run.
-func (h *StreamHost) Run(ctx context.Context) error {
+func (h *StreamHost) Run(ctx context.Context) (runErr error) {
+	if h.Server == nil || h.Start == nil || h.Exec == nil {
+		return failure.New(failure.Environment, "agent_host_incomplete", errors.New("complete controller host required"))
+	}
+	if err := h.Server.BeginPhases(); err != nil {
+		return failure.New(failure.Environment, "agent_phase_configuration", err)
+	}
 	spec := h.Spec
 	spec.Stream = true
 	spec.Network = "" // a stream agent never gets a network
@@ -59,10 +66,7 @@ func (h *StreamHost) Run(ctx context.Context) error {
 	}
 	served := make(chan error, 1)
 	finished := make(chan struct{}) // closed when the serve goroutine is done
-	go func() {
-		served <- h.Server.ServeStream(ctx, proc.Stdout(), proc.Stdin())
-		close(finished)
-	}()
+	serving := false
 
 	stopT := h.StopTimeout
 	if stopT <= 0 {
@@ -75,32 +79,63 @@ func (h *StreamHost) Run(ctx context.Context) error {
 		defer cancel()
 		// Removing the container ends the docker process and closes stdout,
 		// which lets the serve goroutine finish.
-		_, _ = h.Exec(cctx, "rm", "-f", spec.Name)
-		select {
-		case <-finished:
-		case <-cctx.Done():
+		_, removeErr := h.Exec(cctx, "rm", "-f", spec.Name)
+		cleanupErr := removeErr
+		if serving {
+			select {
+			case <-finished:
+			case <-cctx.Done():
+				cleanupErr = errors.Join(cleanupErr, errors.New("agent channel cleanup timed out"))
+			}
 		}
 		// Wait for the docker client to exit, but never forever: if removing
 		// the container did not end it, kill the client.
 		waited := make(chan struct{})
 		go func() { _ = proc.Wait(); close(waited) }()
+		exited := false
 		select {
 		case <-waited:
+			exited = true
 		case <-cctx.Done():
+			cleanupErr = errors.Join(cleanupErr, errors.New("agent process cleanup timed out"))
 			proc.Kill()
 			select {
 			case <-waited:
+				exited = true
 			case <-time.After(2 * time.Second):
 			}
 		}
+		if cleanupErr != nil {
+			runErr = failure.New(failure.Environment, "agent_cleanup_unverified", errors.Join(runErr, cleanupErr))
+		}
 		h.mu.Lock()
-		h.lastStderr, h.exitCode = proc.Stderr(), proc.ExitCode()
+		if exited {
+			h.lastStderr, h.exitCode = proc.Stderr(), proc.ExitCode()
+		} else {
+			h.lastStderr = ""
+			h.exitCode = -1
+		}
 		h.mu.Unlock()
 	}()
+
+	// A production-built agent image is an immutable sha256 ID. Verify the
+	// actual started container before accepting even its first gateway request.
+	// This prevents image drift from reaching provider/model or app tool effects.
+	if strings.HasPrefix(spec.Image, "sha256:") {
+		actual, e := dockercli.ContainerImage(ctx, h.Exec, spec.Name)
+		if e != nil || actual != spec.Image {
+			return failure.New(failure.Environment, "agent_image_unverified", errors.New("started agent image does not match prepared image"))
+		}
+	}
+	serving = true
+	go func() { served <- h.Server.ServeStream(ctx, proc.Stdout(), proc.Stdin()); close(finished) }()
 
 	select {
 	case err := <-served:
 		if h.Server.Submitted() {
+			if h.Server.PhaseStopped() {
+				return failure.New(failure.Agent, "agent_phase_exhausted", errors.New("agent phase exhausted; submission not accepted as completion"))
+			}
 			return nil
 		}
 		if ctx.Err() != nil {

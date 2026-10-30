@@ -123,7 +123,7 @@ var requiredParams = map[FaultType][]string{
 // quietly hand the agent a way to reach the controller.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-var allowedTools = map[string]bool{
+var allowedTools = map[string]bool{"app_metrics": true, "app_status": true,
 	"submit_diagnosis": true, "shell": true, "read_file": true, "write_file": true,
 	"logs": true, "http_get": true, "submit": true,
 	"get_env": true, "set_env": true, "llm": true,
@@ -597,6 +597,16 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 		add("agent", "is required in benchmark mode: it is the base all variants share")
 	}
 	if a := s.Agent; a != nil {
+		if a.Phases != nil {
+			for name, bound := range map[string]AgentPhaseBounds{"diagnosis": a.Phases.Diagnosis, "repair": a.Phases.Repair} {
+				if bound.MaxCalls < 0 || bound.MaxCalls > 1000 || bound.MaxLLMCalls < 0 || bound.MaxLLMCalls > 200 || bound.Timeout.Duration < 0 || bound.Timeout.Duration > time.Hour {
+					add("agent.phases."+name, "invalid inner call/model/time bounds")
+				}
+			}
+			if s.Diagnosis == nil && a.Phases.Diagnosis != (AgentPhaseBounds{}) {
+				add("agent.phases.diagnosis", "requires declared diagnosis workflow")
+			}
+		}
 		if a.Runtime != "python" && a.Runtime != "command" {
 			add("agent.runtime", "must be python or command (got %q)", a.Runtime)
 		}
@@ -638,6 +648,9 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			if !envName.MatchString(l.KeyEnv) {
 				add("agent.llm.keyEnv", "must be the NAME of an environment variable (letters, digits, underscore), never the key itself")
 			}
+			if l.NativeEnvelope != "" && l.NativeEnvelope != "full-client" {
+				add("agent.llm.nativeEnvelope", "must be empty or full-client; full-client does not authorize extra budget or model context")
+			}
 			if l.ReasoningEffort != "" && l.ReasoningEffort != "none" {
 				add("agent.llm.reasoningEffort", "must be empty or none; verify the selected model supports none")
 			}
@@ -647,8 +660,29 @@ func (s *Scenario) validateAgent(add func(string, string, ...any)) {
 			if l.MaxCostUSD > 5 {
 				add("agent.llm.maxCostUSD", "above 5 USD for one run; refused as a likely mistake")
 			}
-			if l.MaxCalls < 0 || l.MaxCalls > 200 || l.MaxTokens < 0 || l.MaxTokens > 8192 {
-				add("agent.llm", "maxCalls must be 0-200 and maxTokens 0-8192")
+			if l.MaxTotalTokens < 0 || l.MaxTotalTokens > 10000000 {
+				add("agent.llm.maxTotalTokens", "must be 0..10000000 aggregate input+output tokens")
+			}
+			replyCeiling := 8192
+			if l.ProductProfile != "" && l.ProductProfile != "sregym-mini-sre" && l.ProductProfile != "sregym-stratus" {
+				add("agent.llm.productProfile", "must be empty, sregym-mini-sre or sregym-stratus; other families need mapped controls")
+			}
+			if l.ProductProfile == "sregym-stratus" {
+				if s.Agent.MaxSteps < 1 || s.Agent.MaxSteps > 10000 || s.Limits.Agent.Duration <= 0 || s.Limits.Agent.Duration > 1800*time.Second || l.MaxCalls <= 0 || l.MaxTokens <= 0 || l.MaxTotalTokens <= 0 {
+					add("agent.llm.productProfile", "Stratus base-graph profile requires explicit calls/reply/aggregate tokens/maxSteps/deadline up to1800s")
+				}
+			}
+			if l.ProductProfile == "sregym-mini-sre" {
+				if s.Agent.MaxSteps < 1 || s.Agent.MaxSteps > 10000 || s.Limits.Agent.Duration <= 0 || s.Limits.Agent.Duration > 1800*time.Second {
+					add("agent.llm.productProfile", "mini-sre running profile requires explicit1-10000 maxSteps and positive agent deadline up to1800s")
+				}
+				replyCeiling = 65536
+				if l.MaxTotalTokens <= 0 || l.MaxCalls <= 0 || l.MaxTokens <= 0 {
+					add("agent.llm.productProfile", "profile requires explicit reply/call/aggregate-token limits; no implicit aggregate grant")
+				}
+			}
+			if l.MaxCalls < 0 || l.MaxCalls > 200 || l.MaxTokens < 0 || l.MaxTokens > replyCeiling {
+				add("agent.llm", "maxCalls must be0-200 and maxTokens0-%d for selected product profile", replyCeiling)
 			}
 		}
 		if b := a.Build; b != nil {

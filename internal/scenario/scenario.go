@@ -170,7 +170,18 @@ type Fault struct {
 }
 
 // Agent describes the agent under test. Python is the default runtime.
+// AgentPhaseBounds are optional inner ceilings, never more experiment authority.
+type AgentPhaseBounds struct {
+	MaxCalls    int      `yaml:"maxCalls,omitempty"`
+	MaxLLMCalls int      `yaml:"maxLLMCalls,omitempty"`
+	Timeout     Duration `yaml:"timeout,omitempty"`
+}
+type AgentPhases struct {
+	Diagnosis AgentPhaseBounds `yaml:"diagnosis,omitempty"`
+	Repair    AgentPhaseBounds `yaml:"repair,omitempty"`
+}
 type Agent struct {
+	Phases            *AgentPhases        `yaml:"phases,omitempty"`
 	ServiceConfigKeys map[string][]string `yaml:"serviceConfigKeys,omitempty"`
 	Runtime           string              `yaml:"runtime"` // "python" or "command"
 	Entrypoint        string              `yaml:"entrypoint"`
@@ -205,6 +216,18 @@ type Agent struct {
 
 // AgentLLM names the operator-chosen model endpoint for the llm tool.
 type AgentLLM struct {
+	// ProductProfile maps documented client controls, never spending authority.
+	ProductProfile string `yaml:"productProfile,omitempty"`
+
+	// NativeEnvelope opts into full Codex/Gemini context: 64KiB initial,128KiB history.
+	// Does not increase any spending, token, call or time allowance.
+	NativeEnvelope string `yaml:"nativeEnvelope,omitempty"`
+
+	// MaxTotalTokens caps aggregate input+output tokens, not per-reply tokens.
+	// Zero keeps the conservative legacy derived allowance; it is never
+	// inferred to authorize a larger total.
+	MaxTotalTokens int `yaml:"maxTotalTokens,omitempty"`
+
 	ReasoningEffort string `yaml:"reasoningEffort,omitempty"` // empty: provider default; none: thinking off
 
 	Endpoint  string `yaml:"endpoint"` // https chat-completions URL

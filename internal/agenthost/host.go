@@ -59,7 +59,13 @@ type Host struct {
 // exited without submitting. An environment-class error when the gateway or
 // launcher could not start. The context's error when the phase deadline or a
 // cancel ended it (the runner classifies that).
-func (h *Host) Run(ctx context.Context) error {
+func (h *Host) Run(ctx context.Context) (runErr error) {
+	if h.Server == nil || h.Transport == nil || h.Launcher == nil {
+		return failure.New(failure.Environment, "agent_host_incomplete", errors.New("complete controller host required"))
+	}
+	if err := h.Server.BeginPhases(); err != nil {
+		return failure.New(failure.Environment, "agent_phase_configuration", err)
+	}
 	tok, err := gateway.NewToken()
 	if err != nil {
 		return failure.New(failure.Environment, "gateway_token_failed", err)
@@ -86,7 +92,9 @@ func (h *Host) Run(ctx context.Context) error {
 		_ = srv.Shutdown(sctx)
 		_ = srv.Close()
 		<-served
-		_ = h.Launcher.Stop(sctx)
+		if err := h.Launcher.Stop(sctx); err != nil {
+			runErr = failure.New(failure.Environment, "agent_cleanup_unverified", errors.Join(runErr, err))
+		}
 	}()
 
 	if err := h.Launcher.Start(ctx, Launch{GatewayURL: url, Token: tok, Task: h.Task}); err != nil {
@@ -97,11 +105,17 @@ func (h *Host) Run(ctx context.Context) error {
 
 	select {
 	case <-h.Server.SubmitCh():
+		if h.Server.PhaseStopped() {
+			return failure.New(failure.Agent, "agent_phase_exhausted", errors.New("agent phase exhausted; submission not accepted as completion"))
+		}
 		return nil
 	case err := <-exited:
 		// The agent may have submitted just before exiting.
 		select {
 		case <-h.Server.SubmitCh():
+			if h.Server.PhaseStopped() {
+				return failure.New(failure.Agent, "agent_phase_exhausted", errors.New("agent phase exhausted; submission not accepted as completion"))
+			}
 			return nil
 		default:
 		}

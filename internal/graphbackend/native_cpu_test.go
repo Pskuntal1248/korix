@@ -164,7 +164,7 @@ func TestNativeCPUQuotaGraphWithFakeDocker(t *testing.T) {
 				return "", nil
 			}
 			if a[3] == metricsInspect {
-				return `{"id":"` + strings.Repeat("a", 64) + `","labels":{"korix.run":"run-native-dependency","korix.managed":"true"},"memory":268435456,"nano_cpus":` + strconv.FormatInt(quota.Load(), 10) + `,"pids_limit":32,"running":true}`, nil
+				return `{"id":"` + strings.Repeat("a", 64) + `","labels":{"korix.run":"run-native-dependency","korix.managed":"true","korix.role":"app"},"memory":268435456,"nano_cpus":` + strconv.FormatInt(quota.Load(), 10) + `,"pids_limit":32,"running":true}`, nil
 			}
 			if a[3] == "{{json .Config.Labels}}" {
 				return `{"korix.run":"run-native-dependency","korix.managed":"true"}`, nil
