@@ -44,7 +44,7 @@ func (b *Broker) nativeTools() []Tool {
 		desc := ""
 		switch n {
 		case "http_get":
-			desc = "Observe status and bounded body from this run's app at a relative path. No redirects."
+			desc = "Observe status and bounded body from this run's app at a relative path. No redirects. If the connection fails and Docker verifies the app container has exited, the result is a non-HTTP app_state observation (running=false, state, exit_code) instead: it is not an HTTP status, not a healthy result, and nothing is restarted automatically; restart only by choosing restart_app."
 			props["path"] = map[string]any{"type": "string"}
 			required = []string{"path"}
 		case "service_http_get":

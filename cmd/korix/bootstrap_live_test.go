@@ -3,11 +3,15 @@
 package main
 
 import (
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Real Docker + the production assess -> bootstrap path against the bundled
@@ -22,34 +26,57 @@ func TestLiveBootstrapBaselineCLI(t *testing.T) {
 		t.Fatalf("Docker daemon required: %v %s", err, out)
 	}
 
-	app := filepath.Join("..", "..", "test", "flaskr-model", "app")
-	var ao, ae strings.Builder
-	// Open blocking questions (port) exit 3 after printing the report.
-	if rc := assessCmd([]string{app}, &ao, &ae); rc != 0 && rc != 3 {
-		t.Fatalf("assess failed: %d %s", rc, ae.String())
+	// The reviewed Flaskr experiment profile (the same one the paid gate uses)
+	// declares the writable /tmp the app needs under the read-only root; the
+	// bare assess proposal does not, and Flaskr then fails at startup with
+	// "unable to open database file". Measure through the profile route so the
+	// measured setup is exactly what the scored gate later digests.
+	project := filepath.Join("..", "..", "test", "flaskr-model")
+	profile, perr := yaml.Marshal(emittedFlaskrProfile(t, project))
+	if perr != nil {
+		t.Fatal(perr)
 	}
-	var arep struct {
-		ProposalDigest string `json:"proposal_digest"`
-	}
-	if err := json.Unmarshal([]byte(ao.String()), &arep); err != nil || arep.ProposalDigest == "" {
-		t.Fatalf("assess must print the canonical proposal digest: %v", err)
+	sum := sha256.Sum256(profile)
+	profileDigest := hex.EncodeToString(sum[:])
+	profilePath := filepath.Join(t.TempDir(), "experiment.yaml")
+	if err := os.WriteFile(profilePath, profile, 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	out := t.TempDir()
+	// On Docker Desktop the VM disk and memory pressure cannot be observed, so
+	// production bootstrap refuses to claim host fit unless the operator supplies
+	// fresh disk evidence and declares the experiment exclusive (see
+	// TestBootstrapRealAdmissionRefusesDesktopUnknownsBeforeBackend). Follow that
+	// same route: one real, bounded, no-pull read-only probe through the
+	// production capacity-probe command. It needs an image that is ALREADY local;
+	// busybox:1.36 is the base of the docker-smoke fixture the earlier live tests
+	// build, so it is present after them.
+	const probeImage = "busybox:1.36"
+	idOut, err := exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", probeImage).Output()
+	imageID := strings.TrimSpace(string(idOut))
+	if err != nil || !strings.HasPrefix(imageID, "sha256:") {
+		t.Fatalf("local %s required for the no-pull disk probe (run the dockerbackend live tests first, or pull it); test not verified", probeImage)
+	}
+	root := t.TempDir()
+	evidence := filepath.Join(root, "disk-observation.json")
+	var po, pe strings.Builder
+	if rc := capacityProbeCmd([]string{"--confirm-readonly-helper", "--local-image-id", imageID, "--out", evidence}, &po, &pe); rc != 0 {
+		t.Fatalf("disk probe failed: %d %s", rc, pe.String())
+	}
+	out := filepath.Join(root, "result")
 	rc, rep := bootstrapOut(t, []string{
-		"--project", app,
-		"--context", ".",
-		"--name", "live-bootstrap",
-		"--confirmed-digest", arep.ProposalDigest,
-		"--port", "8080",
-		"--readiness-path", "/",
-		"--business-path", "/",
+		"--project", project,
+		"--experiment-profile", profilePath,
+		"--confirmed-profile-digest", profileDigest,
 		"--envelope-memory-mib", "1024",
 		"--envelope-disk-mib", "2048",
+		"--capacity-evidence", evidence,
+		"--exclusive-experiment",
+		"--accept-build-resource-limits",
 		"--out", out,
 	})
 	if rc != 0 {
-		t.Fatalf("live baseline must pass with a healthy Flaskr, got %d (%v)", rc, rep["refused"])
+		t.Fatalf("live baseline must pass with a healthy Flaskr, got %d (refused=%v); result evidence: %s", rc, rep["refused"], out)
 	}
 	traffic, ok := rep["baseline_traffic"].(map[string]any)
 	if !ok || traffic["verified"] != true || traffic["samples"].(float64) < 2 {
