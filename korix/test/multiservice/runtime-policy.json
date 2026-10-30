@@ -1,6 +1,0 @@
-{
-  "per_service_max": {"memory_mib": 1024, "cpu": 2, "pids": 256, "tmpfs_mib": 128},
-  "application_total_max": {"memory_mib": 2048, "cpu": 4, "pids": 512, "tmpfs_mib": 256},
-  "default_service": {"memory_mib": 256, "cpu": 1, "pids": 128, "tmpfs_mib": 64},
-  "trusted_local_build": true
-}

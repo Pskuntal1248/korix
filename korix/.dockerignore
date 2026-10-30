@@ -1,7 +1,0 @@
-# This applies only when this directory is the Docker build context.
-.env
-.env.*
-**/.env
-**/.env.*
-.git
-korix-results
