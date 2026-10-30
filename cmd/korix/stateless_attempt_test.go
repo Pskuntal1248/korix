@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -17,22 +19,15 @@ import (
 // its fake-pipe process, exec.Cmd, completion channel, wait result and stderr
 // buffer. Nothing here is shared with, or reassigned by, the next attempt.
 
-// killpgHelperScript is the unchanged fixture helper: it signals only the
-// process group whose id is the attempt's own client pid (the client calls
-// os.setsid first). Only ProcessLookupError is tolerated; every other
-// exception, including EPERM, exits non-zero and is a cleanup failure.
-const killpgHelperScript = "import os,signal,sys;\ntry:os.killpg(int(sys.argv[1]),signal.SIGTERM)\nexcept ProcessLookupError:pass"
-
 type attemptTiming struct {
 	waitDelay time.Duration // bounds exec's stdin/stdout copy goroutines after exit
 	drain     time.Duration // how long stderr may stay open after the client exited
 	graceful  time.Duration // wait for exit after the group signal
 	forced    time.Duration // wait for exit after a direct kill
-	helper    time.Duration // deadline of the group-signal helper
 }
 
 func defaultAttemptTiming() attemptTiming {
-	return attemptTiming{waitDelay: 2 * time.Second, drain: 2 * time.Second, graceful: 8 * time.Second, forced: 2 * time.Second, helper: 5 * time.Second}
+	return attemptTiming{waitDelay: 2 * time.Second, drain: 2 * time.Second, graceful: 8 * time.Second, forced: 2 * time.Second}
 }
 
 // syncBuffer is a bounded io.Writer whose contents can be snapshotted while a
@@ -113,14 +108,14 @@ func (s *syncBuffer) waitContains(sub string, timeout time.Duration) bool {
 }
 
 type clientAttempt struct {
-	n            int
-	proc         *pipeProc
-	cmd          *osexec.Cmd // nil for a scripted in-process agent
-	pid          int
-	stderr       *syncBuffer
-	timing       attemptTiming
-	helperScript string
-	halt         func(error)
+	n      int
+	proc   *pipeProc
+	cmd    *osexec.Cmd // nil for a scripted in-process agent
+	pid    int
+	stderr *syncBuffer
+	timing attemptTiming
+
+	halt func(error)
 
 	stderrR   *os.File
 	stderrEOF chan struct{} // closed when the stderr copy has ended
@@ -128,15 +123,18 @@ type clientAttempt struct {
 
 	// Written by the wait goroutine strictly before done is closed and read
 	// only after <-done.
-	waitErr    error
-	stderrHeld bool
+	waitErr       error
+	stderrReadErr error
+	stderrReadMu  sync.Mutex
+	stderrJoinErr error
+	stderrHeld    bool
 
-	waitCalls  atomic.Int32
-	helperRuns atomic.Int32
+	waitCalls   atomic.Int32
+	signalCalls atomic.Int32
 
 	// Seams for tests; the defaults signal the attempt's own group / child.
-	signalGroup func(context.Context) error
-	killProcess func() error
+	signalProcess func(context.Context) error
+	killProcess   func() error
 
 	cleanupOnce sync.Once
 	cleanupErr  error
@@ -144,9 +142,8 @@ type clientAttempt struct {
 }
 
 type clientFixture struct {
-	t            testing.TB
-	timing       attemptTiming
-	helperScript string
+	t      testing.TB
+	timing attemptTiming
 
 	mu       sync.Mutex
 	attempts []*clientAttempt
@@ -155,7 +152,7 @@ type clientFixture struct {
 }
 
 func newClientFixture(t testing.TB) *clientFixture {
-	return &clientFixture{t: t, timing: defaultAttemptTiming(), helperScript: killpgHelperScript}
+	return &clientFixture{t: t, timing: defaultAttemptTiming()}
 }
 
 func (f *clientFixture) refusal() error {
@@ -182,8 +179,8 @@ func (f *clientFixture) current() *clientAttempt {
 }
 
 func (f *clientFixture) newAttempt(n int, proc *pipeProc, cmd *osexec.Cmd) *clientAttempt {
-	a := &clientAttempt{n: n, proc: proc, cmd: cmd, stderr: newSyncBuffer(64 << 10), timing: f.timing, helperScript: f.helperScript, halt: f.haltAttempts, done: make(chan struct{})}
-	a.signalGroup = a.defaultSignalGroup
+	a := &clientAttempt{n: n, proc: proc, cmd: cmd, stderr: newSyncBuffer(64 << 10), timing: f.timing, halt: f.haltAttempts, done: make(chan struct{})}
+	a.signalProcess = a.defaultSignalProcess
 	a.killProcess = a.defaultKillProcess
 	return a
 }
@@ -235,9 +232,9 @@ func (f *clientFixture) beginProcess(n int, proc *pipeProc, cmd *osexec.Cmd) (*c
 	a.pid = cmd.Process.Pid
 	a.stderrR = pr
 	a.stderrEOF = make(chan struct{})
+	f.register(a)
 	go a.copyStderr()
 	go a.wait()
-	f.register(a)
 	return a, nil
 }
 
@@ -268,6 +265,11 @@ func (a *clientAttempt) copyStderr() {
 			_, _ = a.stderr.Write(buf[:n])
 		}
 		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
+				a.stderrReadMu.Lock()
+				a.stderrReadErr = err
+				a.stderrReadMu.Unlock()
+			}
 			break
 		}
 	}
@@ -288,7 +290,11 @@ func (a *clientAttempt) wait() {
 	case <-drain.C:
 		a.stderrHeld = true
 		_ = a.stderrR.Close()
-		<-a.stderrEOF
+		select {
+		case <-a.stderrEOF:
+		case <-time.After(a.timing.drain):
+			a.stderrJoinErr = errors.New("stderr reader did not stop after close")
+		}
 	}
 	close(a.done)
 }
@@ -319,21 +325,19 @@ func (a *clientAttempt) defaultKillProcess() error {
 	return nil
 }
 
-// defaultSignalGroup runs the unchanged killpg helper against this attempt's own
-// client pid, capturing bounded stdout/stderr so a failing helper's exception,
-// errno and traceback reach the log. A non-zero helper exit is always an error.
-func (a *clientAttempt) defaultSignalGroup(ctx context.Context) error {
-	a.helperRuns.Add(1)
-	hctx, cancel := context.WithTimeout(ctx, a.timing.helper)
-	defer cancel()
-	helper := osexec.CommandContext(hctx, "python3", "-c", a.helperScript, fmt.Sprint(a.pid))
-	stdout, stderr := newSyncBuffer(4096), newSyncBuffer(4096)
-	helper.Stdout, helper.Stderr = stdout, stderr
-	helper.WaitDelay = time.Second
-	if err := helper.Run(); err != nil {
-		return fmt.Errorf("attempt %d process-group signal helper (pid %d) failed: %w; helper stdout %q; helper stderr %q", a.n, a.pid, err, stdout.Snapshot(), stderr.Snapshot())
+// Signal only the owned Go process handle, never a cached numeric process group.
+// Packaged fixture clients use the supervisor's SIGTERM handler, which raises
+// SystemExit and runs its existing child-group teardown in finally.
+func (a *clientAttempt) defaultSignalProcess(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return nil
+	a.signalCalls.Add(1)
+	err := a.cmd.Process.Signal(syscall.SIGTERM)
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }
 
 // cleanup is idempotent: the first caller does the work, later and concurrent
@@ -365,45 +369,61 @@ func (a *clientAttempt) doCleanup(ctx context.Context) error {
 	}
 	_ = a.proc.in.Close() // lets exec's stdin copy end
 	var errs []error
-	// An attempt whose exit is already established is not signalled again (its
-	// pid may have been reaped), unless something still holds its pipes.
-	needSignal := true
+	signalled := false
+	// Process.Signal uses the owned handle; a completed child is never replaced
+	// by a numeric PID/PGID lookup. Completion is not descendant proof on its own.
 	select {
 	case <-a.done:
-		needSignal = a.lingering()
 	default:
+		if err := a.signalProcess(ctx); err != nil {
+			errs = append(errs, err)
+		} else {
+			signalled = true
+		}
+		if err := a.awaitExit(ctx, a.timing.graceful); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	exited := false
-	if !needSignal {
-		exited = true
-	} else if err := a.signalGroup(ctx); err != nil {
-		errs = append(errs, err)
-	} else if err := a.awaitExit(ctx, a.timing.graceful); err != nil {
-		errs = append(errs, err)
-	} else {
-		exited = true
-	}
-	if !exited {
-		// The group signal failed or was not honoured. End this attempt's own
-		// child directly and wait a bounded time, independent of ctx.
+	select {
+	case <-a.done:
+	default:
 		if err := a.killProcess(); err != nil {
 			errs = append(errs, fmt.Errorf("attempt %d direct kill: %w", a.n, err))
 		}
+		// Forced child exit never proves that its descendants were stopped.
+		errs = append(errs, fmt.Errorf("attempt %d required forced termination; descendant cleanup unverified", a.n))
 		if err := a.awaitExit(context.Background(), a.timing.forced); err != nil {
-			err = fmt.Errorf("attempt %d exit not established: %w", a.n, err)
 			errs = append(errs, err)
-			a.halt(err)
-		} else {
-			exited = true
 		}
 	}
-	if exited {
+	select {
+	case <-a.done:
+		if a.waitErr != nil {
+			e, ok := a.waitErr.(*osexec.ExitError)
+			if !ok || !signalled || e.ExitCode() != 143 {
+				errs = append(errs, fmt.Errorf("attempt %d client wait: %w", a.n, a.waitErr))
+			}
+		}
 		if a.stderrHeld {
-			errs = append(errs, fmt.Errorf("attempt %d: stderr pipe still held %v after the client exited by an inheriting process; client output may be incomplete", a.n, a.timing.drain))
+			errs = append(errs, fmt.Errorf("attempt %d: inherited stderr remained open after exit", a.n))
+		}
+		if a.stderrJoinErr != nil {
+			errs = append(errs, a.stderrJoinErr)
 		}
 		if errors.Is(a.waitErr, osexec.ErrWaitDelay) {
-			errs = append(errs, fmt.Errorf("attempt %d: %w", a.n, a.waitErr))
+			errs = append(errs, a.waitErr)
 		}
+	default:
+		errs = append(errs, fmt.Errorf("attempt %d exit not established", a.n))
+	}
+	a.stderrReadMu.Lock()
+	readErr := a.stderrReadErr
+	a.stderrReadMu.Unlock()
+	if readErr != nil {
+		errs = append(errs, fmt.Errorf("attempt %d stderr read: %w", a.n, readErr))
+	}
+	if err := errors.Join(errs...); err != nil {
+		a.halt(err)
 	}
 	return errors.Join(errs...)
 }
